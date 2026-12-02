@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="100%" stop-color="#93c5fd"/>
+    </linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <filter id="txtShadow" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="2" dy="2" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.9"/>
+    </filter>
+  </defs>
+
+  <!-- Photographic Scene Backdrop -->
+  <rect width="1200" height="580" fill="url(#sky)"/>
+  <rect y="560" width="1200" height="340" fill="url(#ground)"/>
+  
+                <!-- School Archway & Signage -->
+                <rect x="140" y="210" width="520" height="350" fill="#fef3c7" stroke="#92400e" stroke-width="6"/>
+                <rect x="170" y="245" width="460" height="90" rx="8" fill="#1e3a8a" stroke="#facc15" stroke-width="4"/>
+                <text x="400" y="285" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="17" font-weight="900">NEW BUENAVISTA ELEMENTARY SCHOOL</text>
+                <text x="400" y="315" text-anchor="middle" fill="#fde047" font-family="Arial, sans-serif" font-size="14" font-weight="bold">DEPED REGION XII • SCHOOL ID: 130774 • SURALLAH</text>
+                <!-- Open Gate -->
+                <rect x="260" y="360" width="280" height="200" fill="#334155"/>
+                <!-- GKE Delivery Wing Van Truck -->
+                <rect x="520" y="340" width="410" height="190" rx="12" fill="#f8fafc" stroke="#1e3a8a" stroke-width="6"/>
+                <rect x="530" y="365" width="390" height="55" fill="#1e40af"/>
+                <text x="725" y="401" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="24" font-weight="900">GKE TRUCKING SERVICES</text>
+                <text x="725" y="455" text-anchor="middle" fill="#1e3a8a" font-family="Arial, sans-serif" font-size="17" font-weight="bold">DEPED EDUCATIONAL EQUIPMENT • LAU 3764</text>
+                <rect x="930" y="405" width="120" height="125" rx="12" fill="#2563eb" stroke="#1e3a8a" stroke-width="5"/>
+                <rect x="960" y="422" width="75" height="48" rx="6" fill="#bfdbfe"/>
+                <circle cx="620" cy="545" r="36" fill="#0f172a" stroke="#cbd5e1" stroke-width="6"/>
+                <circle cx="850" cy="545" r="36" fill="#0f172a" stroke="#cbd5e1" stroke-width="6"/>
+                <circle cx="995" cy="545" r="36" fill="#0f172a" stroke="#cbd5e1" stroke-width="6"/>
+            
+
+  <!-- Subtle Photo Vignette -->
+  <rect width="1200" height="900" fill="none" stroke="rgba(0,0,0,0.35)" stroke-width="14"/>
+
+  <!-- Top-Left Scene Stamp -->
+  <rect x="24" y="24" rx="8" ry="8" width="520" height="62" fill="rgba(15,23,42,0.78)"/>
+  <text x="42" y="51" fill="#34d399" font-family="Arial, sans-serif" font-size="18" font-weight="bold">DEL-1 • SCHOOL GATE &amp; TRUCK</text>
+  <text x="42" y="74" fill="#e2e8f0" font-family="Arial, sans-serif" font-size="14">New Buenavista Elementary School • ID 130774 • LAU 3764</text>
+
+  <!-- TOP-RIGHT: GKE Trucking Services Circular Emblem -->
+  <g transform="translate(1095, 105)">
+    <circle r="72" fill="#0e265c" stroke="#ffffff" stroke-width="5"/>
+    <circle r="62" fill="none" stroke="#60a5fa" stroke-width="2" stroke-dasharray="6,4"/>
+    <text x="0" y="-12" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="30" font-weight="900">GKE</text>
+    <text x="0" y="12" text-anchor="middle" fill="#93c5fd" font-family="Arial, sans-serif" font-size="11" font-weight="bold">TRUCKING SERVICES</text>
+    <text x="0" y="30" text-anchor="middle" fill="#e2e8f0" font-family="Arial, sans-serif" font-size="10" font-weight="bold">DEPED LOGISTICS</text>
+  </g>
+
+  <!-- BOTTOM-LEFT: Mini OSM Map Pin Thumbnail -->
+  <g transform="translate(28, 720)">
+    <rect width="215" height="150" rx="8" fill="#f8fafc" stroke="#0e265c" stroke-width="4"/>
+    <rect x="8" y="8" width="199" height="114" fill="#dbeafe"/>
+    <!-- Roads on mini OSM -->
+    <path d="M8 70 Q75 50 130 80 T207 45" fill="none" stroke="#ffffff" stroke-width="8"/>
+    <path d="M8 70 Q75 50 130 80 T207 45" fill="none" stroke="#f59e0b" stroke-width="3"/>
+    <path d="M95 8 L113 122" fill="none" stroke="#ffffff" stroke-width="6"/>
+    <!-- Red Pin -->
+    <circle cx="108" cy="64" r="11" fill="#dc2626" stroke="#ffffff" stroke-width="3"/>
+    <circle cx="108" cy="64" r="3.5" fill="#ffffff"/>
+    <text x="107" y="140" text-anchor="middle" fill="#0e265c" font-family="Arial, sans-serif" font-size="12.5" font-weight="bold">OSM: 6.3758, 124.7431</text>
+  </g>
+
+  <!-- BOTTOM-RIGHT: Clean White-Outlined Metadata Block (REGION 12-COLLAGE.pdf) -->
+  <g filter="url(#txtShadow)" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="bold" fill="#ffffff" text-anchor="end">
+    <text x="1172" y="644" font-size="20" fill="#fde047">NEW BUENAVISTA ELEMENTARY SCHOOL</text>
+    <text x="1172" y="672">10/27/26 9:26 AM</text>
+    <text x="1172" y="700">Surallah, South Cotabato</text>
+    <text x="1172" y="728">SOCCSKSARGEN (Region XII)</text>
+    <text x="1172" y="756">Altitude:310.2msnm • Speed:1.9km/h • AIST</text>
+    <text x="1172" y="784">LAU 3764 • METRO MOBILIA CORPORATION&#39;S</text>
+    <text x="1172" y="814" font-size="17" fill="#e2e8f0">CONTRACT: 2025-BLR4(001)-BVI-CB002-C171, C173 &amp; C174</text>
+    <text x="1172" y="846" font-size="20" fill="#bfdbfe">SCHOOL ID: 130774 • LOT 2, 9 &amp; 11</text>
+  </g>
+</svg>

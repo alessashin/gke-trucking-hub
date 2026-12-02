@@ -1,0 +1,664 @@
+@extends('layouts.admin')
+
+@section('title', 'Region Coordinator Route Planner (OSRM)')
+@section('page_title', 'OSRM Road-Snapped Route Planner, School Assignment & Pin-Drop Editor')
+
+@section('content')
+<div class="space-y-5" x-data="routePlannerApp()" x-init="init()">
+
+    <!-- Top Overview & Contract Banner -->
+    <div class="p-5 bg-gradient-to-r from-royal-950 via-royal-900 to-indigo-900 text-white rounded-2xl shadow-lg border border-blue-900/60 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border"
+                      :class="routingMode === 'osrm'
+                          ? 'bg-emerald-500/30 text-emerald-200 border-emerald-400/40'
+                          : 'bg-amber-500/30 text-amber-200 border-amber-400/40'"
+                      x-text="routingMode === 'osrm' ? '● OSRM Road-Snapped Routing Active' : '● Offline Straight-Line Fallback'"></span>
+                <span class="text-xs text-blue-200">Philippine Highways &amp; Municipal Roads Engine</span>
+            </div>
+            <h1 class="text-xl font-black mt-1">Multi-Stop School Route Planner &amp; Pin-Drop Editor</h1>
+            <p class="text-xs text-blue-100 mt-0.5">
+                Contract: <span class="font-mono font-bold text-white" x-text="contractNo"></span> &bull;
+                <span class="font-bold text-amber-300" x-text="lotNo"></span>
+            </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            <button @click="openAssignModal()"
+                    class="px-3.5 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-xs rounded-xl shadow-md transition flex items-center gap-1.5">
+                <i data-lucide="school" class="w-4 h-4"></i>
+                <span>+ Assign Schools to Driver</span>
+            </button>
+            <button @click="togglePinDropMode()"
+                    class="px-3.5 py-2 font-bold text-xs rounded-xl shadow-md transition flex items-center gap-1.5 border"
+                    :class="pinDropMode
+                        ? 'bg-amber-400 text-slate-950 border-amber-300 animate-pulse'
+                        : 'bg-white/10 hover:bg-white/20 text-white border-white/25'">
+                <i data-lucide="map-pin" class="w-4 h-4"></i>
+                <span x-text="pinDropMode ? 'Pin-Drop Mode ON (Click Map)' : 'Pin-Drop School Editor'"></span>
+            </button>
+            <button @click="dispatchRoute()" :disabled="dispatching"
+                    class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-md transition flex items-center gap-2">
+                <i data-lucide="send" class="w-4 h-4"></i>
+                <span x-text="dispatching ? 'Saving...' : 'Dispatch Route to Driver PWA'"></span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Status Color Legend -->
+    <div class="bg-white rounded-xl border border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
+        <div class="flex flex-wrap items-center gap-4">
+            <span class="text-slate-400 uppercase tracking-wider text-[10px]">Dynamic Pin Colors:</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full inline-block" style="background:#16a34a"></span> Done / Completed</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full inline-block" style="background:#2563eb"></span> In-Transit</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full inline-block" style="background:#d97706"></span> Pending</span>
+            <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-full inline-block" style="background:#dc2626"></span> Delayed / Rejected</span>
+        </div>
+        <a x-show="selectedDriverId" :href="'/drivers/' + selectedDriverId + '/shipments'" class="text-royal-700 hover:underline">
+            Open Full Driver Manifest &rarr;
+        </a>
+    </div>
+
+    <!-- Toast Banner -->
+    <div x-show="toast" x-cloak class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold flex items-center justify-between">
+        <span x-text="toast"></span>
+        <button @click="toast = ''">&times;</button>
+    </div>
+
+    <!-- Main 2-Column Workspace -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- Left: Stops Sequencing & School Adder (5 Cols) -->
+        <div class="lg:col-span-5 space-y-4">
+            <div class="bg-white rounded-xl shadow-xs border border-slate-200/80 p-5 space-y-4">
+                <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                    <h3 class="text-sm font-bold text-slate-800">Route Configuration</h3>
+                    <span class="text-xs font-bold text-royal-600" x-text="stops.length + ' Schools Assigned'"></span>
+                </div>
+
+                <!-- Region & Live Driver Dropdowns -->
+                <div class="grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                        <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px] mb-1">Region Scope</label>
+                        <select x-model="selectedRegion" :disabled="isRegionLocked"
+                                class="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-800">
+                            <option value="Region XII">Region XII</option>
+                            <option value="Region VI">Region VI</option>
+                            <option value="Region VII">Region VII</option>
+                            <option value="Region VIII">Region VIII</option>
+                            <option value="Region XI">Region XI</option>
+                            <option value="CARAGA Region">CARAGA Region</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px] mb-1">Field Driver &amp; Truck</label>
+                        <select x-model="selectedDriverId" @change="loadDriverRoute()" class="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-800">
+                            <template x-for="d in drivers" :key="d.id">
+                                <option :value="String(d.id)" x-text="d.name + ' (' + (d.truck_plate || 'Truck') + ')'"></option>
+                            </template>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Quick Search 9,732 Schools to Add Stop or Edit Pin -->
+                <div class="space-y-1.5 text-xs">
+                    <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px]">Quick Search School (ID or Name)</label>
+                    <div class="flex gap-2">
+                        <input type="text" x-model="schoolQuery" @input.debounce.300ms="searchSchools()"
+                               placeholder="Search school name or 6-digit ID (e.g. Surallah, Bohol)..."
+                               class="flex-1 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                    <div x-show="searchResults.length > 0" x-cloak class="max-h-40 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 bg-white shadow-md">
+                        <template x-for="res in searchResults" :key="res.id">
+                            <div class="p-2 flex items-center justify-between gap-2 hover:bg-blue-50">
+                                <div class="min-w-0">
+                                    <div class="font-bold text-slate-900 truncate" x-text="res.school_name"></div>
+                                    <div class="text-[10px] text-slate-500" x-text="res.school_id + ' • ' + res.municipality + ', ' + res.division + ' (' + res.region + ')'"></div>
+                                </div>
+                                <div class="flex gap-1 flex-shrink-0">
+                                    <button @click="addStop(res)" class="px-2 py-1 bg-royal-600 text-white rounded text-[10px] font-bold hover:bg-royal-700">+ Stop</button>
+                                    <button @click="startPinEdit(res)" class="px-2 py-1 bg-amber-100 text-amber-900 rounded text-[10px] font-bold hover:bg-amber-200">Pin</button>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Stop List Items with Color-Coded Status Badges + Reordering + Adjust Pin -->
+                <div class="space-y-2.5 pt-1 max-h-[320px] overflow-y-auto pr-1">
+                    <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px]">Today's Itinerary Stop Sequence</label>
+
+                    <template x-for="(stop, index) in stops" :key="stop.school_id + '-' + index">
+                        <div class="p-3 rounded-xl border transition flex items-center justify-between gap-2"
+                             :class="editingPinSchool && editingPinSchool.school_id === stop.school_id
+                                 ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-200'
+                                 : 'bg-slate-50 border-slate-200 hover:border-royal-400'">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <!-- Dynamic Status Color-Coded Stop Badge -->
+                                <div class="w-7 h-7 rounded-full text-white font-black text-xs flex items-center justify-center flex-shrink-0 shadow-xs border-2 border-white"
+                                     :style="'background:' + statusHex(stop.stop_status || stop.delivery_status)"
+                                     x-text="index + 1"></div>
+                                <div class="min-w-0">
+                                    <h4 class="text-xs font-bold text-slate-900 leading-tight truncate" x-text="stop.school_name"></h4>
+                                    <p class="text-[11px] text-slate-500 truncate">
+                                        ID: <span class="font-mono font-bold" x-text="stop.school_id"></span> &bull;
+                                        <span x-text="stop.municipality + ', ' + stop.division"></span>
+                                    </p>
+                                    <div class="mt-1 flex flex-wrap items-center gap-2 text-[10px]">
+                                        <select :value="normalizeStatus(stop.stop_status || stop.delivery_status)"
+                                                @change="changeStopStatus(stop, $event.target.value)"
+                                                class="px-1.5 py-0.5 rounded text-[10px] font-bold text-white border-0 cursor-pointer"
+                                                :style="'background:' + statusHex(stop.stop_status || stop.delivery_status)">
+                                            <option value="Done" class="bg-white text-slate-900">Done</option>
+                                            <option value="In-Transit" class="bg-white text-slate-900">In-Transit</option>
+                                            <option value="Pending" class="bg-white text-slate-900">Pending</option>
+                                            <option value="Delayed" class="bg-white text-slate-900">Delayed</option>
+                                            <option value="Rejected" class="bg-white text-slate-900">Rejected</option>
+                                        </select>
+                                        <span class="font-bold text-blue-700" x-text="(stop.total_cartons || 27) + ' Ctns'"></span>
+                                        <button @click="startPinEdit(stop)" class="text-amber-700 hover:underline font-bold">📍 Pin</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="flex flex-col gap-0.5 flex-shrink-0">
+                                <button @click="moveUp(index)" :disabled="index === 0"
+                                        class="p-1 text-slate-400 hover:text-royal-600 hover:bg-slate-200 rounded disabled:opacity-20">
+                                    <i data-lucide="chevron-up" class="w-3.5 h-3.5"></i>
+                                </button>
+                                <button @click="moveDown(index)" :disabled="index === stops.length - 1"
+                                        class="p-1 text-slate-400 hover:text-royal-600 hover:bg-slate-200 rounded disabled:opacity-20">
+                                    <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                                </button>
+                                <button @click="removeStop(index)" class="p-1 text-rose-400 hover:text-rose-700 hover:bg-rose-50 rounded" title="Remove stop">
+                                    <i data-lucide="trash-2" class="w-3 h-3"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+
+                <!-- Live OSRM Route Stats Summary -->
+                <div class="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl grid grid-cols-3 text-center text-xs">
+                    <div>
+                        <span class="text-[10px] text-slate-500 uppercase font-bold block">OSRM Road Dist</span>
+                        <span class="text-sm font-black text-royal-900" x-text="routeDistanceKm + ' km'"></span>
+                    </div>
+                    <div>
+                        <span class="text-[10px] text-slate-500 uppercase font-bold block">Est. Drive Time</span>
+                        <span class="text-sm font-black text-royal-900" x-text="routeDurationLabel"></span>
+                    </div>
+                    <div>
+                        <span class="text-[10px] text-slate-500 uppercase font-bold block">Total Cartons</span>
+                        <span class="text-sm font-black text-emerald-700" x-text="totalCartons + ' Ctns'"></span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right: Interactive OSRM + Pin-Drop OpenStreetMap (7 Cols) -->
+        <div class="lg:col-span-7 bg-white rounded-xl shadow-xs border border-slate-200/80 overflow-hidden flex flex-col">
+            <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="map" class="w-4 h-4 text-royal-600"></i>
+                    <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Felt-Style OSRM Road Canvas &amp; Pin-Drop Editor</h3>
+                </div>
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold"
+                      :class="routingMode === 'osrm' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'"
+                      x-text="routingMode === 'osrm' ? 'Road-Snapped (OSRM GeoJSON)' : 'Offline Straight-Line Fallback'"></span>
+            </div>
+
+            <!-- Active Pin-Drop Editor Control Bar -->
+            <div x-show="pinDropMode" x-cloak class="px-5 py-3 bg-amber-50 border-b border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div>
+                    <div class="font-black text-amber-950 flex items-center gap-1.5">
+                        <span>📍 Pin-Drop Active:</span>
+                        <span class="text-royal-900" x-text="editingPinSchool ? editingPinSchool.school_name + ' (' + editingPinSchool.school_id + ')' : 'Select a school on the left'"></span>
+                    </div>
+                    <p class="text-[11px] text-amber-800 mt-0.5">
+                        Click directly anywhere on the OSM map (or drag the orange pin) to set exact off-grid coordinates:
+                        <strong class="font-mono text-slate-900" x-text="draftPinLat ? (draftPinLat.toFixed(6) + ', ' + draftPinLng.toFixed(6)) : 'Click map to drop pin'"></strong>
+                    </p>
+                </div>
+                <div class="flex items-center gap-2 flex-shrink-0">
+                    <button @click="savePinCoordinates()" :disabled="!editingPinSchool || !draftPinLat || savingPin"
+                            class="px-3.5 py-1.5 bg-royal-700 hover:bg-royal-800 text-white font-bold rounded-lg shadow-xs disabled:opacity-40 transition">
+                        <span x-text="savingPin ? 'Saving...' : 'Save Pin Coordinates'"></span>
+                    </button>
+                    <button @click="cancelPinEdit()" class="px-2.5 py-1.5 bg-white border border-amber-300 text-amber-900 font-bold rounded-lg">Done</button>
+                </div>
+            </div>
+
+            <!-- Leaflet Map Container -->
+            <div id="plannerMap" class="w-full h-[540px] bg-slate-100 z-10" :class="pinDropMode ? 'cursor-crosshair' : ''"></div>
+        </div>
+    </div>
+
+    <!-- MODAL: + ASSIGN SCHOOLS TO DRIVER (Region Coordinator Multi-Select) -->
+    <div x-show="assignModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+        <div class="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[88vh] flex flex-col">
+            <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between">
+                <div>
+                    <h3 class="text-sm font-bold">+ Assign Multiple DepEd Schools to Driver Route</h3>
+                    <p class="text-[11px] text-blue-200">Search by School ID or Name, filter by Region &amp; Division, and check multiple schools.</p>
+                </div>
+                <button @click="assignModalOpen = false" class="text-blue-200 hover:text-white text-lg">&times;</button>
+            </div>
+
+            <div class="p-4 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
+                <div class="sm:col-span-5">
+                    <input type="text" x-model="modalSearch" @input.debounce.250ms="searchModalSchools()"
+                           placeholder="Search School ID or Name..."
+                           class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg">
+                </div>
+                <div class="sm:col-span-3">
+                    <select x-model="modalRegion" :disabled="isRegionLocked" @change="modalDivision = ''; loadModalDivisions(); searchModalSchools()"
+                            class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-semibold">
+                        <option value="All Regions">All Regions</option>
+                        <option value="Region VI">Region VI</option>
+                        <option value="Region VII">Region VII</option>
+                        <option value="Region VIII">Region VIII</option>
+                        <option value="Region XI">Region XI</option>
+                        <option value="Region XII">Region XII</option>
+                        <option value="CARAGA Region">CARAGA Region</option>
+                    </select>
+                </div>
+                <div class="sm:col-span-4">
+                    <select x-model="modalDivision" @change="searchModalSchools()"
+                            class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-semibold">
+                        <option value="">All Divisions</option>
+                        <template x-for="dv in modalDivisions" :key="dv">
+                            <option :value="dv" x-text="dv"></option>
+                        </template>
+                    </select>
+                </div>
+            </div>
+
+            <div class="flex-1 overflow-y-auto divide-y divide-slate-100">
+                <template x-for="sc in modalSchools" :key="sc.id">
+                    <label class="p-3 flex items-center justify-between gap-3 hover:bg-blue-50/50 cursor-pointer text-xs">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <input type="checkbox" :value="sc.id" x-model="modalSelectedIds" class="w-4 h-4 rounded text-royal-600">
+                            <div class="min-w-0">
+                                <div class="font-bold text-slate-900 truncate">
+                                    <span class="font-mono text-royal-700 mr-1" x-text="sc.school_id"></span>
+                                    <span x-text="sc.school_name"></span>
+                                </div>
+                                <div class="text-[11px] text-slate-500" x-text="sc.municipality + ', ' + sc.division + ' (' + sc.region + ')'"></div>
+                            </div>
+                        </div>
+                        <span class="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded font-bold text-[10px] flex-shrink-0"
+                              x-text="(sc.total_cartons || 27) + ' ctns'"></span>
+                    </label>
+                </template>
+            </div>
+
+            <div class="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs">
+                <span class="font-bold text-royal-800" x-text="modalSelectedIds.length + ' school(s) selected'"></span>
+                <div class="flex gap-2">
+                    <button type="button" @click="assignModalOpen = false" class="px-4 py-2 bg-white border border-slate-300 rounded-lg font-bold text-slate-700">Cancel</button>
+                    <button type="button" @click="commitModalAssign()" :disabled="modalSelectedIds.length === 0"
+                            class="px-5 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-lg font-bold disabled:opacity-40">
+                        Assign Selected Schools
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+function routePlannerApp() {
+    return {
+        authUser: window.__GKE_USER__ || null,
+        selectedRegion: 'Region XII',
+        isRegionLocked: false,
+        drivers: [],
+        selectedDriverId: '',
+        contractNo: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
+        lotNo: 'LOT NO. 2, 9 & 11',
+        stops: [],
+        routingMode: 'osrm',
+        routeDistanceKm: '0.0',
+        routeDurationLabel: 'Calculating...',
+        schoolQuery: '',
+        searchResults: [],
+        pinDropMode: false,
+        editingPinSchool: null,
+        draftPinLat: null,
+        draftPinLng: null,
+        savingPin: false,
+        dispatching: false,
+        toast: '',
+
+        // Multi-select Assign Schools modal
+        assignModalOpen: false,
+        modalSearch: '',
+        modalRegion: 'Region XII',
+        modalDivision: '',
+        modalDivisions: [],
+        modalSchools: [],
+        modalSelectedIds: [],
+
+        map: null,
+        markersLayer: null,
+        routeLayer: null,
+        draftPinMarker: null,
+
+        normalizeStatus(st) {
+            const s = String(st || 'Pending').toLowerCase();
+            if (s === 'done' || s === 'delivered' || s === 'completed') return 'Done';
+            if (s === 'in-transit' || s === 'en route') return 'In-Transit';
+            if (s === 'delayed') return 'Delayed';
+            if (s === 'rejected') return 'Rejected';
+            return 'Pending';
+        },
+        statusHex(st) {
+            const norm = this.normalizeStatus(st);
+            if (norm === 'Done') return '#16a34a';
+            if (norm === 'In-Transit') return '#2563eb';
+            if (norm === 'Delayed' || norm === 'Rejected') return '#dc2626';
+            return '#d97706';
+        },
+
+        get totalCartons() {
+            return this.stops.reduce((sum, s) => sum + Number(s.total_cartons || 27), 0);
+        },
+
+        async init() {
+            if (this.authUser && this.authUser.role === 'Region Coordinator' && this.authUser.assigned_region && this.authUser.assigned_region !== 'All Regions') {
+                this.isRegionLocked = true;
+                this.selectedRegion = this.authUser.assigned_region;
+                this.modalRegion = this.authUser.assigned_region;
+            }
+
+            this.map = L.map('plannerMap').setView([6.42, 124.55], 10);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors | GKE OSRM Road Engine',
+                maxZoom: 19
+            }).addTo(this.map);
+
+            this.markersLayer = L.layerGroup().addTo(this.map);
+            this.routeLayer = L.layerGroup().addTo(this.map);
+
+            this.map.on('click', (e) => {
+                if (!this.pinDropMode) return;
+                if (!this.editingPinSchool && this.stops.length > 0) this.editingPinSchool = this.stops[0];
+                if (!this.editingPinSchool) return;
+                this.placeDraftPin(e.latlng.lat, e.latlng.lng);
+            });
+
+            // Load drivers
+            const dRes = await fetch('/api/v1/drivers');
+            if (dRes.ok) {
+                this.drivers = (await dRes.json()).drivers || [];
+                if (this.drivers.length > 0) this.selectedDriverId = String(this.drivers[0].id);
+            }
+
+            await this.loadDriverRoute();
+
+            const urlP = new URLSearchParams(window.location.search);
+            const pinSid = urlP.get('pin_school');
+            if (pinSid) {
+                const res = await fetch('/api/v1/schools?q=' + encodeURIComponent(pinSid) + '&limit=5&region=NATIONWIDE');
+                if (res.ok) {
+                    const data = await res.json();
+                    const found = (data.schools || []).find(s => s.school_id === pinSid) || data.schools?.[0];
+                    if (found) this.startPinEdit(found);
+                }
+            }
+            this.$nextTick(() => lucide.createIcons());
+        },
+
+        async loadDriverRoute() {
+            if (this.selectedDriverId) {
+                const res = await fetch(`/api/v1/drivers/${this.selectedDriverId}/shipments`);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.stops && data.stops.length > 0) {
+                        this.stops = data.stops.map(s => ({ ...s, id: s.school_db_id || s.id }));
+                        if (!this.isRegionLocked && data.driver?.assigned_region && data.driver.assigned_region !== 'All Regions') {
+                            this.selectedRegion = data.driver.assigned_region;
+                            this.modalRegion = data.driver.assigned_region;
+                        }
+                        await this.renderRouteMap();
+                        return;
+                    }
+                }
+            }
+            const res = await fetch('/api/v1/routes/active');
+            if (res.ok) {
+                const data = await res.json();
+                this.stops = data.stops || [];
+                await this.renderRouteMap();
+            }
+        },
+
+        async changeStopStatus(stop, newStatus) {
+            stop.stop_status = newStatus;
+            stop.delivery_status = newStatus;
+            const sid = stop.school_db_id || stop.id;
+            if (this.selectedDriverId && sid) {
+                await fetch(`/api/v1/drivers/${this.selectedDriverId}/stops/${sid}/status`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: newStatus })
+                });
+            }
+            await this.renderRouteMap();
+        },
+
+        async searchSchools() {
+            const q = this.schoolQuery.trim();
+            if (q.length < 2) { this.searchResults = []; return; }
+            const regionParam = this.isRegionLocked ? this.selectedRegion : 'NATIONWIDE';
+            const res = await fetch(`/api/v1/schools?q=${encodeURIComponent(q)}&region=${encodeURIComponent(regionParam)}&limit=12`);
+            if (res.ok) this.searchResults = (await res.json()).schools || [];
+        },
+
+        addStop(school) {
+            if (!this.stops.some(s => s.school_id === school.school_id)) {
+                this.stops.push({ ...school, school_db_id: school.id, stop_status: school.delivery_status || 'Pending' });
+                this.renderRouteMap();
+            }
+            this.schoolQuery = '';
+            this.searchResults = [];
+        },
+
+        removeStop(idx) { this.stops.splice(idx, 1); this.renderRouteMap(); },
+        moveUp(i) { if (i > 0) { [this.stops[i-1], this.stops[i]] = [this.stops[i], this.stops[i-1]]; this.renderRouteMap(); } },
+        moveDown(i) { if (i < this.stops.length - 1) { [this.stops[i+1], this.stops[i]] = [this.stops[i], this.stops[i+1]]; this.renderRouteMap(); } },
+
+        async openAssignModal() {
+            this.modalSelectedIds = [];
+            this.modalRegion = this.selectedRegion;
+            this.assignModalOpen = true;
+            await this.loadModalDivisions();
+            await this.searchModalSchools();
+        },
+        async loadModalDivisions() {
+            const p = new URLSearchParams();
+            if (this.modalRegion && this.modalRegion !== 'All Regions') p.set('region', this.modalRegion);
+            const res = await fetch('/api/v1/dashboard/analytics?' + p.toString());
+            if (res.ok) this.modalDivisions = [...new Set(((await res.json()).divisions || []).map(d => d.division))].sort();
+        },
+        async searchModalSchools() {
+            const p = new URLSearchParams({ q: this.modalSearch, region: this.modalRegion, division: this.modalDivision, limit: 40 });
+            const res = await fetch('/api/v1/schools?' + p.toString());
+            if (res.ok) this.modalSchools = (await res.json()).schools || [];
+        },
+        async commitModalAssign() {
+            if (!this.selectedDriverId) return;
+            const res = await fetch(`/api/v1/drivers/${this.selectedDriverId}/assign-schools`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ school_ids: this.modalSelectedIds.map(Number) })
+            });
+            if (res.ok) {
+                this.assignModalOpen = false;
+                await this.loadDriverRoute();
+                this.toast = `Assigned ${this.modalSelectedIds.length} school(s) to driver route!`;
+                setTimeout(() => this.toast = '', 4000);
+            }
+        },
+
+        togglePinDropMode() {
+            this.pinDropMode = !this.pinDropMode;
+            if (this.pinDropMode && !this.editingPinSchool && this.stops.length > 0) this.startPinEdit(this.stops[0]);
+            else if (!this.pinDropMode) this.cancelPinEdit();
+        },
+        startPinEdit(school) {
+            this.pinDropMode = true;
+            this.editingPinSchool = school;
+            this.searchResults = [];
+            this.placeDraftPin(Number(school.latitude), Number(school.longitude));
+            this.map.setView([Number(school.latitude), Number(school.longitude)], 14);
+        },
+        placeDraftPin(lat, lng) {
+            this.draftPinLat = Number(lat);
+            this.draftPinLng = Number(lng);
+            if (this.draftPinMarker) this.map.removeLayer(this.draftPinMarker);
+            const pinIcon = L.divIcon({
+                className: 'pin-drop-marker',
+                html: `<div style="background:#f59e0b;color:#0f172a;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:16px;border:3px solid white;box-shadow:0 4px 12px rgba(0,0,0,0.45);">📍</div>`,
+                iconSize: [34, 34],
+                iconAnchor: [17, 17]
+            });
+            this.draftPinMarker = L.marker([this.draftPinLat, this.draftPinLng], { icon: pinIcon, draggable: true }).addTo(this.map);
+            this.draftPinMarker.bindPopup(`<b>Adjusting Pin: ${this.editingPinSchool?.school_name || ''}</b>`).openPopup();
+            this.draftPinMarker.on('dragend', (ev) => { const p = ev.target.getLatLng(); this.draftPinLat = p.lat; this.draftPinLng = p.lng; });
+        },
+        cancelPinEdit() {
+            this.pinDropMode = false;
+            this.editingPinSchool = null;
+            this.draftPinLat = null;
+            this.draftPinLng = null;
+            if (this.draftPinMarker) { this.map.removeLayer(this.draftPinMarker); this.draftPinMarker = null; }
+        },
+        async savePinCoordinates() {
+            if (!this.editingPinSchool || !this.draftPinLat) return;
+            this.savingPin = true;
+            try {
+                const sid = this.editingPinSchool.school_db_id || this.editingPinSchool.id;
+                const res = await fetch(`/api/v1/schools/${sid}/coordinates`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ latitude: this.draftPinLat, longitude: this.draftPinLng })
+                });
+                if (!res.ok) return alert('Failed to save coordinates');
+                for (const s of this.stops) {
+                    if (s.school_id === this.editingPinSchool.school_id) {
+                        s.latitude = this.draftPinLat;
+                        s.longitude = this.draftPinLng;
+                        s.pin_verified = 1;
+                    }
+                }
+                this.toast = `Saved coordinates (${this.draftPinLat.toFixed(6)}, ${this.draftPinLng.toFixed(6)}) for ${this.editingPinSchool.school_name}!`;
+                setTimeout(() => this.toast = '', 4500);
+                this.cancelPinEdit();
+                await this.renderRouteMap();
+            } finally {
+                this.savingPin = false;
+            }
+        },
+
+        async renderRouteMap() {
+            this.markersLayer.clearLayers();
+            this.routeLayer.clearLayers();
+            if (this.stops.length === 0) return;
+
+            const latlngs = [];
+            this.stops.forEach((stop, index) => {
+                const lat = Number(stop.latitude);
+                const lng = Number(stop.longitude);
+                const color = this.statusHex(stop.stop_status || stop.delivery_status);
+                const stLabel = this.normalizeStatus(stop.stop_status || stop.delivery_status);
+                latlngs.push([lat, lng]);
+
+                const markerIcon = L.divIcon({
+                    className: 'custom-pin',
+                    html: `<div style="background:${color};color:white;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:12px;border:3px solid white;box-shadow:0 3px 8px rgba(0,0,0,0.45);">${index + 1}</div>`,
+                    iconSize: [30, 30],
+                    iconAnchor: [15, 15]
+                });
+
+                L.marker([lat, lng], { icon: markerIcon })
+                    .bindPopup(`<b>Stop ${index + 1}: ${stop.school_name}</b><br>ID: ${stop.school_id}<br>Status: <strong style="color:${color}">${stLabel}</strong><br>${stop.municipality}, ${stop.division}<br>Cartons: ${stop.total_cartons || 27}`)
+                    .addTo(this.markersLayer);
+            });
+
+            if (latlngs.length === 1) {
+                this.map.setView(latlngs[0], 13);
+                this.routeDistanceKm = '0.0';
+                this.routeDurationLabel = '1 Stop';
+                return;
+            }
+
+            const coordStr = this.stops.map(s => `${Number(s.longitude)},${Number(s.latitude)}`).join(';');
+            let osrmOk = false;
+            if (navigator.onLine) {
+                try {
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 8000);
+                    const resp = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`, { signal: ctrl.signal });
+                    clearTimeout(timer);
+                    if (resp.ok) {
+                        const data = await resp.json();
+                        if (data.code === 'Ok' && data.routes?.[0]?.geometry) {
+                            const route = data.routes[0];
+                            L.geoJSON(route.geometry, { style: { color: '#ffffff', weight: 9, opacity: 0.9 } }).addTo(this.routeLayer);
+                            const mainRoad = L.geoJSON(route.geometry, { style: { color: '#2563eb', weight: 5, opacity: 0.95, lineJoin: 'round' } }).addTo(this.routeLayer);
+                            this.routeDistanceKm = (route.distance / 1000).toFixed(1);
+                            const mins = Math.round(route.duration / 60);
+                            this.routeDurationLabel = mins >= 60 ? `${Math.floor(mins/60)}h ${mins%60}m` : `${mins} mins`;
+                            this.routingMode = 'osrm';
+                            this.map.fitBounds(mainRoad.getBounds(), { padding: [45, 45] });
+                            osrmOk = true;
+                        }
+                    }
+                } catch (_) {}
+            }
+
+            if (!osrmOk) {
+                this.routingMode = 'fallback';
+                const fallbackLine = L.polyline(latlngs, { color: '#d97706', weight: 4, opacity: 0.85, dashArray: '8, 8' }).addTo(this.routeLayer);
+                this.map.fitBounds(fallbackLine.getBounds(), { padding: [45, 45] });
+                let km = 0;
+                for (let i = 1; i < latlngs.length; i++) km += this.map.distance(latlngs[i - 1], latlngs[i]) / 1000;
+                this.routeDistanceKm = km.toFixed(1);
+                this.routeDurationLabel = `~${Math.max(15, Math.round((km / 45) * 60))} mins (est)`;
+            }
+        },
+
+        async dispatchRoute() {
+            if (this.stops.length === 0) return alert('Add at least one school stop.');
+            this.dispatching = true;
+            try {
+                const drv = this.drivers.find(d => String(d.id) === String(this.selectedDriverId));
+                const res = await fetch('/api/v1/routes/dispatch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: `${this.selectedRegion} Multi-Stop Route`,
+                        region: this.selectedRegion,
+                        driver_id: Number(this.selectedDriverId) || null,
+                        truck_plate: drv?.truck_plate || 'LAU 3764',
+                        total_distance_km: Number(this.routeDistanceKm) || 0,
+                        stop_school_ids: this.stops.map(s => s.school_db_id || s.id),
+                        stop_statuses: this.stops.map(s => this.normalizeStatus(s.stop_status || s.delivery_status))
+                    })
+                });
+                if (res.ok) {
+                    this.toast = `Route Dispatched to ${drv?.name || 'Driver'}! ${this.stops.length} stops (${this.routeDistanceKm} km OSRM) synced to Driver PWA.`;
+                    setTimeout(() => this.toast = '', 4500);
+                }
+            } finally {
+                this.dispatching = false;
+            }
+        }
+    };
+}
+</script>
+@endsection

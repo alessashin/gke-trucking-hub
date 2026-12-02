@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 640" width="960" height="640">
+  <defs>
+    <linearGradient id="deskBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e7e5e4"/>
+      <stop offset="100%" stop-color="#d6d3d1"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="6" dy="10" stdDeviation="10" flood-color="#0f172a" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <!-- Background: Physical IAR paper lying on school custodian wooden desk -->
+  <rect width="960" height="640" fill="url(#deskBg)"/>
+  <rect x="35" y="25" width="890" height="590" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+  <g opacity="0.28" font-family="Arial, sans-serif" fill="#334155" font-size="13">
+    <text x="65" y="65" font-weight="bold">INSPECTION AND ACCEPTANCE REPORT (IAR) — DEPED REGION XII</text>
+    <line x1="65" y1="78" x2="895" y2="78" stroke="#64748b" stroke-width="1.5"/>
+    <text x="65" y="102">Entity Name: DEPARTMENT OF EDUCATION • School ID: 130774 • New Buenavista Elementary School</text>
+    <text x="65" y="565">Contract No: 2025-BLR4(001)-BVI-CB002-C171, C173 &amp; C174 • LOT NO. 2, 9 &amp; 11 • Wet-Ink Verifica…</text>
+    <line x1="65" y1="540" x2="895" y2="540" stroke="#64748b" stroke-width="1"/>
+  </g>
+
+  <!-- Physical ID Card Photographed on top of IAR -->
+  <g transform="translate(480, 320) rotate(1.2) translate(-360, -220)" filter="url(#cardShadow)">
+    <rect width="720" height="440" rx="24" fill="#f8fafc" stroke="#94a3b8" stroke-width="3"/>
+    <!-- Card Header Strip -->
+    <path d="M0 24 Q0 0 24 0 L696 0 Q720 0 720 24 L720 105 L0 105 Z" fill="#92400e"/>
+    <!-- Republic Seal Emblem -->
+    <circle cx="66" cy="54" r="30" fill="#ffffff" stroke="#facc15" stroke-width="3"/>
+    <circle cx="66" cy="54" r="21" fill="#92400e"/>
+    <text x="66" y="59" text-anchor="middle" fill="#facc15" font-family="Arial, sans-serif" font-size="14" font-weight="bold">PH</text>
+
+    <text x="112" y="42" fill="#e2e8f0" font-family="Arial, sans-serif" font-size="15" font-weight="bold">REPUBLIC OF THE PHILIPPINES</text>
+    <text x="112" y="70" fill="#ffffff" font-family="Arial, sans-serif" font-size="24" font-weight="900">PHILIPPINES UMID CARD</text>
+    <text x="112" y="92" fill="#cbd5e1" font-family="Arial, sans-serif" font-size="13" font-weight="bold">UNIFIED MULTI-PURPOSE ID • SOUTH COTABATO</text>
+
+    <!-- Portrait Photo Box -->
+    <rect x="34" y="132" width="168" height="205" rx="10" fill="#e2e8f0" stroke="#64748b" stroke-width="2"/>
+    <circle cx="118" cy="202" r="38" fill="#64748b"/>
+    <path d="M58 320 Q118 250 178 320 Z" fill="#475569"/>
+    <rect x="44" y="346" width="148" height="24" rx="4" fill="#0f172a"/>
+    <text x="118" y="363" text-anchor="middle" fill="#ffffff" font-family="monospace" font-size="12" font-weight="bold">CRN-130774</text>
+
+    <!-- Card Details -->
+    <rect x="228" y="132" width="230" height="26" rx="13" fill="#dcfce7"/>
+    <text x="343" y="150" text-anchor="middle" fill="#166534" font-family="Arial, sans-serif" font-size="12" font-weight="bold">INSPECTOR 2 • VERIFIED</text>
+
+    <text x="228" y="196" fill="#0f172a" font-family="Arial, sans-serif" font-size="23" font-weight="900">ANTONINO, ELIZABETH O.</text>
+    <text x="228" y="232" fill="#334155" font-family="Arial, sans-serif" font-size="16" font-weight="bold">TEACHER / PROPERTY INSPECTOR</text>
+    <text x="228" y="264" fill="#475569" font-family="monospace" font-size="15" font-weight="bold">CRN: 006-0089-9187-7</text>
+    <text x="228" y="296" fill="#64748b" font-family="Arial, sans-serif" font-size="14">Surallah, South Cotabato • Region XII</text>
+
+    <!-- Signature line on card -->
+    <path d="M235 352 Q280 322 325 348 T410 338" fill="none" stroke="#1e3a8a" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="228" y1="364" x2="455" y2="364" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="228" y="382" fill="#64748b" font-family="Arial, sans-serif" font-size="11">SIGNATURE OF CARDHOLDER</text>
+
+    <!-- Hologram & Barcode Strip -->
+    <rect x="520" y="318" width="166" height="58" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <g fill="#0f172a">
+      <rect x="534" y="328" width="4" height="38"/><rect x="542" y="328" width="2" height="38"/>
+      <rect x="548" y="328" width="6" height="38"/><rect x="558" y="328" width="3" height="38"/>
+      <rect x="566" y="328" width="5" height="38"/><rect x="576" y="328" width="2" height="38"/>
+      <rect x="582" y="328" width="7" height="38"/><rect x="594" y="328" width="3" height="38"/>
+      <rect x="602" y="328" width="5" height="38"/><rect x="612" y="328" width="2" height="38"/>
+      <rect x="618" y="328" width="6" height="38"/><rect x="630" y="328" width="4" height="38"/>
+      <rect x="638" y="328" width="3" height="38"/><rect x="646" y="328" width="6" height="38"/>
+      <rect x="658" y="328" width="2" height="38"/><rect x="664" y="328" width="5" height="38"/>
+    </g>
+
+    <!-- Bottom Card Footer -->
+    <line x1="24" y1="402" x2="696" y2="402" stroke="#e2e8f0" stroke-width="1.5"/>
+    <text x="360" y="425" text-anchor="middle" fill="#64748b" font-family="Arial, sans-serif" font-size="12" font-weight="bold">UNIFIED MULTI-PURPOSE IDENTIFICATION CARD • REPUBLIC OF THE PHILIPPINES</text>
+  </g>
+
+  <!-- Subtle Camera Capture Timestamp Stamp -->
+  <rect x="640" y="575" rx="6" width="295" height="36" fill="rgba(15,23,42,0.82)"/>
+  <text x="787" y="598" text-anchor="middle" fill="#ffffff" font-family="monospace" font-size="14" font-weight="bold">CAPTURED: 10/27/26 • ID 130774</text>
+</svg>

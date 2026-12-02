@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full bg-slate-50">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>POD Photo Audit Desk | GKE Logistics Hub</title>
+    <!-- Tailwind CSS CDN for instant prototype preview -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        royal: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            200: '#bfdbfe',
+                            300: '#93c5fd',
+                            400: '#60a5fa',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            800: '#1e40af',
+                            900: '#1e3a8a',
+                            950: '#0f2352',
+                            sidebar: '#0e265c',
+                            navactive: '#1e40af'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Alpine.js -->
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.13.8/dist/cdn.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Leaflet CSS & JS for Live Maps -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        [x-cloak] { display: none !important; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 3px; }
+    </style>
+</head>
+<body class="h-full font-sans antialiased text-slate-800" x-data="{
+    settingsOpen: false,
+    notificationsOpen: false,
+    messagesOpen: false,
+    profileOpen: false,
+    currentPath: window.location.pathname
+}">
+
+    <div class="flex h-screen overflow-hidden">
+        <!-- 1. LEFT SIDEBAR (Draft.pdf royal-blue aesthetic) -->
+        <aside class="flex flex-col flex-shrink-0 w-64 text-white transition-all duration-300 bg-royal-sidebar shadow-xl">
+            <!-- Brand Logo -->
+            <div class="flex items-center gap-3 px-5 py-5 border-b border-blue-900/60 bg-royal-950/40">
+                <div class="flex items-center justify-center w-10 h-10 font-black tracking-wider text-white rounded-lg shadow-inner bg-gradient-to-br from-blue-500 to-indigo-700">
+                    <i data-lucide="truck" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h1 class="text-base font-bold tracking-tight text-white leading-tight">GKE Trucking</h1>
+                    <p class="text-xs font-medium text-blue-200/80">Logistics Hub &bull; DepEd</p>
+                </div>
+            </div>
+
+            <!-- Navigation Links -->
+            <div class="flex-1 px-3 py-4 space-y-1 overflow-y-auto custom-scrollbar">
+                <div class="px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">Main Menu</div>
+                
+                <a href="index.html" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath === '/dashboard' || currentPath === '/' ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+                    <span>Dashboard</span>
+                </a>
+
+                <a href="tracking.html" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath.includes('/tracking') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <div class="flex items-center gap-3">
+                        <i data-lucide="map-pin" class="w-4 h-4"></i>
+                        <span>Live Tracking</span>
+                    </div>
+                    <span class="px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-blue-200 uppercase bg-blue-500/30 rounded border border-blue-400/40 animate-pulse">Live</span>
+                </a>
+
+                <a href="shipments.html" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath.includes('/shipments') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <div class="flex items-center gap-3">
+                        <i data-lucide="package-search" class="w-4 h-4"></i>
+                        <span>Shipments</span>
+                    </div>
+                    <span class="px-2 py-0.5 text-xs font-semibold text-white bg-blue-600/80 rounded-full">12</span>
+                </a>
+
+                <div class="pt-4 px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">DepEd Operations</div>
+
+                <a href="routes.html" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath.includes('/routes') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <div class="flex items-center gap-3">
+                        <i data-lucide="route" class="w-4 h-4 text-emerald-400"></i>
+                        <span>Route Planner (OSM)</span>
+                    </div>
+                    <span class="px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 bg-emerald-500/30 rounded border border-emerald-400/30">Felt-Map</span>
+                </a>
+
+                <a href="schools.html" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath.includes('/schools') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <i data-lucide="school" class="w-4 h-4"></i>
+                    <span>School Directory</span>
+                </a>
+
+                <a href="pod-audit.html" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath.includes('/pod-audit') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <div class="flex items-center gap-3">
+                        <i data-lucide="camera" class="w-4 h-4"></i>
+                        <span>POD Photo Audit</span>
+                    </div>
+                    <span class="px-2 py-0.5 text-xs font-bold text-amber-900 bg-amber-400 rounded-full">Review</span>
+                </a>
+
+                <a href="iar-custody.html" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath.includes('/iar-custody') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <div class="flex items-center gap-3">
+                        <i data-lucide="file-check-2" class="w-4 h-4"></i>
+                        <span>IAR Chain-of-Custody</span>
+                    </div>
+                    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                </a>
+
+                <a href="pdf-collage.html" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath.includes('/reports') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <i data-lucide="file-text" class="w-4 h-4"></i>
+                    <span>PDF Collage Reports</span>
+                </a>
+
+                <div class="pt-4 px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">Fleet & Drivers</div>
+
+                <a href="fleet.html" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath === '/fleet' ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <i data-lucide="truck" class="w-4 h-4"></i>
+                    <span>Vehicles</span>
+                </a>
+
+                <a href="drivers.html" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath === '/drivers' ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <i data-lucide="users" class="w-4 h-4"></i>
+                    <span>Drivers</span>
+                </a>
+
+                <div class="pt-4 px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">Mobile Field App</div>
+
+                <a href="driver-pwa.html" target="_blank" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 hover:bg-emerald-600/50 hover:text-white">
+                    <div class="flex items-center gap-3">
+                        <i data-lucide="smartphone" class="w-4 h-4 text-emerald-400"></i>
+                        <span>Driver PWA View</span>
+                    </div>
+                    <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                </a>
+            </div>
+
+            <!-- User Status & Quick Settings Trigger -->
+            <div class="p-3 border-t border-blue-900/60 bg-royal-950/40">
+                <button @click="settingsOpen = true" class="flex items-center justify-between w-full px-3 py-2 mb-2 text-xs font-medium text-blue-200 transition-colors rounded-lg hover:bg-blue-800/50">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="settings" class="w-4 h-4"></i>
+                        <span>Settings</span>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+                </button>
+
+                <div @click="profileOpen = true" class="flex items-center gap-3 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-blue-800/40 transition">
+                    <div class="flex items-center justify-center w-8 h-8 font-bold text-white bg-blue-600 rounded-full shadow-inner ring-2 ring-blue-400/40">
+                        A
+                    </div>
+                    <div class="flex-1 min-w-0 text-left">
+                        <p class="text-xs font-semibold text-white truncate">Admin User</p>
+                        <p class="text-[11px] text-blue-300 truncate">GKE Dispatcher</p>
+                    </div>
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 ring-4 ring-emerald-400/20"></span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 2. MAIN CONTENT AREA -->
+        <div class="flex flex-col flex-1 min-w-0 overflow-hidden bg-slate-50">
+            <!-- Top Header Navbar (Draft.pdf style) -->
+            <header class="flex items-center justify-between h-16 px-6 bg-white border-b border-slate-200">
+                <div class="flex items-center gap-4">
+                    <h2 class="text-lg font-bold text-slate-800">Proof-of-Delivery (POD) Audit & Compliance Verification</h2>
+                    <span class="hidden text-xs font-medium text-slate-400 md:inline-block">Wednesday, November 18, 2026 &bull; Asia/Manila (PST)</span>
+                </div>
+
+                <div class="flex items-center gap-3">
+                    <!-- Search Bar -->
+                    <div class="relative w-64">
+                        <i data-lucide="search" class="absolute w-4 h-4 -translate-y-1/2 left-3 top-1/2 text-slate-400"></i>
+                        <input type="text" placeholder="Search shipment, school, driver..." 
+                               class="w-full py-1.5 pl-9 pr-4 text-xs bg-slate-100 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500 focus:bg-white transition" />
+                    </div>
+
+                    <!-- Messages Button -->
+                    <button @click="messagesOpen = true" class="relative p-2 text-slate-500 transition rounded-lg hover:bg-slate-100 hover:text-slate-700">
+                        <i data-lucide="mail" class="w-4 h-4"></i>
+                        <span class="absolute top-1.5 right-1.5 w-2 h-2 bg-blue-600 rounded-full"></span>
+                    </button>
+
+                    <!-- Notifications Button -->
+                    <button @click="notificationsOpen = true" class="relative p-2 text-slate-500 transition rounded-lg hover:bg-slate-100 hover:text-slate-700">
+                        <i data-lucide="bell" class="w-4 h-4"></i>
+                        <span class="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-white"></span>
+                    </button>
+
+                    <!-- Quick Primary Action -->
+                    <a href="shipments.html" class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white rounded-lg shadow-sm bg-royal-600 hover:bg-royal-700 transition">
+                        <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                        <span>+ New Shipment</span>
+                    </a>
+                </div>
+            </header>
+
+            <!-- Main Scrollable Body -->
+            <main class="flex-1 p-6 overflow-y-auto">
+                
+<div class="space-y-6" x-data="{
+    activeTab: 'all',
+    rejectModalOpen: false,
+    rejectSlot: null,
+    rejectSchool: '',
+    rejectReason: '',
+    openReject(slot, school) {
+        this.rejectSlot = slot;
+        this.rejectSchool = school;
+        this.rejectModalOpen = true;
+    },
+    confirmReject() {
+        alert('Rejection notice dispatched to Driver Ramon Dela Cruz for ' + this.rejectSlot);
+        this.rejectModalOpen = false;
+    }
+}">
+
+    <!-- Top Audit Stats -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Audit Photos</div>
+            <div class="text-2xl font-black text-slate-800 mt-1">56</div>
+            <p class="text-[11px] text-slate-400 mt-0.5">Section A (Delivery) + Section B (IDs)</p>
+        </div>
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="text-xs font-semibold text-emerald-600 uppercase tracking-wider">Approved for Clearance</div>
+            <div class="text-2xl font-black text-emerald-700 mt-1">49</div>
+            <p class="text-[11px] text-emerald-600 mt-0.5">DepEd Audit Verified</p>
+        </div>
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="text-xs font-semibold text-purple-600 uppercase tracking-wider">Pending Review</div>
+            <div class="text-2xl font-black text-purple-700 mt-1">5</div>
+            <p class="text-[11px] text-purple-600 mt-0.5">Region XII & VII Submissions</p>
+        </div>
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="text-xs font-semibold text-rose-600 uppercase tracking-wider">Rejected for Re-take</div>
+            <div class="text-2xl font-black text-rose-700 mt-1">2</div>
+            <p class="text-[11px] text-rose-600 mt-0.5">Re-capture notice sent</p>
+        </div>
+    </div>
+
+    <!-- Active Delivery Card: New Buenavista Elementary School (Region XII) -->
+    <div class="bg-white rounded-2xl shadow-xs border border-slate-200/80 overflow-hidden">
+        
+        <!-- School Delivery Header Block -->
+        <div class="p-6 bg-slate-50 border-b border-slate-200/80 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-0.5 text-xs font-black uppercase tracking-wider text-royal-700 bg-royal-100 rounded">
+                        DepEd ID: 130774
+                    </span>
+                    <span class="px-2.5 py-0.5 text-xs font-bold text-emerald-800 bg-emerald-100 rounded-full">
+                        ● Section A & B 100% Uploaded &bull; Ready for 2-Page Clearance
+                    </span>
+                </div>
+                <h3 class="text-lg font-bold text-slate-900 mt-1.5">New Buenavista Elementary School</h3>
+                <div class="text-xs text-slate-600 font-medium space-x-2 mt-0.5">
+                    <span>Region: <strong class="text-slate-800">XII (Surallah, South Cotabato)</strong></span> &bull;
+                    <span>Contract: <strong class="text-slate-800 font-mono">2025-BLR4(001)-BVI-CB002-C171</strong></span> &bull;
+                    <span>Lot: <strong class="text-amber-800">2, 9 & 11</strong></span>
+                </div>
+                <div class="text-xs text-slate-500 mt-0.5">
+                    Driver: <span class="font-semibold text-slate-800">Ramon Dela Cruz (TRK-001 / LAU 3764)</span> &bull; 
+                    Delivered: <span class="font-semibold text-slate-800">2026-10-27 09:23 PST</span>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <a href="pdf-collage.html" target="_blank"
+                   class="flex items-center gap-1.5 px-4 py-2 bg-royal-700 hover:bg-royal-800 text-white rounded-xl text-xs font-bold transition shadow-sm">
+                    <i data-lucide="file-text" class="w-4 h-4"></i>
+                    <span>1-Click 2-Page PDF Collage</span>
+                </a>
+            </div>
+        </div>
+
+        <div class="p-6 space-y-6">
+
+            <!-- SECTION A: DELIVERY VERIFICATION (4 SLOTS) -->
+            <div>
+                <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
+                    <h4 class="text-xs font-black uppercase tracking-wider text-slate-700">Section A: Delivery & Signing Verification (4 Slots)</h4>
+                    <span class="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">4/4 Approved</span>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <!-- Slot 1 -->
+                    <div class="bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
+                        <div class="p-2.5 bg-white border-b border-slate-200 flex justify-between items-center text-xs">
+                            <span class="font-bold text-slate-800">1. Gate & Signage</span>
+                            <span class="px-1.5 py-0.2 text-[9px] font-bold text-emerald-700 bg-emerald-100 rounded">Approved</span>
+                        </div>
+                        <div class="aspect-4/3 bg-slate-900 p-2 text-white text-[9px] flex flex-col justify-between relative">
+                            <div class="flex justify-between">
+                                <span class="bg-black/70 px-1 rounded font-mono">130774</span>
+                                <span class="w-8 h-8 rounded-full bg-royal-950 border border-white text-[6px] font-black flex items-center justify-center">GKE</span>
+                            </div>
+                            <div class="text-center font-bold text-[10px]">
+                                School Gate & Truck LAU 3764
+                            </div>
+                            <div class="text-right text-[8px] font-mono text-slate-300 drop-shadow">
+                                10/27/26 9:26 AM &bull; Surallah<br>Alt:310.2msnm &bull; LAU 3764
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Slot 2 -->
+                    <div class="bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
+                        <div class="p-2.5 bg-white border-b border-slate-200 flex justify-between items-center text-xs">
+                            <span class="font-bold text-slate-800">2. Cargo Unloading</span>
+                            <span class="px-1.5 py-0.2 text-[9px] font-bold text-emerald-700 bg-emerald-100 rounded">Approved</span>
+                        </div>
+                        <div class="aspect-4/3 bg-slate-900 p-2 text-white text-[9px] flex flex-col justify-between relative">
+                            <div class="flex justify-between">
+                                <span class="bg-black/70 px-1 rounded font-mono">130774</span>
+                                <span class="w-8 h-8 rounded-full bg-royal-950 border border-white text-[6px] font-black flex items-center justify-center">GKE</span>
+                            </div>
+                            <div class="text-center font-bold text-[10px]">
+                                Unloading w/ School Whiteboard
+                            </div>
+                            <div class="text-right text-[8px] font-mono text-slate-300 drop-shadow">
+                                10/27/26 9:24 AM &bull; Surallah<br>Alt:307.7msnm &bull; LAU 3764
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Slot 3 -->
+                    <div class="bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
+                        <div class="p-2.5 bg-white border-b border-slate-200 flex justify-between items-center text-xs">
+                            <span class="font-bold text-slate-800">3. Equipment Count</span>
+                            <span class="px-1.5 py-0.2 text-[9px] font-bold text-emerald-700 bg-emerald-100 rounded">Approved</span>
+                        </div>
+                        <div class="aspect-4/3 bg-slate-900 p-2 text-white text-[9px] flex flex-col justify-between relative">
+                            <div class="flex justify-between">
+                                <span class="bg-black/70 px-1 rounded font-mono">130774</span>
+                                <span class="w-8 h-8 rounded-full bg-royal-950 border border-white text-[6px] font-black flex items-center justify-center">GKE</span>
+                            </div>
+                            <div class="text-center font-bold text-[10px]">
+                                25 Boxes Staged in Room
+                            </div>
+                            <div class="text-right text-[8px] font-mono text-slate-300 drop-shadow">
+                                10/27/26 9:23 AM &bull; Surallah<br>Alt:309.0msnm &bull; LAU 3764
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Slot 4 -->
+                    <div class="bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
+                        <div class="p-2.5 bg-white border-b border-slate-200 flex justify-between items-center text-xs">
+                            <span class="font-bold text-slate-800">4. Wet-Ink Signing</span>
+                            <span class="px-1.5 py-0.2 text-[9px] font-bold text-emerald-700 bg-emerald-100 rounded">Approved</span>
+                        </div>
+                        <div class="aspect-4/3 bg-slate-900 p-2 text-white text-[9px] flex flex-col justify-between relative">
+                            <div class="flex justify-between">
+                                <span class="bg-black/70 px-1 rounded font-mono">130774</span>
+                                <span class="w-8 h-8 rounded-full bg-royal-950 border border-white text-[6px] font-black flex items-center justify-center">GKE</span>
+                            </div>
+                            <div class="text-center font-bold text-[10px]">
+                                School Head Signing IAR
+                            </div>
+                            <div class="text-right text-[8px] font-mono text-slate-300 drop-shadow">
+                                10/27/26 9:14 AM &bull; Surallah<br>Alt:319.5msnm &bull; LAU 3764
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECTION B: SIGNATORY & INSPECTOR IDS (3 SLOTS) -->
+            <div>
+                <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
+                    <h4 class="text-xs font-black uppercase tracking-wider text-slate-700">Section B: Official Signatory Identification Cards (Page 2 Requirement)</h4>
+                    <span class="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded">3/3 Verified</span>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <!-- ID 1 -->
+                    <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1">
+                        <div class="flex justify-between items-center">
+                            <span class="text-[10px] font-bold uppercase text-blue-900">PRC Professional ID</span>
+                            <span class="px-1.5 py-0.2 text-[9px] font-bold text-emerald-700 bg-emerald-100 rounded">Verified</span>
+                        </div>
+                        <p class="font-bold text-slate-800">FLOREFES NOVAL PANAGUITON</p>
+                        <p class="text-[11px] text-slate-600">Professional Teacher &bull; Reg: 1048535</p>
+                    </div>
+
+                    <!-- ID 2 -->
+                    <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1">
+                        <div class="flex justify-between items-center">
+                            <span class="text-[10px] font-bold uppercase text-amber-900">Philippines UMID</span>
+                            <span class="px-1.5 py-0.2 text-[9px] font-bold text-emerald-700 bg-emerald-100 rounded">Verified</span>
+                        </div>
+                        <p class="font-bold text-slate-800">ELIZABETH OPELLO ANTONINO</p>
+                        <p class="text-[11px] text-slate-600">CRN: 006-0089-9187-7 &bull; Inspector 2</p>
+                    </div>
+
+                    <!-- ID 3 -->
+                    <div class="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs space-y-1">
+                        <div class="flex justify-between items-center">
+                            <span class="text-[10px] font-bold uppercase text-rose-900">DepEd Official ID</span>
+                            <span class="px-1.5 py-0.2 text-[9px] font-bold text-emerald-700 bg-emerald-100 rounded">Verified</span>
+                        </div>
+                        <p class="font-bold text-slate-800">BERLYN C. MALONES</p>
+                        <p class="text-[11px] text-rose-800 font-semibold">Teacher V / School Head &bull; Emp: 4746258</p>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+</div>
+
+            </main>
+        </div>
+    </div>
+
+    <!-- 3. SLIDE-OVER PANELS (Draft.pdf pages 9, 10, 11, 12) -->
+
+    <!-- Settings Slide-over (Draft.pdf page 9) -->
+    <div x-show="settingsOpen" x-cloak class="relative z-50">
+        <div x-show="settingsOpen" x-transition.opacity class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs" @click="settingsOpen = false"></div>
+        <div class="fixed inset-y-0 right-0 flex max-w-full pl-10">
+            <div x-show="settingsOpen" x-transition:enter="transform transition ease-in-out duration-300"
+                 x-transition:enter-start="translate-x-full" x-transition:enter-end="translate-x-0"
+                 x-transition:leave="transform transition ease-in-out duration-300"
+                 x-transition:leave-start="translate-x-0" x-transition:leave-end="translate-x-full"
+                 class="w-screen max-w-md bg-white shadow-2xl flex flex-col">
+                <div class="flex items-center justify-between px-6 py-4 bg-royal-sidebar text-white">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="settings" class="w-5 h-5"></i>
+                        <h3 class="text-sm font-bold">Settings</h3>
+                    </div>
+                    <button @click="settingsOpen = false" class="text-blue-200 hover:text-white">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+                <div class="p-6 space-y-6 flex-1 overflow-y-auto text-xs">
+                    <div>
+                        <h4 class="font-bold text-slate-400 uppercase tracking-wider mb-3">Notifications</h4>
+                        <div class="space-y-3">
+                            <label class="flex items-center justify-between cursor-pointer">
+                                <span class="font-medium text-slate-700">Push Notifications</span>
+                                <input type="checkbox" checked class="w-4 h-4 text-royal-600 rounded" />
+                            </label>
+                            <label class="flex items-center justify-between cursor-pointer">
+                                <span class="font-medium text-slate-700">Email Alerts on POD Rejection</span>
+                                <input type="checkbox" checked class="w-4 h-4 text-royal-600 rounded" />
+                            </label>
+                            <label class="flex items-center justify-between cursor-pointer">
+                                <span class="font-medium text-slate-700">SMS Alerts for Critical Delays</span>
+                                <input type="checkbox" class="w-4 h-4 text-royal-600 rounded" />
+                            </label>
+                        </div>
+                    </div>
+                    <div class="border-t pt-4">
+                        <h4 class="font-bold text-slate-400 uppercase tracking-wider mb-3">Map & Tracking</h4>
+                        <div class="space-y-3">
+                            <label class="flex items-center justify-between cursor-pointer">
+                                <span class="font-medium text-slate-700">Auto-Refresh Map (every 30s)</span>
+                                <input type="checkbox" checked class="w-4 h-4 text-royal-600 rounded" />
+                            </label>
+                            <label class="flex items-center justify-between cursor-pointer">
+                                <span class="font-medium text-slate-700">Geofence Compliance Alerts</span>
+                                <input type="checkbox" checked class="w-4 h-4 text-royal-600 rounded" />
+                            </label>
+                        </div>
+                    </div>
+                    <div class="border-t pt-4">
+                        <h4 class="font-bold text-slate-400 uppercase tracking-wider mb-3">System Information</h4>
+                        <div class="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-1">
+                            <p class="text-slate-600"><span class="font-semibold">Hub:</span> Cebu Central Logistics Terminal</p>
+                            <p class="text-slate-600"><span class="font-semibold">DepEd Scope:</span> 2026 Nationwide Fulfillment</p>
+                            <p class="text-slate-600"><span class="font-semibold">Version:</span> GKE TMS v2.0 (ISO 25010)</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="p-4 bg-slate-50 border-t flex justify-end gap-2">
+                    <button @click="settingsOpen = false" class="px-3 py-1.5 bg-slate-200 text-slate-700 font-semibold text-xs rounded-lg">Close</button>
+                    <button @click="settingsOpen = false" class="px-4 py-1.5 bg-royal-600 text-white font-semibold text-xs rounded-lg shadow-sm">Save All</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Notifications Modal (Draft.pdf page 11) -->
+    <div x-show="notificationsOpen" x-cloak class="relative z-50">
+        <div x-show="notificationsOpen" x-transition.opacity class="fixed inset-0 bg-slate-900/30" @click="notificationsOpen = false"></div>
+        <div class="fixed inset-0 flex items-center justify-center p-4">
+            <div x-show="notificationsOpen" x-transition class="w-full max-w-md bg-white rounded-xl shadow-2xl overflow-hidden border border-slate-200">
+                <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="bell" class="w-4 h-4 text-royal-600"></i>
+                        <h3 class="text-sm font-bold text-slate-800">Notifications</h3>
+                    </div>
+                    <button @click="notificationsOpen = false" class="text-slate-400 hover:text-slate-600">
+                        <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                </div>
+                <div class="divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                    <div class="p-4 hover:bg-slate-50 transition flex items-start gap-3">
+                        <div class="p-2 bg-amber-100 text-amber-700 rounded-full mt-0.5">
+                            <i data-lucide="alert-triangle" class="w-4 h-4"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs font-semibold text-slate-800">Shipment Delayed</p>
+                            <p class="text-xs text-slate-600">GKE-2026-00089 delayed near Digos due to rain & road clearing.</p>
+                            <span class="text-[10px] text-slate-400">5 min ago</span>
+                        </div>
+                    </div>
+                    <div class="p-4 hover:bg-slate-50 transition flex items-start gap-3">
+                        <div class="p-2 bg-emerald-100 text-emerald-700 rounded-full mt-0.5">
+                            <i data-lucide="check-circle" class="w-4 h-4"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs font-semibold text-slate-800">Delivery Confirmed</p>
+                            <p class="text-xs text-slate-600">Naga National High School (ID: 119842) - 4 POD photos uploaded.</p>
+                            <span class="text-[10px] text-slate-400">1 hr ago</span>
+                        </div>
+                    </div>
+                    <div class="p-4 hover:bg-slate-50 transition flex items-start gap-3">
+                        <div class="p-2 bg-blue-100 text-blue-700 rounded-full mt-0.5">
+                            <i data-lucide="truck" class="w-4 h-4"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs font-semibold text-slate-800">New Shipment Dispatched</p>
+                            <p class="text-xs text-slate-600">GKE-2026-00124 departed Cebu Central Hub for Naga & Talisay.</p>
+                            <span class="text-[10px] text-slate-400">3 hrs ago</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="p-3 bg-slate-50 border-t text-center">
+                    <a href="shipments.html" class="text-xs font-semibold text-royal-600 hover:text-royal-800">View All Shipments &rarr;</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Messages Slide-over (Draft.pdf page 10) -->
+    <div x-show="messagesOpen" x-cloak class="relative z-50">
+        <div x-show="messagesOpen" x-transition.opacity class="fixed inset-0 bg-slate-900/30" @click="messagesOpen = false"></div>
+        <div class="fixed inset-y-0 right-0 flex max-w-full pl-10">
+            <div x-show="messagesOpen" x-transition class="w-screen max-w-md bg-white shadow-2xl flex flex-col">
+                <div class="flex items-center justify-between px-6 py-4 bg-royal-sidebar text-white">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="mail" class="w-5 h-5"></i>
+                        <h3 class="text-sm font-bold">Messages & Dispatch Chat</h3>
+                    </div>
+                    <button @click="messagesOpen = false" class="text-blue-200 hover:text-white">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+                <div class="p-4 border-b bg-slate-50 flex gap-2">
+                    <button class="px-3 py-1 bg-royal-600 text-white rounded text-xs font-semibold">Inbox (3)</button>
+                    <button class="px-3 py-1 bg-white border text-slate-600 rounded text-xs font-medium">Compose</button>
+                </div>
+                <div class="divide-y divide-slate-100 flex-1 overflow-y-auto">
+                    <div class="p-4 hover:bg-slate-50 cursor-pointer">
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="text-xs font-bold text-slate-800">Ramon Dela Cruz (Driver TRK-001)</span>
+                            <span class="text-[10px] text-slate-400">10m ago</span>
+                        </div>
+                        <p class="text-xs text-slate-600 truncate">Arrived at Naga NHS. Principal office is verifying equipment serials.</p>
+                    </div>
+                    <div class="p-4 hover:bg-slate-50 cursor-pointer">
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="text-xs font-bold text-slate-800">Jose Reyes (Driver TRK-002)</span>
+                            <span class="text-[10px] text-slate-400">1h ago</span>
+                        </div>
+                        <p class="text-xs text-slate-600 truncate">En route to Mandaue City NHS. ETA 11:30 AM.</p>
+                    </div>
+                    <div class="p-4 hover:bg-slate-50 cursor-pointer">
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="text-xs font-bold text-slate-800">Ed Embalsado (Warehouse Supervisor)</span>
+                            <span class="text-[10px] text-slate-400">3h ago</span>
+                        </div>
+                        <p class="text-xs text-slate-600 truncate">Batch 04 wet-ink IAR envelopes safely logged into custody vault.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Profile Slide-over (Draft.pdf page 12) -->
+    <div x-show="profileOpen" x-cloak class="relative z-50">
+        <div x-show="profileOpen" x-transition.opacity class="fixed inset-0 bg-slate-900/30" @click="profileOpen = false"></div>
+        <div class="fixed inset-y-0 right-0 flex max-w-full pl-10">
+            <div x-show="profileOpen" x-transition class="w-screen max-w-md bg-white shadow-2xl flex flex-col">
+                <div class="flex items-center justify-between px-6 py-4 bg-royal-sidebar text-white">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="user-check" class="w-5 h-5"></i>
+                        <h3 class="text-sm font-bold">My Profile & Security</h3>
+                    </div>
+                    <button @click="profileOpen = false" class="text-blue-200 hover:text-white">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+                <div class="p-6 text-center border-b bg-gradient-to-b from-royal-50 to-white">
+                    <div class="w-20 h-20 mx-auto font-black text-2xl text-white bg-royal-700 rounded-full flex items-center justify-center shadow-lg ring-4 ring-royal-200">
+                        A
+                    </div>
+                    <h3 class="mt-3 text-base font-bold text-slate-800">Asshlene Nicole Albaño</h3>
+                    <p class="text-xs font-medium text-royal-600">Logistics Administrator / Central Dispatcher</p>
+                    <span class="inline-block px-2.5 py-0.5 mt-2 text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded-full">● Online &bull; Cebu Hub</span>
+                </div>
+                <div class="p-6 space-y-4 flex-1 text-xs">
+                    <div>
+                        <label class="font-bold text-slate-400 uppercase tracking-wider block mb-1">Email</label>
+                        <p class="font-semibold text-slate-700">admin@gketrucking.com</p>
+                    </div>
+                    <div>
+                        <label class="font-bold text-slate-400 uppercase tracking-wider block mb-1">Contact Number</label>
+                        <p class="font-semibold text-slate-700">09950030850 / 09173391108</p>
+                    </div>
+                    <div>
+                        <label class="font-bold text-slate-400 uppercase tracking-wider block mb-1">Headquarters</label>
+                        <p class="font-semibold text-slate-700">Dulce Nombre, Talungon, Bais City &bull; Cebu Logistics Port Terminal</p>
+                    </div>
+                    <div>
+                        <label class="font-bold text-slate-400 uppercase tracking-wider block mb-1">Assigned DepEd Contracts</label>
+                        <p class="font-semibold text-slate-700">Visayas & Mindanao Multi-Modal Distribution (Regions VII, XI)</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        lucide.createIcons();
+    </script>
+</body>
+</html>

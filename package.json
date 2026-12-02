@@ -1,0 +1,23 @@
+{
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "start": "node server.js"
+    },
+    "devDependencies": {
+        "autoprefixer": "^10.4.19",
+        "postcss": "^8.4.38",
+        "tailwindcss": "^3.4.3",
+        "vite": "^5.2.0"
+    },
+    "dependencies": {
+        "alpinejs": "^3.13.8",
+        "dexie": "^4.0.4",
+        "lucide": "^0.368.0",
+        "mysql2": "^3.24.6",
+        "pg": "^8.23.1",
+        "xlsx": "^0.18.5"
+    }
+}

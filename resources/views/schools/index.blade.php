@@ -1,0 +1,357 @@
+@extends('layouts.admin')
+
+@section('title', 'DepEd Master School Directory')
+@section('page_title', 'DepEd Beneficiary School Directory (9,734 Indexed Schools)')
+
+@section('content')
+<div class="space-y-5" x-data="schoolsDirectory()" x-init="init()">
+
+    <!-- Header Toolbar with Excel Import/Export -->
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 bg-white rounded-xl shadow-xs border border-slate-200/80">
+        <div>
+            <h3 class="text-base font-black text-slate-900">DepEd Master School Directory &amp; Delivery Status Ledger</h3>
+            <p class="text-xs text-slate-500 mt-0.5">
+                Showing <strong x-text="schools.length"></strong> of <strong x-text="total.toLocaleString()"></strong> matching schools
+                <span class="text-slate-400">&bull;</span>
+                Synced with <span class="font-semibold text-royal-700">updatedSME.pdf</span> &amp; <span class="font-semibold text-emerald-700">deped_schools.xlsx</span> (Remarks &amp; Authorization inline-editable)
+            </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <label class="cursor-pointer flex items-center gap-1.5 px-3 py-2 bg-royal-50 hover:bg-royal-100 text-royal-800 border border-royal-200 rounded-lg text-xs font-bold transition">
+                <i data-lucide="upload" class="w-4 h-4"></i>
+                <span x-text="uploading ? 'Importing...' : 'Upload Excel (.xlsx)'"></span>
+                <input type="file" accept=".xlsx,.xls" class="hidden" @change="uploadExcel($event)">
+            </label>
+            <a :href="'/api/v1/excel/export' + (selectedRegion && selectedRegion !== 'All Regions' && selectedRegion !== 'NATIONWIDE' ? '?region=' + encodeURIComponent(selectedRegion) : '')"
+               class="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition shadow-xs">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                <span>Export Updated Status (.xlsx)</span>
+            </a>
+        </div>
+    </div>
+
+    <div x-show="toast" x-cloak class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold flex justify-between items-center shadow-xs">
+        <span x-text="toast"></span>
+        <button @click="toast = ''" class="text-base leading-none">&times;</button>
+    </div>
+
+    <!-- Filters Bar (Search + Region + Division + Status + Remarks/Authorization) -->
+    <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80 grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+        <div class="md:col-span-4 relative">
+            <i data-lucide="search" class="absolute w-4 h-4 -translate-y-1/2 left-3 top-1/2 text-slate-400"></i>
+            <input type="text" x-model="search" @keydown.enter="page = 1; loadSchools()"
+                   placeholder="Search 6-digit School ID, Name, Remarks, Authorization..."
+                   class="w-full py-2 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500" />
+        </div>
+
+        <div class="md:col-span-2">
+            <select x-model="selectedRegion" :disabled="isRegionLocked" @change="selectedDivision = ''; page = 1; loadSchools()"
+                    class="w-full py-2 px-2.5 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
+                <option value="NATIONWIDE">All Nationwide (9,734 Schools)</option>
+                <option value="All Regions">Target GKE Regions (VI–XII, CARAGA)</option>
+                <option value="Region VI">Region VI</option>
+                <option value="Region VII">Region VII</option>
+                <option value="Region VIII">Region VIII</option>
+                <option value="Region XI">Region XI</option>
+                <option value="Region XII">Region XII</option>
+                <option value="CARAGA Region">CARAGA Region</option>
+            </select>
+        </div>
+
+        <div class="md:col-span-2">
+            <select x-model="selectedDivision" @change="page = 1; loadSchools()"
+                    class="w-full py-2 px-2.5 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
+                <option value="">All Divisions</option>
+                <template x-for="div in divisions" :key="div">
+                    <option :value="div" x-text="div"></option>
+                </template>
+            </select>
+        </div>
+
+        <div class="md:col-span-1">
+            <select x-model="selectedStatus" @change="page = 1; loadSchools()"
+                    class="w-full py-2 px-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
+                <option value="">All Status</option>
+                <option value="Done">Done</option>
+                <option value="In-Transit">In-Transit</option>
+                <option value="Pending">Pending</option>
+                <option value="Rejected">Rejected</option>
+            </select>
+        </div>
+
+        <div class="md:col-span-2">
+            <select x-model="selectedAuthFilter" @change="page = 1; loadSchools()"
+                    class="w-full py-2 px-2.5 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
+                <option value="">All Remarks &amp; Auth</option>
+                <option value="with_auth">Has Authorization Note</option>
+                <option value="with_designation">With Designation / Auth</option>
+                <option value="needs_auth">Needs Auth / Lacking ID / Pic</option>
+                <option value="delivered_remarks">Remarks: Delivered</option>
+                <option value="not_delivered_remarks">Remarks: Not yet delivered</option>
+            </select>
+        </div>
+
+        <div class="md:col-span-1">
+            <button @click="page = 1; loadSchools()" class="w-full py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-lg font-bold transition">
+                Filter
+            </button>
+        </div>
+    </div>
+
+    <!-- Schools Table -->
+    <div class="bg-white rounded-xl shadow-xs border border-slate-200/80 overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
+                    <tr>
+                        <th class="py-3 px-3.5">School ID &amp; Name</th>
+                        <th class="py-3 px-3.5">Region / Division</th>
+                        <th class="py-3 px-3.5">Lots &amp; Receiver</th>
+                        <th class="py-3 px-3.5">Status</th>
+                        <th class="py-3 px-3.5 min-w-[180px]">REMARKS (Editable)</th>
+                        <th class="py-3 px-3.5 min-w-[200px]">AUTHORIZATION (Editable)</th>
+                        <th class="py-3 px-3.5 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    <template x-if="loading">
+                        <tr>
+                            <td colspan="7" class="py-10 text-center text-slate-400 font-semibold">Loading DepEd schools...</td>
+                        </tr>
+                    </template>
+                    <template x-if="!loading && schools.length === 0">
+                        <tr>
+                            <td colspan="7" class="py-10 text-center text-slate-400 font-semibold">No schools match your current search/filter.</td>
+                        </tr>
+                    </template>
+                    <template x-for="s in schools" :key="s.id">
+                        <tr class="hover:bg-blue-50/30 transition align-top">
+                            <td class="py-3 px-3.5">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="px-1.5 py-0.5 bg-royal-100 text-royal-800 rounded font-mono font-bold text-[10px]" x-text="s.school_id"></span>
+                                    <span x-show="s.pin_verified" class="text-[9px] text-emerald-700 font-bold" title="GPS Pin Verified">✓ GPS</span>
+                                </div>
+                                <div class="font-bold text-slate-900 mt-1 leading-snug" x-text="s.school_name"></div>
+                                <div class="text-[10px] text-slate-400 truncate max-w-[220px]" x-text="s.municipality + ', ' + s.division"></div>
+                            </td>
+                            <td class="py-3 px-3.5 whitespace-nowrap">
+                                <div class="font-bold text-slate-800" x-text="s.region"></div>
+                                <div class="text-slate-600 text-[11px]" x-text="s.division"></div>
+                                <div class="text-[10px] text-slate-400" x-text="s.municipality"></div>
+                            </td>
+                            <td class="py-3 px-3.5">
+                                <div class="font-bold text-amber-800 text-[10px]" x-text="(s.lot_no || 'LOT NO. 2, 9 & 11') + ' (' + (s.total_cartons || 0) + ' ctns)'"></div>
+                                <div class="font-semibold text-slate-800 text-[11px] mt-0.5 truncate max-w-[170px]" x-text="s.received_by || s.contact_person || '—'"></div>
+                                <div class="font-mono text-[10px] text-slate-500" x-text="(s.received_contact || s.contact_number || '—') + (s.date_received ? ' • ' + s.date_received : '')"></div>
+                            </td>
+                            <td class="py-3 px-3.5 whitespace-nowrap">
+                                <select :value="normalizeStatus(s.delivery_status)" @change="updateSchoolField(s, { delivery_status: $event.target.value })"
+                                        class="px-2 py-1 rounded-lg text-[11px] font-bold border"
+                                        :class="{
+                                            'bg-emerald-50 border-emerald-300 text-emerald-800': normalizeStatus(s.delivery_status) === 'Done',
+                                            'bg-blue-50 border-blue-300 text-blue-800': normalizeStatus(s.delivery_status) === 'In-Transit',
+                                            'bg-rose-50 border-rose-300 text-rose-800': normalizeStatus(s.delivery_status) === 'Rejected',
+                                            'bg-amber-50 border-amber-300 text-amber-800': normalizeStatus(s.delivery_status) === 'Pending'
+                                        }">
+                                    <option value="Pending">Pending</option>
+                                    <option value="In-Transit">In-Transit</option>
+                                    <option value="Done">Done</option>
+                                    <option value="Rejected">Rejected</option>
+                                </select>
+                            </td>
+                            <!-- INLINE EDITABLE REMARKS COLUMN -->
+                            <td class="py-3 px-3.5">
+                                <div class="flex items-center gap-1">
+                                    <input type="text" x-model="s.remarks" list="remarksPresets"
+                                           @keydown.enter="saveRowNotes(s)"
+                                           placeholder="Delivered / Not yet delivered..."
+                                           class="w-full px-2 py-1 text-[11px] bg-slate-50 border border-slate-200 rounded focus:bg-white focus:outline-none focus:ring-2 focus:ring-royal-500" />
+                                </div>
+                            </td>
+                            <!-- INLINE EDITABLE AUTHORIZATION COLUMN -->
+                            <td class="py-3 px-3.5">
+                                <div class="flex items-center gap-1">
+                                    <input type="text" x-model="s.authorization" list="authPresets"
+                                           @keydown.enter="saveRowNotes(s)"
+                                           placeholder="WITH DESIGNATION, LACKING 1 I.D..."
+                                           class="w-full px-2 py-1 text-[11px] rounded border focus:bg-white focus:outline-none focus:ring-2 focus:ring-royal-500"
+                                           :class="s.authorization ? (/need|lacking|waiting|no /i.test(s.authorization) ? 'bg-amber-50 border-amber-300 text-amber-900 font-semibold' : 'bg-indigo-50 border-indigo-200 text-indigo-900 font-semibold') : 'bg-slate-50 border-slate-200 text-slate-700'" />
+                                    <button @click="saveRowNotes(s)" title="Save Remarks & Authorization"
+                                            class="px-2 py-1 bg-royal-600 hover:bg-royal-700 text-white rounded text-[10px] font-bold flex-shrink-0 transition">
+                                        Save
+                                    </button>
+                                </div>
+                            </td>
+                            <td class="py-3 px-3.5 text-right whitespace-nowrap space-y-1">
+                                <div class="flex items-center justify-end gap-1">
+                                    <a :href="'/pod-audit?school=' + encodeURIComponent(s.school_id)"
+                                       class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded font-bold text-[10px]">
+                                        Audit
+                                    </a>
+                                    <a :href="'/reports/pdf-collage/' + encodeURIComponent(s.school_id)" target="_blank"
+                                       class="px-2 py-1 bg-royal-50 hover:bg-royal-100 text-royal-800 border border-royal-200 rounded font-bold text-[10px]">
+                                        Collage
+                                    </a>
+                                    <a :href="'/routes?pin_school=' + encodeURIComponent(s.school_id)"
+                                       class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded font-bold text-[10px]">
+                                        Pin
+                                    </a>
+                                </div>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+
+        <datalist id="remarksPresets">
+            <option value="Delivered"></option>
+            <option value="Not yet delivered"></option>
+            <option value="Delivered & IAR wet-ink signed"></option>
+            <option value="Partially delivered"></option>
+            <option value="Rescheduled - Weather / Road access"></option>
+        </datalist>
+        <datalist id="authPresets">
+            <option value="WITH DESIGNATION"></option>
+            <option value="WITH AUTHORIZATION"></option>
+            <option value="w/ hand written authorization"></option>
+            <option value="NEED DESIGNATION/AUTHORIZATION"></option>
+            <option value="AUTHORIZATION FROM AO"></option>
+            <option value="LACKING 1 I.D"></option>
+            <option value="waiting picture"></option>
+            <option value="no picture sent yet"></option>
+        </datalist>
+
+        <!-- Pagination -->
+        <div class="p-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs">
+            <button @click="if (page > 1) { page--; loadSchools(); }" :disabled="page <= 1"
+                    class="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold text-slate-700 disabled:opacity-40">
+                &larr; Previous
+            </button>
+            <span class="font-semibold text-slate-600">
+                Page <strong x-text="page"></strong> of <strong x-text="Math.max(1, Math.ceil(total / limit))"></strong>
+                (<span x-text="total.toLocaleString()"></span> schools)
+            </span>
+            <button @click="if (page * limit < total) { page++; loadSchools(); }" :disabled="page * limit >= total"
+                    class="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold text-slate-700 disabled:opacity-40">
+                Next &rarr;
+            </button>
+        </div>
+    </div>
+
+</div>
+
+<script>
+function schoolsDirectory() {
+    return {
+        authUser: window.__GKE_USER__ || null,
+        schools: [],
+        divisions: [],
+        total: 0,
+        page: 1,
+        limit: 50,
+        search: '',
+        selectedRegion: 'NATIONWIDE',
+        selectedDivision: '',
+        selectedStatus: '',
+        selectedAuthFilter: '',
+        isRegionLocked: false,
+        loading: false,
+        uploading: false,
+        toast: '',
+
+        normalizeStatus(st) {
+            const s = String(st || 'Pending').toLowerCase();
+            if (s === 'done' || s === 'delivered' || s === 'completed') return 'Done';
+            if (s === 'in-transit') return 'In-Transit';
+            if (s === 'rejected') return 'Rejected';
+            return 'Pending';
+        },
+
+        async init() {
+            const urlP = new URLSearchParams(window.location.search);
+            if (urlP.get('q')) this.search = urlP.get('q');
+            if (urlP.get('region')) this.selectedRegion = urlP.get('region');
+            if (urlP.get('division')) this.selectedDivision = urlP.get('division');
+
+            if (this.authUser && this.authUser.role === 'Region Coordinator' && this.authUser.assigned_region && this.authUser.assigned_region !== 'All Regions') {
+                this.isRegionLocked = true;
+                this.selectedRegion = this.authUser.assigned_region;
+            }
+            await this.loadSchools();
+            this.$nextTick(() => lucide.createIcons());
+        },
+        async loadSchools() {
+            this.loading = true;
+            try {
+                const p = new URLSearchParams({
+                    page: this.page,
+                    limit: this.limit,
+                    q: this.search,
+                    region: this.selectedRegion,
+                    division: this.selectedDivision,
+                    status: this.selectedStatus,
+                    auth_filter: this.selectedAuthFilter
+                });
+                const res = await fetch('/api/v1/schools?' + p.toString());
+                if (res.ok) {
+                    const data = await res.json();
+                    this.schools = data.schools || [];
+                    this.total = data.total || 0;
+                    this.divisions = data.divisions || [];
+                }
+            } finally {
+                this.loading = false;
+            }
+        },
+        async updateSchoolField(school, payload) {
+            const res = await fetch(`/api/v1/schools/${school.id}/details`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (data.school) {
+                    school.delivery_status = data.school.delivery_status;
+                    school.remarks = data.school.remarks || '';
+                    school.authorization = data.school.authorization || '';
+                    school.date_received = data.school.date_received || '';
+                }
+                this.toast = `Saved updates for ${school.school_name} (${school.school_id}).`;
+                setTimeout(() => this.toast = '', 3500);
+            }
+        },
+        async saveRowNotes(school) {
+            await this.updateSchoolField(school, {
+                remarks: school.remarks || '',
+                authorization: school.authorization || ''
+            });
+        },
+        async uploadExcel(event) {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            this.uploading = true;
+            try {
+                const buf = await file.arrayBuffer();
+                const res = await fetch('/api/v1/excel/import', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/octet-stream' },
+                    body: buf
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    this.toast = `Imported ${data.schoolsUpserted.toLocaleString()} schools & ${data.regionalStatusesParsed.toLocaleString()} regional statuses!`;
+                    await this.loadSchools();
+                } else {
+                    alert(data.error || 'Import failed');
+                }
+            } finally {
+                this.uploading = false;
+                event.target.value = '';
+            }
+        }
+    };
+}
+</script>
+@endsection

@@ -1,0 +1,496 @@
+@extends('layouts.admin')
+
+@section('title', 'Multi-Region Analytics Dashboard')
+@section('page_title', 'Multi-Region & Division Fulfillment Analytics')
+
+@section('content')
+<div class="space-y-6" x-data="dashboardAnalytics()" x-init="init()">
+
+    <!-- 1. HERO BANNER + EXCEL IMPORT / EXPORT TOOLBAR -->
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-6 bg-gradient-to-r from-royal-950 via-royal-900 to-blue-700 text-white rounded-2xl shadow-lg border border-blue-900/50">
+        <div>
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/25 text-emerald-200 border border-emerald-400/40">
+                    ● Live DepEd 2026 Masterlist
+                </span>
+                <span class="text-xs text-blue-200 font-semibold" x-text="(summary.nationwideTotal || 0).toLocaleString() + ' Total Schools Indexed'"></span>
+            </div>
+            <h1 class="text-2xl font-black tracking-tight mt-1">
+                Welcome back, <span x-text="authUser?.name || 'Admin'"></span>!
+            </h1>
+            <p class="mt-0.5 text-xs text-blue-100/90 font-medium">
+                GKE Trucking Services &bull; Multi-Region Fulfillment Overview (Regions VI, VII, VIII, XI, XII &amp; CARAGA)
+            </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2.5">
+            <!-- Upload Excel (.xlsx) -->
+            <label class="cursor-pointer flex items-center gap-2 px-3.5 py-2 bg-white/15 hover:bg-white/25 border border-white/25 rounded-xl text-xs font-bold transition shadow-sm">
+                <i data-lucide="upload" class="w-4 h-4 text-sky-200"></i>
+                <span x-text="uploadingExcel ? 'Importing Excel...' : 'Upload Excel (.xlsx)'"></span>
+                <input type="file" accept=".xlsx,.xls" class="hidden" @change="uploadExcel($event)" :disabled="uploadingExcel">
+            </label>
+
+            <!-- Export Updated Status (.xlsx) -->
+            <a :href="'/api/v1/excel/export' + (selectedRegion !== 'All Regions' ? '?region=' + encodeURIComponent(selectedRegion) : '')"
+               class="flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-md">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                <span>Export Updated Status (.xlsx)</span>
+            </a>
+
+            <a href="/routes" class="flex items-center gap-2 px-3.5 py-2 bg-royal-500 hover:bg-royal-600 rounded-xl text-xs font-bold transition shadow-md">
+                <i data-lucide="route" class="w-4 h-4"></i>
+                <span>OSRM Route Planner</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- Import / Action Feedback Toast -->
+    <div x-show="toast" x-cloak x-transition
+         class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-bold flex items-center justify-between shadow-sm">
+        <div class="flex items-center gap-2">
+            <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600"></i>
+            <span x-text="toast"></span>
+        </div>
+        <button @click="toast = ''" class="text-emerald-700 hover:text-emerald-950 font-black">&times;</button>
+    </div>
+
+    <!-- 2. REGION FILTER TABS (Matching deped_schools.xlsx) -->
+    <div class="bg-white rounded-xl border border-slate-200/90 p-2 shadow-xs flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+            <template x-for="reg in regionTabs" :key="reg">
+                <button @click="selectRegion(reg)"
+                        :disabled="isRegionLocked && reg !== lockedRegion"
+                        class="px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1.5"
+                        :class="selectedRegion === reg
+                            ? 'bg-royal-700 text-white shadow-sm'
+                            : (isRegionLocked && reg !== lockedRegion
+                                ? 'bg-slate-50 text-slate-300 cursor-not-allowed'
+                                : 'bg-slate-100/80 text-slate-700 hover:bg-royal-50 hover:text-royal-800')">
+                    <span x-text="reg"></span>
+                </button>
+            </template>
+        </div>
+
+        <div class="flex items-center gap-2 px-2 text-[11px] font-semibold text-slate-500">
+            <span x-show="isRegionLocked" class="px-2 py-0.5 bg-indigo-100 text-indigo-800 rounded font-bold">
+                Coordinator Scope Locked
+            </span>
+            <span x-text="'Showing: ' + selectedRegion"></span>
+        </div>
+    </div>
+
+    <!-- 3. TOP SUMMARY KPI STRIP FOR SELECTED REGION -->
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Deliveries</span>
+                <div class="p-1.5 bg-blue-50 text-blue-600 rounded-lg"><i data-lucide="school" class="w-4 h-4"></i></div>
+            </div>
+            <div class="text-2xl font-black text-slate-900" x-text="(activeTotals.total || 0).toLocaleString()">0</div>
+            <div class="text-[11px] text-blue-600 font-semibold mt-1" x-text="selectedRegion"></div>
+        </div>
+
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Completed (Done)</span>
+                <div class="p-1.5 bg-emerald-50 text-emerald-600 rounded-lg"><i data-lucide="check-circle-2" class="w-4 h-4"></i></div>
+            </div>
+            <div class="text-2xl font-black text-emerald-700" x-text="(activeTotals.done || 0).toLocaleString()">0</div>
+            <div class="text-[11px] text-emerald-600 font-bold mt-1" x-text="(activeTotals.pct || 0).toFixed(2) + '% Completion'"></div>
+        </div>
+
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-amber-600">Pending</span>
+                <div class="p-1.5 bg-amber-50 text-amber-600 rounded-lg"><i data-lucide="clock" class="w-4 h-4"></i></div>
+            </div>
+            <div class="text-2xl font-black text-amber-700" x-text="(activeTotals.pending || 0).toLocaleString()">0</div>
+            <div class="text-[11px] text-slate-500 font-semibold mt-1">Remaining deliveries</div>
+        </div>
+
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-600">Total Cartons</span>
+                <div class="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg"><i data-lucide="boxes" class="w-4 h-4"></i></div>
+            </div>
+            <div class="text-2xl font-black text-indigo-900" x-text="(activeTotals.cartons || 0).toLocaleString()">0</div>
+            <div class="text-[11px] text-indigo-600 font-semibold mt-1">Lots 2, 9 &amp; 11 Combined</div>
+        </div>
+
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-purple-600">POD / IAR Ready</span>
+                <div class="p-1.5 bg-purple-50 text-purple-600 rounded-lg"><i data-lucide="file-check-2" class="w-4 h-4"></i></div>
+            </div>
+            <div class="text-2xl font-black text-purple-700" x-text="summary.podPhotoCount || 7">7</div>
+            <div class="text-[11px] mt-1">
+                <a href="/reports/pdf-collage/1" target="_blank" class="text-royal-600 hover:underline font-bold">Open 2-Page Collage &rarr;</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- 4. REGIONAL COMPLETION CARDS (6 GKE TARGET REGIONS) -->
+    <div>
+        <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
+                <i data-lucide="map" class="w-4 h-4 text-royal-600"></i>
+                <span>Regional Completion Cards (Workbook Summary Sheet)</span>
+            </h2>
+            <span class="text-xs text-slate-500 font-medium">Click any region card to drill down into its divisions</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <template x-for="card in regionalCards" :key="card.region">
+                <div @click="if (!isRegionLocked || card.region === lockedRegion) selectRegion(card.region)"
+                     class="bg-white rounded-xl p-4 border-2 transition cursor-pointer hover:shadow-md"
+                     :class="selectedRegion === card.region
+                         ? 'border-royal-600 ring-2 ring-royal-100 shadow-sm'
+                         : 'border-slate-200/90 hover:border-royal-300'">
+                    <div class="flex items-center justify-between mb-2">
+                        <h3 class="text-sm font-black text-slate-900" x-text="card.region"></h3>
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-black"
+                              :class="card.pct > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'"
+                              x-text="card.pct.toFixed(2) + '%'"></span>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-2 text-center my-3 bg-slate-50 rounded-lg p-2 border border-slate-100">
+                        <div>
+                            <div class="text-[10px] font-bold uppercase text-slate-400">Total</div>
+                            <div class="text-base font-black text-slate-800" x-text="card.total.toLocaleString()"></div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] font-bold uppercase text-emerald-600">Done</div>
+                            <div class="text-base font-black text-emerald-700" x-text="card.done.toLocaleString()"></div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] font-bold uppercase text-amber-600">Pending</div>
+                            <div class="text-base font-black text-amber-700" x-text="card.pending.toLocaleString()"></div>
+                        </div>
+                    </div>
+
+                    <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                        <div class="h-full bg-gradient-to-r from-royal-600 to-emerald-500 rounded-full transition-all duration-500"
+                             :style="'width: ' + Math.min(100, Math.max(card.pct, card.done > 0 ? 3 : 0)) + '%'"></div>
+                    </div>
+                    <div class="flex items-center justify-between text-[11px] text-slate-500 mt-2">
+                        <span x-text="card.divisions + ' Divisions'"></span>
+                        <span class="font-mono font-semibold text-royal-700" x-text="(card.cartons || 0).toLocaleString() + ' ctns'"></span>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
+    <!-- 5. LOT CARGO SUMMARY WIDGET (LOT 2, LOT 9, LOT 11) -->
+    <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-100">
+            <div class="flex items-center gap-2">
+                <i data-lucide="package-check" class="w-5 h-5 text-royal-600"></i>
+                <div>
+                    <h2 class="text-sm font-black text-slate-900">Lot Cargo Summary (Carton Counts, CBM &amp; Gross Weight)</h2>
+                    <p class="text-[11px] text-slate-500">Live cargo aggregation for <strong x-text="selectedRegion"></strong> computed from DepEd Raw Data &amp; Item Parameters</p>
+                </div>
+            </div>
+            <button @click="openChecklistModal()"
+                    class="px-3.5 py-1.5 bg-royal-50 hover:bg-royal-100 text-royal-800 border border-royal-200 rounded-lg text-xs font-bold flex items-center gap-1.5 transition">
+                <i data-lucide="clipboard-list" class="w-4 h-4"></i>
+                <span>Inspect Item Checklists (<span x-text="summary.checklistCount || 0"></span>)</span>
+            </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <!-- Lot 2 -->
+            <div class="p-4 rounded-xl bg-gradient-to-br from-blue-50 to-white border border-blue-200/80">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="px-2.5 py-0.5 bg-royal-700 text-white rounded text-[10px] font-black uppercase">LOT 2</span>
+                    <span class="text-[11px] font-bold text-royal-700">Science &amp; Math Equipment</span>
+                </div>
+                <h3 class="text-sm font-black text-slate-900 mb-3">BLR Science &amp; Math Equipment</h3>
+                <div class="grid grid-cols-3 gap-2 text-xs">
+                    <div class="bg-white p-2.5 rounded-lg border border-blue-100">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Cartons</span>
+                        <span class="text-sm font-black text-royal-900" x-text="(lots.lot2.cartons || 0).toLocaleString()">0</span>
+                    </div>
+                    <div class="bg-white p-2.5 rounded-lg border border-blue-100">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Total CBM</span>
+                        <span class="text-sm font-black text-blue-700" x-text="(lots.lot2.cbm || 0).toFixed(2)">0.00</span>
+                    </div>
+                    <div class="bg-white p-2.5 rounded-lg border border-blue-100">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Gross Wt</span>
+                        <span class="text-sm font-black text-slate-800" x-text="Math.round(lots.lot2.gross_wt || 0).toLocaleString() + ' kg'">0 kg</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Lot 9 -->
+            <div class="p-4 rounded-xl bg-gradient-to-br from-emerald-50 to-white border border-emerald-200/80">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="px-2.5 py-0.5 bg-emerald-700 text-white rounded text-[10px] font-black uppercase">LOT 9</span>
+                    <span class="text-[11px] font-bold text-emerald-700">Mathematics Manipulatives</span>
+                </div>
+                <h3 class="text-sm font-black text-slate-900 mb-3">Math Tools &amp; Teaching Kits</h3>
+                <div class="grid grid-cols-3 gap-2 text-xs">
+                    <div class="bg-white p-2.5 rounded-lg border border-emerald-100">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Cartons</span>
+                        <span class="text-sm font-black text-emerald-900" x-text="(lots.lot9.cartons || 0).toLocaleString()">0</span>
+                    </div>
+                    <div class="bg-white p-2.5 rounded-lg border border-emerald-100">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Total CBM</span>
+                        <span class="text-sm font-black text-emerald-700" x-text="(lots.lot9.cbm || 0).toFixed(2)">0.00</span>
+                    </div>
+                    <div class="bg-white p-2.5 rounded-lg border border-emerald-100">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Gross Wt</span>
+                        <span class="text-sm font-black text-slate-800" x-text="Math.round(lots.lot9.gross_wt || 0).toLocaleString() + ' kg'">0 kg</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Lot 11 -->
+            <div class="p-4 rounded-xl bg-gradient-to-br from-amber-50 to-white border border-amber-200/80">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="px-2.5 py-0.5 bg-amber-600 text-white rounded text-[10px] font-black uppercase">LOT 11</span>
+                    <span class="text-[11px] font-bold text-amber-800">Biology &amp; Health Models</span>
+                </div>
+                <h3 class="text-sm font-black text-slate-900 mb-3">Human Anatomy Models</h3>
+                <div class="grid grid-cols-3 gap-2 text-xs">
+                    <div class="bg-white p-2.5 rounded-lg border border-amber-100">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Cartons</span>
+                        <span class="text-sm font-black text-amber-900" x-text="(lots.lot11.cartons || 0).toLocaleString()">0</span>
+                    </div>
+                    <div class="bg-white p-2.5 rounded-lg border border-amber-100">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Total CBM</span>
+                        <span class="text-sm font-black text-amber-700" x-text="(lots.lot11.cbm || 0).toFixed(2)">0.00</span>
+                    </div>
+                    <div class="bg-white p-2.5 rounded-lg border border-amber-100">
+                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Gross Wt</span>
+                        <span class="text-sm font-black text-slate-800" x-text="Math.round(lots.lot11.gross_wt || 0).toLocaleString() + ' kg'">0 kg</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 6. DIVISION-LEVEL BREAKDOWN TABLE (Matching Summary (Details) Sheet) -->
+    <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+        <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+                <h2 class="text-sm font-black text-slate-900 flex items-center gap-2">
+                    <i data-lucide="bar-chart-3" class="w-4 h-4 text-royal-600"></i>
+                    <span>Division-Level Fulfillment Breakdown</span>
+                </h2>
+                <p class="text-[11px] text-slate-500 mt-0.5">
+                    Detailed progress across DepEd Divisions (e.g., Davao City, Digos City, North Cotabato, South Cotabato, Bohol, Iloilo)
+                </p>
+            </div>
+            <div class="flex items-center gap-2">
+                <div class="relative">
+                    <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input type="text" x-model="divSearch" placeholder="Filter division (e.g. Bohol, Davao)..."
+                           class="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500 w-56">
+                </div>
+                <span class="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1.5 rounded-lg"
+                      x-text="filteredDivisions.length + ' Divisions'"></span>
+            </div>
+        </div>
+
+        <div class="overflow-x-auto max-h-[460px] overflow-y-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200 sticky top-0 z-10">
+                    <tr>
+                        <th class="py-3 px-4">Division</th>
+                        <th class="py-3 px-4">Region</th>
+                        <th class="py-3 px-4 text-right">Total Deliveries</th>
+                        <th class="py-3 px-4 text-right text-emerald-700">Done</th>
+                        <th class="py-3 px-4 text-right text-amber-700">Pending</th>
+                        <th class="py-3 px-4 text-right">Cartons</th>
+                        <th class="py-3 px-4 w-44">% Completion</th>
+                        <th class="py-3 px-4 text-right">Action</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    <template x-for="d in filteredDivisions" :key="d.region + '::' + d.division">
+                        <tr class="hover:bg-blue-50/40 transition">
+                            <td class="py-2.5 px-4 font-bold text-slate-900" x-text="d.division"></td>
+                            <td class="py-2.5 px-4">
+                                <span class="px-2 py-0.5 rounded bg-royal-50 text-royal-800 text-[10px] font-bold" x-text="d.region"></span>
+                            </td>
+                            <td class="py-2.5 px-4 text-right font-mono font-bold text-slate-800" x-text="d.total.toLocaleString()"></td>
+                            <td class="py-2.5 px-4 text-right font-mono font-bold text-emerald-700" x-text="d.done.toLocaleString()"></td>
+                            <td class="py-2.5 px-4 text-right font-mono font-bold text-amber-700" x-text="d.pending.toLocaleString()"></td>
+                            <td class="py-2.5 px-4 text-right font-mono text-slate-600" x-text="(d.cartons || 0).toLocaleString()"></td>
+                            <td class="py-2.5 px-4">
+                                <div class="flex items-center gap-2">
+                                    <div class="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                                        <div class="h-full bg-emerald-500 rounded-full" :style="'width: ' + Math.min(100, d.pct) + '%'"></div>
+                                    </div>
+                                    <span class="font-mono font-bold text-[11px] w-12 text-right" x-text="d.pct.toFixed(1) + '%'"></span>
+                                </div>
+                            </td>
+                            <td class="py-2.5 px-4 text-right">
+                                <a :href="'/schools?region=' + encodeURIComponent(d.region) + '&division=' + encodeURIComponent(d.division)"
+                                   class="px-2.5 py-1 bg-slate-100 hover:bg-royal-600 hover:text-white text-slate-700 rounded font-bold transition text-[11px]">
+                                    Schools &rarr;
+                                </a>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- MODAL: ITEM CHECKLISTS (from Item Parameters & Raw Item list) -->
+    <div x-show="checklistModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+        <div class="w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[85vh] flex flex-col">
+            <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between">
+                <div>
+                    <h3 class="text-sm font-bold">DepEd Equipment Item Checklists (Item Parameters &amp; Raw Item List)</h3>
+                    <p class="text-[11px] text-blue-200">Parsed directly from deped_schools.xlsx</p>
+                </div>
+                <button @click="checklistModalOpen = false" class="text-blue-200 hover:text-white text-lg">&times;</button>
+            </div>
+            <div class="p-4 border-b bg-slate-50 flex items-center gap-2">
+                <template x-for="lotF in ['All', 'Lot 2', 'Lot 9', 'Lot 11']" :key="lotF">
+                    <button @click="checklistLotFilter = lotF"
+                            class="px-3 py-1 rounded-lg text-xs font-bold"
+                            :class="checklistLotFilter === lotF ? 'bg-royal-600 text-white' : 'bg-white border border-slate-200 text-slate-700'"
+                            x-text="lotF"></button>
+                </template>
+            </div>
+            <div class="overflow-y-auto flex-1">
+                <table class="w-full text-xs text-left">
+                    <thead class="bg-slate-100 text-slate-600 uppercase text-[10px] sticky top-0">
+                        <tr>
+                            <th class="py-2.5 px-3">Lot</th>
+                            <th class="py-2.5 px-3">Key Stage</th>
+                            <th class="py-2.5 px-3">Item Description</th>
+                            <th class="py-2.5 px-3 text-right">Cartons</th>
+                            <th class="py-2.5 px-3 text-right">Total CBM</th>
+                            <th class="py-2.5 px-3 text-right">Gross Wt (kg)</th>
+                            <th class="py-2.5 px-3">Source</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        <template x-for="it in filteredChecklists" :key="it.id">
+                            <tr class="hover:bg-slate-50">
+                                <td class="py-2 px-3 font-bold text-royal-800 whitespace-nowrap" x-text="it.lot_no"></td>
+                                <td class="py-2 px-3 text-slate-600 whitespace-nowrap" x-text="it.key_stage"></td>
+                                <td class="py-2 px-3 font-semibold text-slate-900" x-text="it.item_name"></td>
+                                <td class="py-2 px-3 text-right font-mono" x-text="(it.total_carton || it.total_qty || 0).toLocaleString()"></td>
+                                <td class="py-2 px-3 text-right font-mono" x-text="Number(it.total_cbm || 0).toFixed(2)"></td>
+                                <td class="py-2 px-3 text-right font-mono" x-text="Number(it.total_gross_wt_kg || it.gross_wt_kg || 0).toLocaleString()"></td>
+                                <td class="py-2 px-3 text-[10px] text-slate-400" x-text="it.source_sheet"></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+function dashboardAnalytics() {
+    return {
+        authUser: window.__GKE_USER__ || null,
+        regionTabs: ['All Regions', 'Region VI', 'Region VII', 'Region VIII', 'Region XI', 'Region XII', 'CARAGA Region'],
+        selectedRegion: 'All Regions',
+        isRegionLocked: false,
+        lockedRegion: '',
+        summary: {},
+        regionalCards: [],
+        divisions: [],
+        lots: {
+            lot2: { cartons: 0, cbm: 0, gross_wt: 0 },
+            lot9: { cartons: 0, cbm: 0, gross_wt: 0 },
+            lot11: { cartons: 0, cbm: 0, gross_wt: 0 }
+        },
+        activeTotals: { total: 0, done: 0, pending: 0, pct: 0, cartons: 0 },
+        divSearch: '',
+        uploadingExcel: false,
+        toast: '',
+        checklistModalOpen: false,
+        checklists: [],
+        checklistLotFilter: 'All',
+
+        get filteredDivisions() {
+            const q = this.divSearch.toLowerCase().trim();
+            if (!q) return this.divisions;
+            return this.divisions.filter(d =>
+                (d.division || '').toLowerCase().includes(q) || (d.region || '').toLowerCase().includes(q)
+            );
+        },
+        get filteredChecklists() {
+            if (this.checklistLotFilter === 'All') return this.checklists;
+            return this.checklists.filter(i => i.lot_no === this.checklistLotFilter);
+        },
+
+        async init() {
+            if (this.authUser && this.authUser.role === 'Region Coordinator' && this.authUser.assigned_region && this.authUser.assigned_region !== 'All Regions') {
+                this.isRegionLocked = true;
+                this.lockedRegion = this.authUser.assigned_region;
+                this.selectedRegion = this.authUser.assigned_region;
+            }
+            await this.fetchAnalytics();
+            this.$nextTick(() => lucide.createIcons());
+        },
+        async selectRegion(reg) {
+            this.selectedRegion = reg;
+            await this.fetchAnalytics();
+        },
+        async fetchAnalytics() {
+            const params = new URLSearchParams();
+            if (this.selectedRegion && this.selectedRegion !== 'All Regions') {
+                params.set('region', this.selectedRegion);
+            }
+            const res = await fetch('/api/v1/dashboard/analytics?' + params.toString());
+            if (!res.ok) return;
+            const data = await res.json();
+            this.summary = data.summary || {};
+            this.regionalCards = data.regionalCards || [];
+            this.divisions = data.divisions || [];
+            this.lots = data.lots || this.lots;
+            this.activeTotals = data.activeTotals || this.activeTotals;
+            this.$nextTick(() => lucide.createIcons());
+        },
+        async openChecklistModal() {
+            this.checklistModalOpen = true;
+            if (this.checklists.length === 0) {
+                const res = await fetch('/api/v1/item-checklists');
+                if (res.ok) {
+                    const data = await res.json();
+                    this.checklists = data.items || [];
+                }
+            }
+        },
+        async uploadExcel(event) {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            this.uploadingExcel = true;
+            try {
+                const buf = await file.arrayBuffer();
+                const res = await fetch('/api/v1/excel/import', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) },
+                    body: buf
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    alert(data.error || 'Excel import failed');
+                } else {
+                    this.toast = `Excel Imported (${file.name}): ${data.schoolsUpserted.toLocaleString()} schools, ${data.regionalStatusesParsed.toLocaleString()} regional statuses, ${data.checklistItemsImported} checklist items updated in ${data.elapsedMs}ms.`;
+                    await this.fetchAnalytics();
+                }
+            } catch (err) {
+                alert('Error uploading Excel file: ' + err.message);
+            } finally {
+                this.uploadingExcel = false;
+                event.target.value = '';
+            }
+        }
+    };
+}
+</script>
+@endsection

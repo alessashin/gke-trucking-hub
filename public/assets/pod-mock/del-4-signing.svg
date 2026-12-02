@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" width="1200" height="900">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#92400e"/>
+      <stop offset="100%" stop-color="#fcd34d"/>
+    </linearGradient>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <filter id="txtShadow" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="2" dy="2" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.9"/>
+    </filter>
+  </defs>
+
+  <!-- Photographic Scene Backdrop -->
+  <rect width="1200" height="580" fill="url(#sky)"/>
+  <rect y="560" width="1200" height="340" fill="url(#ground)"/>
+  
+                <!-- Signing Desk & Wet-Ink IAR Document -->
+                <rect x="120" y="230" width="960" height="360" rx="14" fill="#78350f"/>
+                <rect x="230" y="260" width="500" height="290" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="4"/>
+                <text x="480" y="305" text-anchor="middle" fill="#0f172a" font-family="Arial, sans-serif" font-size="19" font-weight="900">INSPECTION &amp; ACCEPTANCE REPORT</text>
+                <text x="480" y="335" text-anchor="middle" fill="#1d4ed8" font-family="monospace" font-size="14" font-weight="bold">IAR-2025-BLR4-C171-48283 • COMPLETE [✓]</text>
+                <line x1="265" y1="355" x2="695" y2="355" stroke="#94a3b8" stroke-width="2"/>
+                <text x="270" y="384" fill="#334155" font-family="Arial, sans-serif" font-size="13.5">School: New Buenavista Elementary School (130774)</text>
+                <text x="270" y="408" fill="#334155" font-family="Arial, sans-serif" font-size="13.5">Location: Surallah, South Cotabato • Region XII</text>
+                <text x="270" y="432" fill="#334155" font-family="Arial, sans-serif" font-size="13.5">Lots Received: LOT NO. 2, 9 &amp; 11 (27 Cartons)</text>
+                <!-- Wet-ink blue signature -->
+                <path d="M310 495 Q365 445 415 485 T535 468 T625 488" fill="none" stroke="#1d4ed8" stroke-width="5" stroke-linecap="round"/>
+                <line x1="270" y1="510" x2="690" y2="510" stroke="#0f172a" stroke-width="2"/>
+                <text x="480" y="534" text-anchor="middle" fill="#0f172a" font-family="Arial, sans-serif" font-size="13" font-weight="bold">BERLYN C. MALONES • TEACHER V / SCHOOL HEAD</text>
+                <!-- Verification Stamp -->
+                <g transform="translate(880, 395) rotate(-12)">
+                  <rect x="-100" y="-42" width="200" height="84" rx="10" fill="none" stroke="#10b981" stroke-width="6"/>
+                  <text x="0" y="-4" text-anchor="middle" fill="#10b981" font-family="Arial, sans-serif" font-size="22" font-weight="900">WET-INK SIGNED</text>
+                  <text x="0" y="24" text-anchor="middle" fill="#34d399" font-family="monospace" font-size="14" font-weight="bold">3 CARBONLESS COPIES</text>
+                </g>
+            
+
+  <!-- Subtle Photo Vignette -->
+  <rect width="1200" height="900" fill="none" stroke="rgba(0,0,0,0.35)" stroke-width="14"/>
+
+  <!-- Top-Left Scene Stamp -->
+  <rect x="24" y="24" rx="8" ry="8" width="520" height="62" fill="rgba(15,23,42,0.78)"/>
+  <text x="42" y="51" fill="#34d399" font-family="Arial, sans-serif" font-size="18" font-weight="bold">DEL-4 • WET-INK IAR SIGNING</text>
+  <text x="42" y="74" fill="#e2e8f0" font-family="Arial, sans-serif" font-size="14">Berlyn C. Malones (Teacher V / School Head) Signing IAR</text>
+
+  <!-- TOP-RIGHT: GKE Trucking Services Circular Emblem -->
+  <g transform="translate(1095, 105)">
+    <circle r="72" fill="#0e265c" stroke="#ffffff" stroke-width="5"/>
+    <circle r="62" fill="none" stroke="#60a5fa" stroke-width="2" stroke-dasharray="6,4"/>
+    <text x="0" y="-12" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="30" font-weight="900">GKE</text>
+    <text x="0" y="12" text-anchor="middle" fill="#93c5fd" font-family="Arial, sans-serif" font-size="11" font-weight="bold">TRUCKING SERVICES</text>
+    <text x="0" y="30" text-anchor="middle" fill="#e2e8f0" font-family="Arial, sans-serif" font-size="10" font-weight="bold">DEPED LOGISTICS</text>
+  </g>
+
+  <!-- BOTTOM-LEFT: Mini OSM Map Pin Thumbnail -->
+  <g transform="translate(28, 720)">
+    <rect width="215" height="150" rx="8" fill="#f8fafc" stroke="#0e265c" stroke-width="4"/>
+    <rect x="8" y="8" width="199" height="114" fill="#dbeafe"/>
+    <!-- Roads on mini OSM -->
+    <path d="M8 70 Q75 50 130 80 T207 45" fill="none" stroke="#ffffff" stroke-width="8"/>
+    <path d="M8 70 Q75 50 130 80 T207 45" fill="none" stroke="#f59e0b" stroke-width="3"/>
+    <path d="M95 8 L113 122" fill="none" stroke="#ffffff" stroke-width="6"/>
+    <!-- Red Pin -->
+    <circle cx="108" cy="64" r="11" fill="#dc2626" stroke="#ffffff" stroke-width="3"/>
+    <circle cx="108" cy="64" r="3.5" fill="#ffffff"/>
+    <text x="107" y="140" text-anchor="middle" fill="#0e265c" font-family="Arial, sans-serif" font-size="12.5" font-weight="bold">OSM: 6.3758, 124.7431</text>
+  </g>
+
+  <!-- BOTTOM-RIGHT: Clean White-Outlined Metadata Block (REGION 12-COLLAGE.pdf) -->
+  <g filter="url(#txtShadow)" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="bold" fill="#ffffff" text-anchor="end">
+    <text x="1172" y="644" font-size="20" fill="#fde047">NEW BUENAVISTA ELEMENTARY SCHOOL</text>
+    <text x="1172" y="672">10/27/26 9:14 AM</text>
+    <text x="1172" y="700">Surallah, South Cotabato</text>
+    <text x="1172" y="728">SOCCSKSARGEN (Region XII)</text>
+    <text x="1172" y="756">Altitude:319.5msnm • Speed:0.0km/h • AIST</text>
+    <text x="1172" y="784">LAU 3764 • METRO MOBILIA CORPORATION&#39;S</text>
+    <text x="1172" y="814" font-size="17" fill="#e2e8f0">CONTRACT: 2025-BLR4(001)-BVI-CB002-C171, C173 &amp; C174</text>
+    <text x="1172" y="846" font-size="20" fill="#bfdbfe">SCHOOL ID: 130774 • LOT 2, 9 &amp; 11</text>
+  </g>
+</svg>

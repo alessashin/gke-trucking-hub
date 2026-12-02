@@ -1,0 +1,605 @@
+@extends('layouts.admin')
+
+@section('title', 'POD Photo Audit Desk')
+@section('page_title', 'Proof-of-Delivery (POD) Photo Audit & Verification')
+
+@section('content')
+<div class="space-y-5" x-data="podAuditApp()" x-init="init()">
+
+    <!-- Toast Notification -->
+    <div x-show="toast" x-cloak class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold flex items-center justify-between shadow-xs">
+        <span x-text="toast"></span>
+        <button @click="toast = ''" class="text-base leading-none">&times;</button>
+    </div>
+
+    <!-- Top Audit Stats -->
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Uploaded Photos</div>
+            <div class="text-2xl font-black text-slate-800 mt-1" x-text="stats.total">0</div>
+            <p class="text-[11px] text-slate-400 mt-0.5">Section A (4 Delivery) + Section B (2–3 IDs)</p>
+        </div>
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="text-xs font-semibold text-emerald-600 uppercase tracking-wider">Approved for Clearance</div>
+            <div class="text-2xl font-black text-emerald-700 mt-1" x-text="stats.approved">0</div>
+            <p class="text-[11px] text-emerald-600 mt-0.5">DepEd Audit Verified</p>
+        </div>
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="text-xs font-semibold text-amber-600 uppercase tracking-wider">Pending Review</div>
+            <div class="text-2xl font-black text-amber-700 mt-1" x-text="stats.pending">0</div>
+            <p class="text-[11px] text-amber-600 mt-0.5">Awaiting Coordinator Approval</p>
+        </div>
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+            <div class="text-xs font-semibold text-rose-600 uppercase tracking-wider">Rejected for Re-take</div>
+            <div class="text-2xl font-black text-rose-700 mt-1" x-text="stats.rejected">0</div>
+            <p class="text-[11px] text-rose-600 mt-0.5">Driver notified via live chat</p>
+        </div>
+    </div>
+
+    <!-- ================================================================= -->
+    <!-- VIEW 1: SCHOOL-FIRST MASTER LIST (DEFAULT)                        -->
+    <!-- ================================================================= -->
+    <div x-show="!selectedSchool" class="space-y-4">
+        <!-- Search & Filter Toolbar -->
+        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80 grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+            <div class="md:col-span-4 relative">
+                <i data-lucide="search" class="absolute w-4 h-4 -translate-y-1/2 left-3 top-1/2 text-slate-400"></i>
+                <input type="text" x-model="searchQuery" @keydown.enter="page = 1; loadSchools()"
+                       placeholder="Search 6-digit School ID (e.g. 130774), School Name, Municipality..."
+                       class="w-full py-2 pl-9 pr-3 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500" />
+            </div>
+
+            <div class="md:col-span-3">
+                <select x-model="selectedRegion" :disabled="isRegionLocked" @change="selectedDivision = ''; page = 1; loadSchools()"
+                        class="w-full py-2 px-2.5 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
+                    <option value="All Regions">All Target GKE Regions (VI–XII, CARAGA)</option>
+                    <option value="NATIONWIDE">All Nationwide (9,734 Schools)</option>
+                    <option value="Region VI">Region VI</option>
+                    <option value="Region VII">Region VII</option>
+                    <option value="Region VIII">Region VIII</option>
+                    <option value="Region XI">Region XI</option>
+                    <option value="Region XII">Region XII</option>
+                    <option value="CARAGA Region">CARAGA Region</option>
+                </select>
+            </div>
+
+            <div class="md:col-span-2">
+                <select x-model="selectedDivision" @change="page = 1; loadSchools()"
+                        class="w-full py-2 px-2.5 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
+                    <option value="">All Divisions</option>
+                    <template x-for="div in divisions" :key="div">
+                        <option :value="div" x-text="div"></option>
+                    </template>
+                </select>
+            </div>
+
+            <div class="md:col-span-2">
+                <select x-model="selectedStatus" @change="page = 1; loadSchools()"
+                        class="w-full py-2 px-2.5 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
+                    <option value="">All Schools (Photos First)</option>
+                    <option value="HasPhotos">Has Uploaded POD Photos</option>
+                    <option value="Done">Done / Delivered</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Rejected">Rejected for Re-take</option>
+                </select>
+            </div>
+
+            <div class="md:col-span-1">
+                <button @click="page = 1; loadSchools()" class="w-full py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-lg font-bold transition">
+                    Filter
+                </button>
+            </div>
+        </div>
+
+        <!-- Master School List Table -->
+        <div class="bg-white rounded-xl shadow-xs border border-slate-200/80 overflow-hidden">
+            <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs">
+                <span class="font-bold text-slate-700">
+                    Select a School to Inspect &amp; Audit Delivery + Signatory ID Photos
+                </span>
+                <span class="text-slate-500">
+                    Showing <strong x-text="schools.length"></strong> of <strong x-text="total.toLocaleString()"></strong> schools
+                </span>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-xs text-left">
+                    <thead class="bg-slate-50/70 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
+                        <tr>
+                            <th class="py-3 px-4">School ID &amp; Name</th>
+                            <th class="py-3 px-4">Region / Division</th>
+                            <th class="py-3 px-4">Delivery Status</th>
+                            <th class="py-3 px-4">POD Photos Uploaded</th>
+                            <th class="py-3 px-4">Remarks &amp; Authorization</th>
+                            <th class="py-3 px-4 text-right">Audit Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        <template x-if="loadingList">
+                            <tr><td colspan="6" class="py-10 text-center text-slate-400 font-semibold">Loading schools...</td></tr>
+                        </template>
+                        <template x-if="!loadingList && schools.length === 0">
+                            <tr><td colspan="6" class="py-10 text-center text-slate-400 font-semibold">No schools match your filter.</td></tr>
+                        </template>
+                        <template x-for="s in schools" :key="s.id">
+                            <tr class="hover:bg-blue-50/40 transition cursor-pointer" @click="inspectSchool(s.school_id)">
+                                <td class="py-3 px-4">
+                                    <span class="px-1.5 py-0.5 bg-royal-100 text-royal-800 rounded font-mono font-bold text-[10px]" x-text="s.school_id"></span>
+                                    <div class="font-bold text-slate-900 mt-1" x-text="s.school_name"></div>
+                                    <div class="text-[10px] text-slate-400" x-text="s.municipality + ', ' + s.division"></div>
+                                </td>
+                                <td class="py-3 px-4 whitespace-nowrap">
+                                    <div class="font-bold text-slate-800" x-text="s.region"></div>
+                                    <div class="text-slate-600 text-[11px]" x-text="s.division"></div>
+                                </td>
+                                <td class="py-3 px-4 whitespace-nowrap">
+                                    <span class="px-2.5 py-0.5 text-[11px] font-bold text-white rounded-full"
+                                          :style="'background:' + statusBadgeHex(s.delivery_status)"
+                                          x-text="isDone(s.delivery_status) ? 'Done' : (s.delivery_status || 'Pending')"></span>
+                                </td>
+                                <td class="py-3 px-4 whitespace-nowrap">
+                                    <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-bold text-[11px]"
+                                         :class="(s.delivery_photos_count + s.id_photos_count) > 0
+                                             ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                             : 'bg-slate-50 border-slate-200 text-slate-500'">
+                                        <span x-text="s.delivery_photos_count + '/4 Delivery'"></span>
+                                        <span class="opacity-40">+</span>
+                                        <span x-text="s.id_photos_count + '/3 IDs'"></span>
+                                    </div>
+                                    <div class="text-[10px] mt-0.5 font-semibold" x-show="(s.delivery_photos_count + s.id_photos_count) > 0">
+                                        <span class="text-emerald-700" x-text="s.approved_photos_count + ' Approved'"></span>
+                                        <template x-if="s.pending_photos_count > 0">
+                                            <span class="text-amber-700" x-text="' • ' + s.pending_photos_count + ' Pending'"></span>
+                                        </template>
+                                        <template x-if="s.rejected_photos_count > 0">
+                                            <span class="text-rose-700" x-text="' • ' + s.rejected_photos_count + ' Rejected'"></span>
+                                        </template>
+                                    </div>
+                                </td>
+                                <td class="py-3 px-4 max-w-[220px]">
+                                    <div class="font-semibold text-slate-700 truncate" x-text="s.remarks || (isDone(s.delivery_status) ? 'Delivered' : 'Not yet delivered')"></div>
+                                    <div x-show="s.authorization" class="mt-1 inline-block px-1.5 py-0.5 rounded text-[10px] font-bold"
+                                         :class="/need|lacking|waiting|no /i.test(s.authorization || '') ? 'bg-amber-100 text-amber-900' : 'bg-indigo-100 text-indigo-800'"
+                                         x-text="s.authorization"></div>
+                                </td>
+                                <td class="py-3 px-4 text-right whitespace-nowrap" @click.stop>
+                                    <div class="flex items-center justify-end gap-1.5">
+                                        <button @click="inspectSchool(s.school_id)"
+                                                class="px-3 py-1.5 bg-royal-700 hover:bg-royal-800 text-white rounded-lg font-bold text-[11px] shadow-xs transition">
+                                            Inspect Photos
+                                        </button>
+                                        <a :href="'/reports/pdf-collage/' + encodeURIComponent(s.latest_delivery_id || s.school_id)" target="_blank"
+                                           class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-[11px] transition">
+                                            2-Pg Collage
+                                        </a>
+                                    </div>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Pagination -->
+            <div class="p-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs">
+                <button @click="if (page > 1) { page--; loadSchools(); }" :disabled="page <= 1"
+                        class="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold text-slate-700 disabled:opacity-40">
+                    &larr; Previous
+                </button>
+                <span class="font-semibold text-slate-600">
+                    Page <strong x-text="page"></strong> of <strong x-text="Math.max(1, Math.ceil(total / limit))"></strong>
+                    (<span x-text="total.toLocaleString()"></span> schools)
+                </span>
+                <button @click="if (page * limit < total) { page++; loadSchools(); }" :disabled="page * limit >= total"
+                        class="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-bold text-slate-700 disabled:opacity-40">
+                    Next &rarr;
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================================================================= -->
+    <!-- VIEW 2: SELECTED SCHOOL PHOTO AUDIT INSPECTION DESK               -->
+    <!-- ================================================================= -->
+    <div x-show="selectedSchool" x-cloak class="space-y-4">
+        <div class="flex items-center justify-between">
+            <button @click="closeSchoolAudit()"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 rounded-xl text-xs font-bold shadow-xs transition">
+                <span>&larr; Back to School List</span>
+            </button>
+            <div class="text-xs text-slate-500 font-semibold" x-show="loadingDetail">Loading photos...</div>
+        </div>
+
+        <template x-if="selectedSchool">
+            <div class="bg-white rounded-2xl shadow-xs border border-slate-200/80 overflow-hidden">
+                <!-- School Delivery Header -->
+                <div class="p-5 bg-slate-50 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2.5 py-0.5 text-xs font-black uppercase tracking-wider text-royal-700 bg-royal-100 rounded"
+                                  x-text="'DepEd ID: ' + selectedSchool.school_id"></span>
+                            <span class="px-2.5 py-0.5 text-xs font-bold text-white rounded-full"
+                                  :style="'background:' + statusBadgeHex(selectedSchool.delivery_status)"
+                                  x-text="'● ' + (isDone(selectedSchool.delivery_status) ? 'Done' : (selectedSchool.delivery_status || 'Pending'))"></span>
+                            <span class="px-2 py-0.5 text-[11px] font-bold bg-white border border-slate-200 text-slate-700 rounded-full"
+                                  x-text="selectedDeliveryPhotos.length + '/4 Delivery • ' + selectedIdPhotos.length + '/3 Signatory IDs'"></span>
+                        </div>
+                        <h3 class="text-lg font-black text-slate-900 mt-1.5" x-text="selectedSchool.school_name"></h3>
+                        <div class="text-xs text-slate-600 font-medium mt-0.5">
+                            Region: <strong class="text-slate-800" x-text="selectedSchool.region + ' (' + selectedSchool.municipality + ', ' + selectedSchool.division + ')'"></strong> &bull;
+                            Contract: <strong class="text-slate-800 font-mono" x-text="selectedSchool.contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174'"></strong> &bull;
+                            <strong class="text-amber-800" x-text="selectedSchool.lot_no || 'LOT NO. 2, 9 & 11'"></strong>
+                        </div>
+                        <div class="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                            <span>Receiver: <strong class="text-slate-800" x-text="(selectedSchool.received_by || selectedSchool.contact_person || 'Pending') + ' (' + (selectedSchool.received_position || selectedSchool.contact_position || 'Custodian') + ')'"></strong></span>
+                            <span>Contact: <strong class="font-mono text-slate-700" x-text="selectedSchool.received_contact || selectedSchool.contact_number || '—'"></strong></span>
+                            <span>Remarks: <strong class="text-slate-700" x-text="selectedSchool.remarks || '—'"></strong></span>
+                            <template x-if="selectedSchool.authorization">
+                                <span class="px-1.5 py-0.5 bg-amber-100 text-amber-900 rounded font-bold" x-text="'Auth: ' + selectedSchool.authorization"></span>
+                            </template>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
+                        <button x-show="(selectedDeliveryPhotos.length + selectedIdPhotos.length) > 0"
+                                @click="approveAllSelected()"
+                                class="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition">
+                            <i data-lucide="check-check" class="w-4 h-4"></i>
+                            <span>Approve All Photos</span>
+                        </button>
+                        <a :href="'/reports/pdf-collage/' + encodeURIComponent(selectedDelivery?.id || selectedSchool.school_id)" target="_blank"
+                           class="flex items-center gap-1.5 px-4 py-2 bg-royal-700 hover:bg-royal-800 text-white rounded-xl text-xs font-bold transition shadow-sm">
+                            <i data-lucide="printer" class="w-4 h-4"></i>
+                            <span>View &amp; Print 2-Page Collage</span>
+                        </a>
+                    </div>
+                </div>
+
+                <div class="p-6 space-y-6">
+                    <!-- Empty State if Driver Has Not Uploaded Photos Yet -->
+                    <template x-if="selectedDeliveryPhotos.length === 0 && selectedIdPhotos.length === 0">
+                        <div class="p-8 bg-slate-50 border border-dashed border-slate-300 rounded-2xl text-center space-y-2">
+                            <div class="text-sm font-black text-slate-700">No Driver POD Photos Uploaded Yet for This School</div>
+                            <p class="text-xs text-slate-500 max-w-md mx-auto">
+                                Once the assigned field driver captures and syncs the 4 Delivery Photos and 2–3 Signatory ID Photos via the Driver PWA (<code class="font-mono text-royal-700">/driver/pwa</code>), they will appear here for inspection &amp; approval. You can still preview the 2-Page Collage template using the button above.
+                            </p>
+                        </div>
+                    </template>
+
+                    <!-- SECTION A: 4 DELIVERY PHOTOS -->
+                    <div x-show="selectedDeliveryPhotos.length > 0">
+                        <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
+                            <h4 class="text-xs font-black uppercase tracking-wider text-slate-700">
+                                Page 1 — Section A: Watermarked Delivery &amp; Wet-Ink Signing Photos (4 Slots)
+                            </h4>
+                            <span class="text-[11px] font-bold text-royal-700"
+                                  x-text="selectedDeliveryPhotos.filter(p => p.audit_status === 'Approved').length + ' / ' + selectedDeliveryPhotos.length + ' Approved'"></span>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                            <template x-for="p in selectedDeliveryPhotos" :key="p.id">
+                                <div class="bg-slate-50 rounded-xl border overflow-hidden flex flex-col justify-between"
+                                     :class="p.audit_status === 'Rejected' ? 'border-rose-400 ring-2 ring-rose-100' : 'border-slate-200'">
+                                    <div class="p-2.5 bg-white border-b border-slate-200 flex justify-between items-center text-[11px]">
+                                        <span class="font-bold text-slate-800 truncate" x-text="p.slot_code"></span>
+                                        <span class="px-1.5 py-0.5 text-[9px] font-bold rounded"
+                                              :class="{
+                                                  'bg-emerald-100 text-emerald-800': p.audit_status === 'Approved',
+                                                  'bg-rose-100 text-rose-800': p.audit_status === 'Rejected',
+                                                  'bg-amber-100 text-amber-800': p.audit_status !== 'Approved' && p.audit_status !== 'Rejected'
+                                              }"
+                                              x-text="p.audit_status || 'Pending'"></span>
+                                    </div>
+
+                                    <div @click="openLightbox(p)" class="aspect-[4/3] bg-slate-900 overflow-hidden cursor-zoom-in relative group">
+                                        <img :src="p.watermarked_path" :alt="p.slot_label"
+                                             onerror="this.onerror=null;this.src='/assets/pod-mock/del-1-gate.svg'"
+                                             class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                                        <span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 bg-black/70 text-white text-[9px] rounded opacity-0 group-hover:opacity-100 transition">Click to zoom</span>
+                                    </div>
+
+                                    <div class="p-2.5 bg-white border-t border-slate-200 space-y-2">
+                                        <p class="text-[10px] font-semibold text-slate-700 line-clamp-2" x-text="p.slot_label"></p>
+                                        <div x-show="p.rejection_reason" x-cloak class="p-1.5 bg-rose-50 border border-rose-200 rounded text-[10px] text-rose-800 font-semibold">
+                                            Remark: <span x-text="p.rejection_reason"></span>
+                                        </div>
+                                        <div class="flex items-center gap-1.5">
+                                            <button @click="approvePhoto(p)"
+                                                    class="flex-1 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold transition">
+                                                ✓ Approve
+                                            </button>
+                                            <button @click="openRejectModal(p)"
+                                                    class="flex-1 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 rounded text-[10px] font-bold transition">
+                                                ✕ Reject
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- SECTION B: 2-3 PHYSICAL SIGNATORY ID PHOTOS -->
+                    <div x-show="selectedIdPhotos.length > 0">
+                        <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
+                            <h4 class="text-xs font-black uppercase tracking-wider text-slate-700">
+                                Page 2 — Section B: Uploaded Signatory / Inspector Physical IDs (PRC, UMID, DepEd ID)
+                            </h4>
+                            <span class="text-[11px] font-bold text-royal-700"
+                                  x-text="selectedIdPhotos.filter(p => p.audit_status === 'Approved').length + ' / ' + selectedIdPhotos.length + ' Approved'"></span>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <template x-for="p in selectedIdPhotos" :key="p.id">
+                                <div class="bg-slate-50 rounded-xl border overflow-hidden flex flex-col justify-between"
+                                     :class="p.audit_status === 'Rejected' ? 'border-rose-400 ring-2 ring-rose-100' : 'border-slate-200'">
+                                    <div class="p-2.5 bg-white border-b border-slate-200 flex justify-between items-center text-[11px]">
+                                        <span class="font-bold text-slate-800 truncate" x-text="p.slot_code + ' • ' + p.slot_label"></span>
+                                        <span class="px-1.5 py-0.5 text-[9px] font-bold rounded flex-shrink-0"
+                                              :class="{
+                                                  'bg-emerald-100 text-emerald-800': p.audit_status === 'Approved',
+                                                  'bg-rose-100 text-rose-800': p.audit_status === 'Rejected',
+                                                  'bg-amber-100 text-amber-800': p.audit_status !== 'Approved' && p.audit_status !== 'Rejected'
+                                              }"
+                                              x-text="p.audit_status || 'Pending'"></span>
+                                    </div>
+
+                                    <div @click="openLightbox(p)" class="aspect-[3/2] bg-slate-100 overflow-hidden cursor-zoom-in relative group">
+                                        <img :src="p.watermarked_path" :alt="p.slot_label"
+                                             onerror="this.onerror=null;this.src='/assets/pod-mock/id-1-prc.svg'"
+                                             class="w-full h-full object-contain group-hover:scale-105 transition duration-300" />
+                                    </div>
+
+                                    <div class="p-2.5 bg-white border-t border-slate-200 space-y-2">
+                                        <div x-show="p.rejection_reason" x-cloak class="p-1.5 bg-rose-50 border border-rose-200 rounded text-[10px] text-rose-800 font-semibold">
+                                            Remark: <span x-text="p.rejection_reason"></span>
+                                        </div>
+                                        <div class="flex items-center gap-1.5">
+                                            <button @click="approvePhoto(p)"
+                                                    class="flex-1 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold transition">
+                                                ✓ Approve ID
+                                            </button>
+                                            <button @click="openRejectModal(p)"
+                                                    class="flex-1 py-1 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 rounded text-[10px] font-bold transition">
+                                                ✕ Reject for Re-take
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </template>
+    </div>
+
+    <!-- MODAL: REJECT FOR RE-TAKE WITH REMARKS -->
+    <div x-show="rejectModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+        <div class="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="px-5 py-4 bg-rose-700 text-white flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+                    <h3 class="text-sm font-bold">Reject Photo for Re-take</h3>
+                </div>
+                <button @click="rejectModalOpen = false" class="text-rose-200 hover:text-white text-lg">&times;</button>
+            </div>
+            <form @submit.prevent="confirmReject()" class="p-5 space-y-4 text-xs">
+                <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div class="font-bold text-slate-900" x-text="selectedSchool?.school_name"></div>
+                    <div class="text-slate-500 mt-0.5" x-text="(rejectTargetPhoto?.slot_code || '') + ' — ' + (rejectTargetPhoto?.slot_label || '')"></div>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Rejection Remarks (Sent to Field Driver) *</label>
+                    <textarea x-model="rejectRemarks" required rows="3"
+                              placeholder="e.g. School ID whiteboard is blurry / ID corner cropped — please re-capture clearly."
+                              class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500"></textarea>
+                </div>
+                <div class="flex justify-end gap-2 pt-2 border-t">
+                    <button type="button" @click="rejectModalOpen = false" class="px-4 py-2 bg-slate-100 rounded-lg font-bold text-slate-700">Cancel</button>
+                    <button type="submit" :disabled="submittingReject" class="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold">
+                        <span x-text="submittingReject ? 'Saving...' : 'Confirm Reject & Notify Driver'"></span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- LIGHTBOX MODAL FOR FULL-SIZE PHOTO INSPECTION -->
+    <div x-show="lightboxPhoto" x-cloak @click="lightboxPhoto = null"
+         class="fixed inset-0 z-50 flex items-center justify-center p-6 bg-slate-950/85 backdrop-blur-xs cursor-zoom-out">
+        <div class="max-w-4xl w-full bg-white rounded-2xl overflow-hidden shadow-2xl" @click.stop>
+            <div class="px-4 py-3 bg-royal-sidebar text-white flex items-center justify-between text-xs">
+                <span class="font-bold" x-text="(lightboxPhoto?.slot_code || '') + ' — ' + (lightboxPhoto?.slot_label || '')"></span>
+                <button @click="lightboxPhoto = null" class="text-blue-200 hover:text-white font-black text-base">&times;</button>
+            </div>
+            <div class="bg-slate-900 flex items-center justify-center max-h-[75vh] overflow-hidden">
+                <img :src="lightboxPhoto?.watermarked_path" class="max-h-[75vh] w-auto object-contain" />
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+function podAuditApp() {
+    return {
+        authUser: window.__GKE_USER__ || null,
+        stats: { total: 0, approved: 0, pending: 0, rejected: 0 },
+
+        // School-First Master List State
+        schools: [],
+        divisions: [],
+        total: 0,
+        page: 1,
+        limit: 30,
+        searchQuery: '',
+        selectedRegion: 'All Regions',
+        selectedDivision: '',
+        selectedStatus: '',
+        isRegionLocked: false,
+        loadingList: false,
+
+        // Selected School Detail State
+        selectedSchool: null,
+        selectedDelivery: null,
+        selectedDeliveryPhotos: [],
+        selectedIdPhotos: [],
+        loadingDetail: false,
+
+        toast: '',
+        lightboxPhoto: null,
+        rejectModalOpen: false,
+        rejectTargetPhoto: null,
+        rejectRemarks: '',
+        submittingReject: false,
+
+        isDone(st) {
+            return ['done', 'delivered', 'completed'].includes(String(st || '').toLowerCase());
+        },
+        statusBadgeHex(st) {
+            const s = String(st || '').toLowerCase();
+            if (s === 'rejected' || s === 'delayed') return '#dc2626';
+            if (s === 'done' || s === 'delivered' || s === 'completed') return '#16a34a';
+            if (s === 'in-transit') return '#2563eb';
+            return '#d97706';
+        },
+
+        async init() {
+            if (this.authUser && this.authUser.role === 'Region Coordinator' && this.authUser.assigned_region && this.authUser.assigned_region !== 'All Regions') {
+                this.isRegionLocked = true;
+                this.selectedRegion = this.authUser.assigned_region;
+            }
+            await Promise.all([this.loadStats(), this.loadSchools()]);
+
+            const urlP = new URLSearchParams(window.location.search);
+            const preselect = urlP.get('school');
+            if (preselect) {
+                await this.inspectSchool(preselect);
+            }
+            this.$nextTick(() => lucide.createIcons());
+        },
+
+        async loadStats() {
+            const res = await fetch('/api/v1/pod-audit');
+            if (res.ok) {
+                const data = await res.json();
+                this.stats = data.stats || this.stats;
+            }
+        },
+
+        async loadSchools() {
+            this.loadingList = true;
+            try {
+                const p = new URLSearchParams({
+                    page: this.page,
+                    limit: this.limit,
+                    q: this.searchQuery,
+                    region: this.selectedRegion,
+                    division: this.selectedDivision,
+                    status: this.selectedStatus,
+                    sort: 'photos_first'
+                });
+                const res = await fetch('/api/v1/schools?' + p.toString());
+                if (res.ok) {
+                    const data = await res.json();
+                    this.schools = data.schools || [];
+                    this.total = data.total || 0;
+                    this.divisions = data.divisions || [];
+                    this.$nextTick(() => lucide.createIcons());
+                }
+            } finally {
+                this.loadingList = false;
+            }
+        },
+
+        async inspectSchool(schoolCode) {
+            this.loadingDetail = true;
+            try {
+                const res = await fetch('/api/v1/pod-audit/school/' + encodeURIComponent(schoolCode));
+                if (res.ok) {
+                    const data = await res.json();
+                    this.selectedSchool = data.school;
+                    this.selectedDelivery = data.delivery;
+                    this.selectedDeliveryPhotos = data.delivery_photos || [];
+                    this.selectedIdPhotos = data.id_photos || [];
+                    this.$nextTick(() => lucide.createIcons());
+                }
+            } finally {
+                this.loadingDetail = false;
+            }
+        },
+
+        closeSchoolAudit() {
+            this.selectedSchool = null;
+            this.selectedDelivery = null;
+            this.selectedDeliveryPhotos = [];
+            this.selectedIdPhotos = [];
+            this.loadStats();
+            this.loadSchools();
+        },
+
+        openLightbox(photo) {
+            this.lightboxPhoto = photo;
+        },
+
+        async approvePhoto(photo) {
+            const res = await fetch(`/api/v1/pod-photos/${photo.id}/audit`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ audit_status: 'Approved', rejection_reason: '' })
+            });
+            if (res.ok) {
+                await Promise.all([this.loadStats(), this.inspectSchool(this.selectedSchool.school_id)]);
+                this.toast = `Approved ${photo.slot_code} for ${this.selectedSchool.school_name}!`;
+                setTimeout(() => this.toast = '', 3500);
+            }
+        },
+
+        async approveAllSelected() {
+            const photos = [...this.selectedDeliveryPhotos, ...this.selectedIdPhotos];
+            for (const p of photos) {
+                await fetch(`/api/v1/pod-photos/${p.id}/audit`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ audit_status: 'Approved', rejection_reason: '' })
+                });
+            }
+            await Promise.all([this.loadStats(), this.inspectSchool(this.selectedSchool.school_id)]);
+            this.toast = `All ${photos.length} POD & Signatory ID photos approved for ${this.selectedSchool.school_name}! Ready to print 2-Page Collage.`;
+            setTimeout(() => this.toast = '', 4500);
+        },
+
+        openRejectModal(photo) {
+            this.rejectTargetPhoto = photo;
+            this.rejectRemarks = photo.rejection_reason || '';
+            this.rejectModalOpen = true;
+            this.$nextTick(() => lucide.createIcons());
+        },
+
+        async confirmReject() {
+            if (!this.rejectTargetPhoto || !this.rejectRemarks.trim()) return;
+            this.submittingReject = true;
+            try {
+                const res = await fetch(`/api/v1/pod-photos/${this.rejectTargetPhoto.id}/audit`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        audit_status: 'Rejected',
+                        rejection_reason: this.rejectRemarks.trim()
+                    })
+                });
+                if (res.ok) {
+                    this.rejectModalOpen = false;
+                    await Promise.all([this.loadStats(), this.inspectSchool(this.selectedSchool.school_id)]);
+                    this.toast = `Rejected ${this.rejectTargetPhoto.slot_code} for re-take. Driver notified in live chat & map pin flagged Red.`;
+                    setTimeout(() => this.toast = '', 5000);
+                }
+            } finally {
+                this.submittingReject = false;
+            }
+        }
+    };
+}
+</script>
+@endsection

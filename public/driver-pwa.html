@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full" :class="isDark ? 'dark bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'" x-data="driverApp()">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GKE Field Driver PWA - DepEd Delivery & Watermark</title>
+    <!-- Tailwind CSS with Dark Mode support -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        royal: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            800: '#1e40af',
+                            900: '#1e3a8a',
+                            950: '#0e265c'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <!-- Alpine.js -->
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.13.8/dist/cdn.min.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Leaflet OSM CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        [x-cloak] { display: none !important; }
+        .touch-none { touch-action: none; }
+    </style>
+</head>
+<body class="h-full font-sans antialiased flex justify-center selection:bg-blue-600 selection:text-white">
+
+    <!-- Mobile Screen Wrapper (Smartphone Viewport) -->
+    <div class="w-full max-w-md flex flex-col h-full border-x shadow-2xl relative transition-colors duration-200"
+         :class="isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-300'">
+
+        <!-- Top Header Status Bar -->
+        <header class="p-3.5 bg-gradient-to-r from-royal-950 via-royal-900 to-indigo-900 text-white flex items-center justify-between border-b border-blue-900 shadow-sm">
+            <div class="flex items-center gap-2">
+                <div class="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-black text-xs shadow-inner border border-blue-400">
+                    GKE
+                </div>
+                <div>
+                    <h1 class="text-xs font-black tracking-tight leading-tight">GKE Mobile Field App</h1>
+                    <p class="text-[10px] text-blue-200">Ramon Dela Cruz &bull; LAU 3764 (TRK-001)</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <!-- Theme Toggle Button (Light by default for outdoor sunlight) -->
+                <button @click="toggleTheme()"
+                        class="p-1.5 rounded-lg border text-xs font-bold transition flex items-center gap-1 bg-white/10 hover:bg-white/20 border-white/20 text-white"
+                        :title="isDark ? 'Switch to High-Contrast Light Mode' : 'Switch to Dark Mode'">
+                    <i x-show="!isDark" data-lucide="sun" class="w-4 h-4 text-amber-300"></i>
+                    <i x-show="isDark" data-lucide="moon" class="w-4 h-4 text-blue-300"></i>
+                </button>
+
+                <!-- Connectivity Status Badge -->
+                <button @click="toggleOffline()" class="px-2 py-1 rounded text-[10px] font-bold transition flex items-center gap-1"
+                        :class="isOnline ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50' : 'bg-rose-500/20 text-rose-300 border border-rose-400/50'">
+                    <span class="w-1.5 h-1.5 rounded-full" :class="isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'"></span>
+                    <span x-text="isOnline ? 'ONLINE' : 'OFFLINE'"></span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Offline Queue Status Notice -->
+        <div x-show="offlineQueue.length > 0" class="px-3.5 py-1.5 bg-amber-500/20 border-b border-amber-500/40 flex items-center justify-between text-[11px] text-amber-900 dark:text-amber-300">
+            <span>Offline Queue: <strong x-text="offlineQueue.length"></strong> pending upload</span>
+            <button @click="syncNow()" class="px-2 py-0.5 bg-amber-500 text-slate-950 font-black rounded text-[10px] hover:bg-amber-400 shadow-xs">
+                Sync Now
+            </button>
+        </div>
+
+        <!-- Scrollable Body -->
+        <main class="flex-1 overflow-y-auto p-3.5 space-y-4">
+
+            <!-- 1. TODAY'S MULTI-STOP SCHOOL ROUTE MAP (OSM & Leaflet) -->
+            <div class="rounded-xl overflow-hidden border shadow-sm transition-colors"
+                 :class="isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'">
+                <div class="p-3 border-b flex items-center justify-between text-xs"
+                     :class="isDark ? 'border-slate-800 bg-slate-900/60' : 'border-slate-200 bg-white'">
+                    <div class="flex items-center gap-1.5 font-bold" :class="isDark ? 'text-white' : 'text-slate-800'">
+                        <i data-lucide="map" class="w-4 h-4 text-royal-600"></i>
+                        <span>Today's Multi-Stop Route (OSM)</span>
+                    </div>
+                    <span class="text-[10px] font-bold text-emerald-600 bg-emerald-100 dark:bg-emerald-950/80 dark:text-emerald-300 px-2 py-0.5 rounded">
+                        84.6 km &bull; 3 Stops
+                    </span>
+                </div>
+
+                <!-- Leaflet Map Container -->
+                <div id="driverRouteMap" class="w-full h-44 bg-slate-200 z-10"></div>
+
+                <!-- Stops Carousel / Selector -->
+                <div class="p-2.5 flex gap-2 overflow-x-auto text-xs">
+                    <template x-for="(stop, idx) in stops" :key="stop.school_id">
+                        <button @click="setActiveStop(stop)"
+                                class="px-2.5 py-1.5 rounded-lg border font-semibold flex-shrink-0 transition text-left flex items-center gap-2"
+                                :class="activeSchool.school_id === stop.school_id 
+                                    ? 'bg-royal-600 text-white border-blue-500 shadow-xs' 
+                                    : (isDark ? 'bg-slate-900 text-slate-300 border-slate-800' : 'bg-white text-slate-700 border-slate-200')">
+                            <span class="w-4 h-4 rounded-full bg-white/20 text-center font-bold text-[10px] leading-4" x-text="idx + 1"></span>
+                            <span class="truncate max-w-[140px]" x-text="stop.shortName"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
+            <!-- 2. ACTIVE DESTINATION SCHOOL DETAILS & 1-TAP OSM LAUNCH -->
+            <div class="rounded-xl p-4 border shadow-sm transition-colors space-y-3"
+                 :class="isDark ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'">
+                <div class="flex items-start justify-between">
+                    <div>
+                        <span class="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-royal-700 bg-royal-100 rounded">
+                            DepEd ID: <span x-text="activeSchool.school_id"></span>
+                        </span>
+                        <h2 class="text-sm font-bold mt-1.5 leading-snug" :class="isDark ? 'text-white' : 'text-slate-900'" x-text="activeSchool.name"></h2>
+                        <p class="text-xs" :class="isDark ? 'text-slate-400' : 'text-slate-500'" x-text="activeSchool.address"></p>
+                    </div>
+                    <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-100 text-blue-800">
+                        Stop 1 Active
+                    </span>
+                </div>
+
+                <div class="p-2.5 rounded-lg border text-xs space-y-1"
+                     :class="isDark ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'">
+                    <div class="flex justify-between">
+                        <span class="opacity-70">Contract No:</span>
+                        <span class="font-mono font-bold" x-text="activeSchool.contractNo"></span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="opacity-70">Lot No:</span>
+                        <span class="font-bold text-royal-600" x-text="activeSchool.lotNo"></span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="opacity-70">Consignor / Supplier:</span>
+                        <span class="font-semibold" x-text="activeSchool.consignor"></span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="opacity-70">GPS Coordinates:</span>
+                        <span class="font-mono text-royal-700 font-bold" x-text="activeSchool.lat + ', ' + activeSchool.lng"></span>
+                    </div>
+                </div>
+
+                <!-- 1-Tap OpenStreetMap Launch -->
+                <div class="grid grid-cols-2 gap-2">
+                    <a :href="'https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=' + activeSchool.lat + '%2C' + activeSchool.lng" target="_blank"
+                       class="py-2.5 px-3 bg-royal-700 hover:bg-royal-800 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition">
+                        <i data-lucide="navigation" class="w-3.5 h-3.5"></i>
+                        <span>OSM Navigation</span>
+                    </a>
+                    <a :href="'geo:' + activeSchool.lat + ',' + activeSchool.lng + '?q=' + activeSchool.lat + ',' + activeSchool.lng"
+                       class="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition">
+                        <i data-lucide="map-pin" class="w-3.5 h-3.5"></i>
+                        <span>Device Maps (Geo)</span>
+                    </a>
+                </div>
+            </div>
+
+            <!-- 3. TWO-SECTION CAPTURE (SECTION A + SECTION B) -->
+            <div class="rounded-xl p-4 border shadow-sm transition-colors space-y-4"
+                 :class="isDark ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'">
+
+                <!-- Section Selector Tabs -->
+                <div class="flex border-b text-xs font-bold" :class="isDark ? 'border-slate-800' : 'border-slate-200'">
+                    <button @click="currentSection = 'A'"
+                            class="flex-1 py-2 text-center border-b-2 transition"
+                            :class="currentSection === 'A' ? 'border-royal-600 text-royal-600' : (isDark ? 'text-slate-400 border-transparent' : 'text-slate-500 border-transparent')">
+                        Section A: Delivery (4)
+                    </button>
+                    <button @click="currentSection = 'B'"
+                            class="flex-1 py-2 text-center border-b-2 transition"
+                            :class="currentSection === 'B' ? 'border-royal-600 text-royal-600' : (isDark ? 'text-slate-400 border-transparent' : 'text-slate-500 border-transparent')">
+                        Section B: Signatory IDs (3)
+                    </button>
+                </div>
+
+                <!-- SECTION A: DELIVERY VERIFICATION (4 SLOTS) -->
+                <div x-show="currentSection === 'A'" class="space-y-3">
+                    <div class="grid grid-cols-2 gap-2 text-xs">
+                        <template x-for="slot in deliverySlots" :key="slot.code">
+                            <button @click="selectSlot(slot)"
+                                    class="p-2.5 rounded-lg border text-left transition flex flex-col justify-between"
+                                    :class="selectedSlot.code === slot.code 
+                                        ? 'bg-royal-600 text-white border-blue-400 shadow-xs' 
+                                        : (slot.photoData ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-400 text-emerald-800 dark:text-emerald-300' : (isDark ? 'bg-slate-900 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-700'))">
+                                <div class="flex justify-between items-center mb-1">
+                                    <span class="font-bold text-[10px]" x-text="slot.code"></span>
+                                    <i x-show="slot.photoData" data-lucide="check-circle" class="w-3.5 h-3.5 text-emerald-500"></i>
+                                </div>
+                                <span class="text-[11px] font-semibold leading-tight line-clamp-2" x-text="slot.label"></span>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- SECTION B: SIGNATORY & INSPECTOR IDS (3 SLOTS) -->
+                <div x-show="currentSection === 'B'" class="space-y-3">
+                    <p class="text-[11px]" :class="isDark ? 'text-slate-400' : 'text-slate-600'">
+                        Capture official physical government/DepEd IDs placed directly on the Inspection & Acceptance Report (IAR).
+                    </p>
+                    <div class="grid grid-cols-1 gap-2 text-xs">
+                        <template x-for="slot in idSlots" :key="slot.code">
+                            <button @click="selectSlot(slot)"
+                                    class="p-2.5 rounded-lg border text-left transition flex items-center justify-between"
+                                    :class="selectedSlot.code === slot.code 
+                                        ? 'bg-royal-600 text-white border-blue-400 shadow-xs' 
+                                        : (slot.photoData ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-400 text-emerald-800 dark:text-emerald-300' : (isDark ? 'bg-slate-900 border-slate-800 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-700'))">
+                                <div>
+                                    <span class="font-bold text-[10px] uppercase block" x-text="slot.code"></span>
+                                    <span class="text-xs font-semibold" x-text="slot.label"></span>
+                                </div>
+                                <i x-show="slot.photoData" data-lucide="check-circle" class="w-4 h-4 text-emerald-500"></i>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- CAMERA VIEWPORT WITH UPGRADED CANVAS WATERMARK BURNER -->
+                <div class="rounded-xl overflow-hidden border relative"
+                     :class="isDark ? 'bg-black border-slate-800' : 'bg-slate-900 border-slate-300'">
+                    <div class="p-2 bg-slate-900/90 text-white flex justify-between items-center text-xs border-b border-slate-800">
+                        <span class="font-bold text-royal-300" x-text="selectedSlot.code + ': ' + selectedSlot.label"></span>
+                    </div>
+
+                    <!-- Hidden Canvas for Watermark Processing -->
+                    <canvas id="watermarkCanvas" class="hidden"></canvas>
+
+                    <!-- Viewport Preview -->
+                    <div class="aspect-4/3 relative flex items-center justify-center bg-black">
+                        <template x-if="!selectedSlot.photoData">
+                            <div class="text-center p-4 text-slate-400 space-y-1">
+                                <i data-lucide="camera" class="w-8 h-8 mx-auto text-slate-500"></i>
+                                <p class="text-xs font-semibold">Tap below to capture photo</p>
+                                <p class="text-[10px] text-slate-500">Burns GKE Emblem, OSM Pin & Region XII coordinates automatically</p>
+                            </div>
+                        </template>
+
+                        <template x-if="selectedSlot.photoData">
+                            <img :src="selectedSlot.photoData" class="w-full h-full object-cover" />
+                        </template>
+
+                        <!-- Guided Viewport Overlay -->
+                        <div class="absolute inset-3 border-2 border-dashed border-white/40 rounded pointer-events-none flex flex-col justify-between p-2 text-[9px] font-mono text-white/80">
+                            <div class="flex justify-between">
+                                <span>[ GKE EMBLEM TOP-R ]</span>
+                                <span>16:9 VIEWPORT</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span>[ MINI OSM PIN BOT-L ]</span>
+                                <span>[ GPS & TIME BOT-R ]</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Capture Button -->
+                    <div class="p-3 bg-slate-950 flex gap-2">
+                        <label class="flex-1 py-2.5 px-4 bg-royal-600 hover:bg-royal-500 text-white font-bold text-xs rounded-lg flex items-center justify-center gap-2 cursor-pointer shadow-md transition">
+                            <i data-lucide="camera" class="w-4 h-4"></i>
+                            <span x-text="selectedSlot.photoData ? 'Re-take Photo' : 'Capture & Burn Watermark'"></span>
+                            <input type="file" accept="image/*" capture="environment" @change="processCapturedPhoto($event)" class="hidden" />
+                        </label>
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- 4. RECIPIENT SIGNATURE PAD -->
+            <div class="rounded-xl p-4 border shadow-sm transition-colors space-y-3"
+                 :class="isDark ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h3 class="text-xs font-bold uppercase tracking-wider" :class="isDark ? 'text-white' : 'text-slate-900'">Recipient Digital Signature</h3>
+                        <p class="text-[10px]" :class="isDark ? 'text-slate-400' : 'text-slate-500'">Berlyn C. Malones (Teacher V / School Head)</p>
+                    </div>
+                    <span x-show="signatureSaved" class="px-2 py-0.5 text-[9px] font-bold text-emerald-700 bg-emerald-100 rounded">
+                        Saved
+                    </span>
+                </div>
+
+                <div class="bg-white rounded-lg p-1 border border-slate-300">
+                    <canvas id="signatureCanvas" width="360" height="120"
+                            class="w-full h-28 bg-white touch-none cursor-crosshair rounded"></canvas>
+                </div>
+
+                <div class="flex gap-2">
+                    <button @click="clearSignature()" class="flex-1 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold">
+                        Clear Pad
+                    </button>
+                    <button @click="saveSignature()" class="flex-1 py-1.5 bg-royal-600 hover:bg-royal-700 text-white rounded-lg text-xs font-bold">
+                        Confirm Signature
+                    </button>
+                </div>
+            </div>
+
+            <!-- 5. COMPLETE DELIVERY & QUEUE -->
+            <button @click="completeDelivery()"
+                    class="w-full py-3 bg-gradient-to-r from-royal-600 to-indigo-600 hover:from-royal-500 hover:to-indigo-500 text-white font-black text-sm rounded-xl shadow-lg flex items-center justify-center gap-2 transition">
+                <i data-lucide="check-circle" class="w-5 h-5"></i>
+                <span>Complete Stop 1 & Save to Offline Queue</span>
+            </button>
+
+        </main>
+    </div>
+
+    <script>
+        function driverApp() {
+            return {
+                isDark: localStorage.getItem('gke_driver_theme') === 'dark', // Default to Light Mode!
+                isOnline: navigator.onLine,
+                currentSection: 'A',
+                signatureSaved: false,
+                offlineQueue: [],
+                activeSchool: {
+                    school_id: '130774',
+                    name: 'New Buenavista Elementary School',
+                    shortName: '1. New Buenavista ES',
+                    address: 'Barangay Buenavista, Surallah, South Cotabato (Region XII)',
+                    municipality: 'Surallah',
+                    province: 'South Cotabato',
+                    region: 'SOCCSKSARGEN',
+                    altitude: '309.0msnm',
+                    speed: '2.6km/h',
+                    contractNo: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
+                    lotNo: 'LOT NO. 2, 9 & 11',
+                    consignor: 'METRO MOBILIA CORPORATION\'S',
+                    truckPlate: 'LAU 3764',
+                    lat: 6.375812,
+                    lng: 124.743120
+                },
+                stops: [
+                    { school_id: '130774', name: 'New Buenavista Elementary School', shortName: '1. New Buenavista ES', lat: 6.375812, lng: 124.743120, address: 'Surallah, South Cotabato' },
+                    { school_id: '130765', name: 'Surallah Central Elementary School', shortName: '2. Surallah Central ES', lat: 6.372500, lng: 124.748200, address: 'Surallah, South Cotabato' },
+                    { school_id: '131034', name: 'Don Modesto Buenaflor Sr. ES', shortName: '3. Don Modesto ES', lat: 6.558300, lng: 124.053100, address: 'Kalamansig, Sultan Kudarat' }
+                ],
+                deliverySlots: [
+                    { code: 'DEL-1', label: 'School Gate & Signage with Delivery Truck', photoData: null },
+                    { code: 'DEL-2', label: 'Unloading & Cargo Boxes with School ID Whiteboard', photoData: null },
+                    { code: 'DEL-3', label: 'Equipment Staging & Count Inside Room', photoData: null },
+                    { code: 'DEL-4', label: 'School Head / Custodian Wet-Ink Signing of IAR', photoData: null }
+                ],
+                idSlots: [
+                    { code: 'ID-1', label: 'Inspector 1 Official ID (PRC / DepEd ID)', photoData: null },
+                    { code: 'ID-2', label: 'Inspector 2 Official ID (UMID / Gov ID)', photoData: null },
+                    { code: 'ID-3', label: 'Property Custodian / Supply Officer Official ID', photoData: null }
+                ],
+                selectedSlot: null,
+                init() {
+                    this.selectedSlot = this.deliverySlots[0];
+                    window.addEventListener('online', () => this.isOnline = true);
+                    window.addEventListener('offline', () => this.isOnline = false);
+                    this.initSignaturePad();
+                    this.$nextTick(() => {
+                        this.initMap();
+                        lucide.createIcons();
+                    });
+                },
+                toggleTheme() {
+                    this.isDark = !this.isDark;
+                    localStorage.setItem('gke_driver_theme', this.isDark ? 'dark' : 'light');
+                    this.$nextTick(() => lucide.createIcons());
+                },
+                toggleOffline() {
+                    this.isOnline = !this.isOnline;
+                },
+                selectSlot(slot) {
+                    this.selectedSlot = slot;
+                    this.$nextTick(() => lucide.createIcons());
+                },
+                setActiveStop(stop) {
+                    this.activeSchool.school_id = stop.school_id;
+                    this.activeSchool.name = stop.name;
+                    this.activeSchool.address = stop.address;
+                    this.activeSchool.lat = stop.lat;
+                    this.activeSchool.lng = stop.lng;
+                },
+                initMap() {
+                    const map = L.map('driverRouteMap', { zoomControl: false }).setView([6.42, 124.55], 9);
+                    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+                    const points = [];
+                    this.stops.forEach((s, i) => {
+                        points.push([s.lat, s.lng]);
+                        const icon = L.divIcon({
+                            className: 'p-pin',
+                            html: `<div style="background:#0e265c;color:white;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:10px;border:2px solid white;box-shadow:0 2px 4px rgba(0,0,0,0.5);">${i+1}</div>`,
+                            iconSize: [22, 22],
+                            iconAnchor: [11, 11]
+                        });
+                        L.marker([s.lat, s.lng], { icon: icon }).addTo(map).bindPopup(s.shortName);
+                    });
+
+                    L.polyline(points, { color: '#2563eb', weight: 4, opacity: 0.85, dashArray: '6, 6' }).addTo(map);
+                    map.fitBounds(L.latLngBounds(points), { padding: [20, 20] });
+                },
+                // High-Fidelity Canvas Watermarking Engine matching REGION 12-COLLAGE.pdf
+                processCapturedPhoto(event) {
+                    const file = event.target.files[0];
+                    if (!file) return;
+
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        const img = new Image();
+                        img.onload = () => {
+                            const canvas = document.getElementById('watermarkCanvas');
+                            const ctx = canvas.getContext('2d');
+
+                            canvas.width = 1200;
+                            canvas.height = 900;
+
+                            // Draw original photo
+                            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+                            // 1. TOP-RIGHT CORNER: GKE Circular Emblem
+                            const emblemX = canvas.width - 95;
+                            const emblemY = 95;
+                            const radius = 55;
+
+                            ctx.save();
+                            ctx.beginPath();
+                            ctx.arc(emblemX, emblemY, radius, 0, Math.PI * 2);
+                            ctx.fillStyle = '#0e265c';
+                            ctx.fill();
+                            ctx.lineWidth = 4;
+                            ctx.strokeStyle = '#ffffff';
+                            ctx.stroke();
+
+                            // Emblem Text
+                            ctx.fillStyle = '#ffffff';
+                            ctx.textAlign = 'center';
+                            ctx.font = 'bold 15px sans-serif';
+                            ctx.fillText('GKE', emblemX, emblemY - 8);
+                            ctx.font = 'bold 9px sans-serif';
+                            ctx.fillStyle = '#93c5fd';
+                            ctx.fillText('TRUCKING SERVICES', emblemX, emblemY + 8);
+                            ctx.font = '7px sans-serif';
+                            ctx.fillStyle = '#f8fafc';
+                            ctx.fillText('LOGISTICS HUB', emblemX, emblemY + 22);
+                            ctx.restore();
+
+                            // 2. BOTTOM-LEFT CORNER: Mini OSM Map Pin Thumbnail
+                            const mapW = 150;
+                            const mapH = 110;
+                            const mapX = 25;
+                            const mapY = canvas.height - mapH - 25;
+
+                            ctx.save();
+                            ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+                            ctx.fillRect(mapX, mapY, mapW, mapH);
+                            ctx.strokeStyle = '#0e265c';
+                            ctx.lineWidth = 3;
+                            ctx.strokeRect(mapX, mapY, mapW, mapH);
+
+                            // Mini map graphics
+                            ctx.fillStyle = '#bfdbfe';
+                            ctx.fillRect(mapX + 5, mapY + 5, mapW - 10, mapH - 10);
+                            ctx.strokeStyle = '#ffffff';
+                            ctx.lineWidth = 3;
+                            ctx.beginPath();
+                            ctx.moveTo(mapX + 5, mapY + 40);
+                            ctx.lineTo(mapX + 70, mapY + 60);
+                            ctx.lineTo(mapX + 140, mapY + 30);
+                            ctx.stroke();
+
+                            // Map Pin
+                            ctx.fillStyle = '#ef4444';
+                            ctx.beginPath();
+                            ctx.arc(mapX + 75, mapY + 50, 7, 0, Math.PI * 2);
+                            ctx.fill();
+                            ctx.strokeStyle = '#ffffff';
+                            ctx.lineWidth = 2;
+                            ctx.stroke();
+
+                            ctx.fillStyle = '#0e265c';
+                            ctx.font = 'bold 9px sans-serif';
+                            ctx.textAlign = 'center';
+                            ctx.fillText('OSM Geolocation', mapX + (mapW / 2), mapY + mapH - 8);
+                            ctx.restore();
+
+                            // 3. BOTTOM-RIGHT CORNER: Clean White-Outlined Metadata Text
+                            ctx.save();
+                            ctx.textAlign = 'right';
+                            const textX = canvas.width - 25;
+                            let textY = canvas.height - 180;
+
+                            const lines = [
+                                '10/27/26 9:23 AM',
+                                this.activeSchool.municipality,
+                                this.activeSchool.province,
+                                this.activeSchool.region,
+                                'Altitude:' + this.activeSchool.altitude,
+                                'Speed:' + this.activeSchool.speed,
+                                'AIST',
+                                this.activeSchool.truckPlate,
+                                this.activeSchool.consignor
+                            ];
+
+                            ctx.font = 'bold 21px sans-serif';
+                            lines.forEach((line) => {
+                                // Black shadow stroke for outdoor readability
+                                ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+                                ctx.lineWidth = 5;
+                                ctx.strokeText(line, textX, textY);
+
+                                // Crisp white fill
+                                ctx.fillStyle = '#ffffff';
+                                ctx.fillText(line, textX, textY);
+
+                                textY += 21;
+                            });
+                            ctx.restore();
+
+                            const dataUri = canvas.toDataURL('image/jpeg', 0.88);
+                            this.selectedSlot.photoData = dataUri;
+                            this.$nextTick(() => lucide.createIcons());
+                        };
+                        img.src = e.target.result;
+                    };
+                    reader.readAsDataURL(file);
+                },
+                initSignaturePad() {
+                    const canvas = document.getElementById('signatureCanvas');
+                    if (!canvas) return;
+                    const ctx = canvas.getContext('2d');
+                    let isDrawing = false;
+
+                    const getPos = (e) => {
+                        const rect = canvas.getBoundingClientRect();
+                        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                        const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+                        return {
+                            x: (clientX - rect.left) * (canvas.width / rect.width),
+                            y: (clientY - rect.top) * (canvas.height / rect.height)
+                        };
+                    };
+
+                    const start = (e) => { isDrawing = true; const p = getPos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
+                    const move = (e) => {
+                        if (!isDrawing) return;
+                        e.preventDefault();
+                        const p = getPos(e);
+                        ctx.lineTo(p.x, p.y);
+                        ctx.strokeStyle = '#0f172a';
+                        ctx.lineWidth = 3;
+                        ctx.lineCap = 'round';
+                        ctx.stroke();
+                    };
+                    const stop = () => isDrawing = false;
+
+                    canvas.addEventListener('mousedown', start);
+                    canvas.addEventListener('mousemove', move);
+                    window.addEventListener('mouseup', stop);
+                    canvas.addEventListener('touchstart', start, { passive: false });
+                    canvas.addEventListener('touchmove', move, { passive: false });
+                    window.addEventListener('touchend', stop);
+                },
+                clearSignature() {
+                    const canvas = document.getElementById('signatureCanvas');
+                    const ctx = canvas.getContext('2d');
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    this.signatureSaved = false;
+                },
+                saveSignature() {
+                    this.signatureSaved = true;
+                    alert('Signature recorded for Dr. Maria Elena Santos / Berlyn C. Malones.');
+                },
+                completeDelivery() {
+                    this.offlineQueue.push({
+                        school: this.activeSchool.name,
+                        schoolId: this.activeSchool.school_id,
+                        time: new Date().toLocaleTimeString(),
+                        photosDel: this.deliverySlots.filter(s => s.photoData).length,
+                        photosId: this.idSlots.filter(s => s.photoData).length
+                    });
+                    alert('Delivery Stop 1 completed successfully!\nSaved to offline IndexedDB queue.');
+                },
+                syncNow() {
+                    if (!this.isOnline) {
+                        alert('Device is currently OFFLINE. Connect to mobile data or Wi-Fi to sync.');
+                        return;
+                    }
+                    alert('Syncing ' + this.offlineQueue.length + ' delivery record(s) with GKE Cloud Server...');
+                    this.offlineQueue = [];
+                }
+            };
+        }
+    </script>
+</body>
+</html>
