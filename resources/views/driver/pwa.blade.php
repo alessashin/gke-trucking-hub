@@ -246,10 +246,10 @@
                        class="py-2.5 px-3 bg-royal-700 hover:bg-royal-800 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition">
                         <i data-lucide="navigation" class="w-3.5 h-3.5"></i><span>OSM Navigation</span>
                     </a>
-                    <a :href="'geo:' + activeSchool.lat + ',' + activeSchool.lng + '?q=' + activeSchool.lat + ',' + activeSchool.lng"
-                       class="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition">
+                    <button type="button" @click="openDeviceMaps(activeSchool.lat, activeSchool.lng, activeSchool.name)"
+                            class="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition">
                         <i data-lucide="map-pin" class="w-3.5 h-3.5"></i><span>Device Maps</span>
-                    </a>
+                    </button>
                 </div>
             </div>
 
@@ -721,12 +721,53 @@
                     alert(remaining.length === 0 ? 'All queued deliveries synced to GKE Server!' : `${remaining.length} items still pending.`);
                 },
 
+                openDeviceMaps(lat, lng, schoolName) {
+                    const latNum = Number(lat);
+                    const lngNum = Number(lng);
+                    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) return;
+                    const label = String(schoolName || 'DepEd School').trim();
+                    const ua = navigator.userAgent || '';
+                    const osmFallbackUrl = `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=%3B${latNum}%2C${lngNum}`;
+
+                    // (1) Android: launch native geo: intent with 800ms OSM fallback if unhandled
+                    if (/Android/i.test(ua)) {
+                        let handled = false;
+                        const markHandled = () => { handled = true; };
+                        const onVis = () => { if (document.hidden) handled = true; };
+                        document.addEventListener('visibilitychange', onVis, { once: true });
+                        window.addEventListener('blur', markHandled, { once: true });
+
+                        window.location.href = `geo:${latNum},${lngNum}?q=${latNum},${lngNum}(${encodeURIComponent(label)})`;
+
+                        setTimeout(() => {
+                            document.removeEventListener('visibilitychange', onVis);
+                            window.removeEventListener('blur', markHandled);
+                            if (!handled && !document.hidden) {
+                                window.open(osmFallbackUrl, '_blank', 'noopener,noreferrer');
+                            }
+                        }, 800);
+                        return;
+                    }
+
+                    // (2) iOS: open Apple Maps directions
+                    if (/iPhone|iPad|iPod/i.test(ua)) {
+                        window.open(`https://maps.apple.com/?daddr=${latNum},${lngNum}&q=${encodeURIComponent(label)}`, '_blank', 'noopener,noreferrer');
+                        return;
+                    }
+
+                    // (3) Desktop browsers: open OSM OSRM directions in a new tab
+                    window.open(osmFallbackUrl, '_blank', 'noopener,noreferrer');
+                },
+
                 async logout() {
                     await fetch('/api/v1/auth/logout', { method: 'POST' });
                     window.location.href = '/driver/login';
                 }
             };
         }
+        window.openDeviceMaps = function(lat, lng, schoolName) {
+            return driverPwaApp().openDeviceMaps(lat, lng, schoolName);
+        };
     </script>
 </body>
 </html>
