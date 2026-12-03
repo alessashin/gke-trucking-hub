@@ -111,6 +111,11 @@ function sanitizeUser(u) {
     return safe;
 }
 
+function isDriverRole(role) {
+    const r = String(role || '').trim().toLowerCase();
+    return r === 'driver' || r === 'field driver';
+}
+
 async function getSessionUser(req) {
     const cookies = parseCookies(req);
     const token = cookies.gke_session;
@@ -363,6 +368,15 @@ async function handleRequest(req, res) {
                 return sendJson(res, { error: 'This account has been deactivated. Contact Super Admin.' }, 403);
             }
 
+            // Strict Role Separation between Field Driver App (/driver/login) and Web Admin Portal (/login)
+            const userIsDriver = isDriverRole(user.role);
+            if (app_mode === 'driver' && !userIsDriver) {
+                return sendJson(res, { error: 'Access denied. Only Field Driver accounts can sign in to the Driver App.' }, 403);
+            }
+            if (app_mode === 'admin' && userIsDriver) {
+                return sendJson(res, { error: 'Field Driver accounts must sign in using the Field Driver App (/driver/login).' }, 403);
+            }
+
             const token = crypto.randomBytes(32).toString('hex');
             const ttlMs = (remember ? 7 : 1) * 24 * 60 * 60 * 1000;
             const expiresAt = new Date(Date.now() + ttlMs).toISOString();
@@ -374,7 +388,7 @@ async function handleRequest(req, res) {
             const maxAge = Math.floor(ttlMs / 1000);
             const cookie = `gke_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}`;
             const safe = sanitizeUser(user);
-            const dest = (safe.role === 'Field Driver' || app_mode === 'driver') ? '/driver/pwa' : '/dashboard';
+            const dest = userIsDriver ? '/driver/pwa' : '/dashboard';
             return sendJson(res, { user: safe, redirect: dest }, 200, { 'Set-Cookie': cookie });
         } catch (err) {
             return sendJson(res, { error: err.message }, 400);
@@ -399,13 +413,13 @@ async function handleRequest(req, res) {
     // ---------------------------------------------------------------------
     if (pathname === '/login') {
         if (authUser) {
-            return redirect(res, authUser.role === 'Field Driver' ? '/driver/pwa' : '/dashboard');
+            return redirect(res, isDriverRole(authUser.role) ? '/driver/pwa' : '/dashboard');
         }
         return sendHtml(res, renderView('auth/login.blade.php'));
     }
 
     if (pathname === '/driver/login') {
-        if (authUser) {
+        if (authUser && isDriverRole(authUser.role)) {
             return redirect(res, '/driver/pwa');
         }
         return sendHtml(res, renderView('driver/login.blade.php'));
@@ -416,7 +430,10 @@ async function handleRequest(req, res) {
     // Note: Exact /reports/pdf-collage opens the School-First Master List below
     // ---------------------------------------------------------------------
     if (pathname.startsWith('/reports/pdf-collage/') && pathname.split('/')[3]) {
-        const idPart = pathname.split('/')[3] || '';
+        if (authUser && isDriverRole(authUser.role)) {
+            return redirect(res, '/driver/pwa');
+        }
+        const idPart = decodeURIComponent(pathname.split('/')[3] || '');
         const viewData = await buildCollageViewData(idPart);
         return sendHtml(res, renderView('reports/pdf-collage.blade.php', viewData, authUser));
     }
@@ -1543,7 +1560,7 @@ async function handleRequest(req, res) {
     }
 
     // Auto-redirect Field Drivers away from Admin Web Portal to /driver/pwa
-    if (authUser.role === 'Field Driver') {
+    if (isDriverRole(authUser.role)) {
         return redirect(res, '/driver/pwa');
     }
 

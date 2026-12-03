@@ -91,7 +91,7 @@
                         </div>
                         <h3 class="text-2xl font-black text-slate-900 mt-3">Sign in to your account</h3>
                         <p class="text-xs text-slate-500 mt-1">
-                            Enter your GKE credentials. Field Drivers are automatically redirected to the Mobile PWA.
+                            Enter your GKE Logistics Hub Admin or Coordinator credentials to access the portal.
                         </p>
                     </div>
 
@@ -107,7 +107,7 @@
                             <div class="relative">
                                 <i data-lucide="mail" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
                                 <input type="email" x-model="email" required autocomplete="email"
-                                       placeholder="name@gke.ph"
+                                       placeholder="Enter your email address"
                                        class="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-royal-600 focus:bg-white transition" />
                             </div>
                         </div>
@@ -141,52 +141,6 @@
                             <span x-text="loading ? 'Verifying Credentials...' : 'Sign In to GKE Hub'"></span>
                         </button>
                     </form>
-
-                    <!-- Quick Demo Role Accounts -->
-                    <div class="mt-6 pt-5 border-t border-slate-200">
-                        <div class="flex items-center justify-between mb-3">
-                            <span class="text-[11px] font-black uppercase tracking-wider text-slate-500">Quick-Fill Demo Accounts</span>
-                            <span class="text-[10px] text-slate-400">Click a role to populate</span>
-                        </div>
-
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                            <button type="button" @click="fillDemo('admin@gke.ph', 'Admin@2026')"
-                                    class="p-2.5 rounded-xl border border-slate-200 hover:border-royal-500 hover:bg-royal-50/60 text-left transition group">
-                                <div class="flex items-center justify-between">
-                                    <span class="font-bold text-slate-800 group-hover:text-royal-800">Super Admin</span>
-                                    <span class="px-1.5 py-0.5 text-[9px] font-bold bg-royal-100 text-royal-800 rounded">All Regions</span>
-                                </div>
-                                <div class="text-[11px] font-mono text-slate-500 mt-0.5">admin@gke.ph</div>
-                            </button>
-
-                            <button type="button" @click="fillDemo('coord.r12@gke.ph', 'Coord@2026')"
-                                    class="p-2.5 rounded-xl border border-slate-200 hover:border-indigo-500 hover:bg-indigo-50/60 text-left transition group">
-                                <div class="flex items-center justify-between">
-                                    <span class="font-bold text-slate-800 group-hover:text-indigo-800">Region Coord</span>
-                                    <span class="px-1.5 py-0.5 text-[9px] font-bold bg-indigo-100 text-indigo-800 rounded">Region XII</span>
-                                </div>
-                                <div class="text-[11px] font-mono text-slate-500 mt-0.5">coord.r12@gke.ph</div>
-                            </button>
-
-                            <button type="button" @click="fillDemo('warehouse@gke.ph', 'Warehouse@2026')"
-                                    class="p-2.5 rounded-xl border border-slate-200 hover:border-amber-500 hover:bg-amber-50/60 text-left transition group">
-                                <div class="flex items-center justify-between">
-                                    <span class="font-bold text-slate-800 group-hover:text-amber-800">Warehouse Sup.</span>
-                                    <span class="px-1.5 py-0.5 text-[9px] font-bold bg-amber-100 text-amber-800 rounded">Hub Vault</span>
-                                </div>
-                                <div class="text-[11px] font-mono text-slate-500 mt-0.5">warehouse@gke.ph</div>
-                            </button>
-
-                            <button type="button" @click="fillDemo('driver1@gke.ph', 'Driver@2026')"
-                                    class="p-2.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/60 text-left transition group">
-                                <div class="flex items-center justify-between">
-                                    <span class="font-bold text-slate-800 group-hover:text-emerald-800">Field Driver</span>
-                                    <span class="px-1.5 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-800 rounded">&rarr; PWA</span>
-                                </div>
-                                <div class="text-[11px] font-mono text-slate-500 mt-0.5">driver1@gke.ph</div>
-                            </button>
-                        </div>
-                    </div>
                 </div>
 
                 <p class="text-center text-[11px] text-slate-500">
@@ -199,17 +153,12 @@
     <script>
         function loginPage() {
             return {
-                email: 'admin@gke.ph',
+                email: '',
                 password: '',
                 remember: true,
                 showPassword: false,
                 loading: false,
                 errorMsg: '',
-                fillDemo(e, p) {
-                    this.email = e;
-                    this.password = p;
-                    this.errorMsg = '';
-                },
                 async submitLogin() {
                     this.loading = true;
                     this.errorMsg = '';
@@ -217,7 +166,12 @@
                         const res = await fetch('/api/v1/auth/login', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ email: this.email, password: this.password, remember: this.remember })
+                            body: JSON.stringify({
+                                email: this.email.trim(),
+                                password: this.password,
+                                remember: this.remember,
+                                app_mode: 'admin'
+                            })
                         });
                         const data = await res.json();
                         if (!res.ok) {
@@ -227,9 +181,7 @@
                         }
                         const params = new URLSearchParams(window.location.search);
                         const next = params.get('next');
-                        if (data.user.role === 'Field Driver') {
-                            window.location.href = '/driver/pwa';
-                        } else if (next && next.startsWith('/')) {
+                        if (next && next.startsWith('/') && !next.startsWith('//')) {
                             window.location.href = next;
                         } else {
                             window.location.href = data.redirect || '/dashboard';

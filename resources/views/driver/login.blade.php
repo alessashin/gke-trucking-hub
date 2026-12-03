@@ -77,7 +77,7 @@
                     <div class="relative">
                         <i data-lucide="id-card" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
                         <input type="text" x-model="identifier" required autocomplete="username"
-                               placeholder="driver1@gke.ph or N01-14-089234"
+                               placeholder="Enter your Driver ID or Email"
                                class="w-full pl-10 pr-4 py-3 text-sm bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-royal-600" />
                     </div>
                 </div>
@@ -109,44 +109,6 @@
                     <span x-text="submitting ? 'Signing In...' : 'Sign In to Driver App'"></span>
                 </button>
             </form>
-
-            <!-- Quick Demo Driver Sign-In Buttons -->
-            <div class="pt-4 border-t border-slate-200 space-y-2.5">
-                <div class="flex items-center justify-between">
-                    <span class="text-[10px] font-black uppercase tracking-wider text-slate-400">Quick Demo Driver Login</span>
-                    <span class="text-[10px] font-mono text-slate-400">Pass: Driver@2026</span>
-                </div>
-
-                <div class="grid grid-cols-2 gap-2">
-                    <button type="button" @click="quickLogin('driver1@gke.ph', 'Driver@2026')"
-                            class="p-2.5 rounded-xl border border-royal-200 bg-royal-50/70 hover:bg-royal-100 text-left transition">
-                        <div class="text-xs font-black text-royal-900">Ramon Dela Cruz</div>
-                        <div class="text-[10px] font-semibold text-royal-700">Region XII &bull; LAU 3764</div>
-                    </button>
-                    <button type="button" @click="quickLogin('driver2@gke.ph', 'Driver@2026')"
-                            class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-left transition">
-                        <div class="text-xs font-black text-slate-800">Jose Reyes</div>
-                        <div class="text-[10px] font-semibold text-slate-600">Region VII &bull; JAG 4512</div>
-                    </button>
-                    <button type="button" @click="quickLogin('driver3@gke.ph', 'Driver@2026')"
-                            class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-left transition">
-                        <div class="text-xs font-black text-slate-800">Mark Santos</div>
-                        <div class="text-[10px] font-semibold text-slate-600">Region XI &bull; DEF 9012</div>
-                    </button>
-                    <button type="button" @click="quickLogin('driver4@gke.ph', 'Driver@2026')"
-                            class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-left transition">
-                        <div class="text-xs font-black text-slate-800">Pedro Garcia</div>
-                        <div class="text-[10px] font-semibold text-slate-600">Region VI &bull; GHI 3456</div>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Footer Link to Web Admin -->
-            <div class="pt-3 text-center">
-                <a href="/login" class="text-xs font-bold text-slate-500 hover:text-royal-700 transition">
-                    Switch to Web Admin / Coordinator Portal &rarr;
-                </a>
-            </div>
         </div>
     </div>
 
@@ -159,12 +121,6 @@
                 showPwd: false,
                 submitting: false,
                 error: '',
-
-                async quickLogin(email, pwd) {
-                    this.identifier = email;
-                    this.password = pwd;
-                    await this.submitLogin();
-                },
 
                 async submitLogin() {
                     this.error = '';
