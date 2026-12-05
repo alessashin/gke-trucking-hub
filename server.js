@@ -2592,7 +2592,7 @@ async function bootstrap() {
     // Auto-import deped_schools.xlsx into SME 2 workspace (project #1)
     const smeSchoolCount = Number((await db.get('SELECT COUNT(*) as c FROM schools WHERE project_id = ?', [smeProjectId]))?.c || 0);
     const smeChecklistCount = Number((await db.get('SELECT COUNT(*) as c FROM item_checklists WHERE project_id = ?', [smeProjectId]))?.c || 0);
-    if (smeSchoolCount < 9000 || smeChecklistCount === 0) {
+    if (smeSchoolCount === 0 || smeChecklistCount === 0) {
         const excelPath = locateDefaultExcel();
         if (excelPath) {
             console.log(`📊 Auto-importing DepEd SME 2 Masterlist into project #${smeProjectId} from: ${excelPath}`);
