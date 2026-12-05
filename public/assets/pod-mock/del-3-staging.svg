@@ -30,7 +30,7 @@
                   <rect x="480" y="390" width="150" height="150"/><rect x="640" y="390" width="150" height="150"/>
                   <rect x="800" y="390" width="180" height="150"/>
                 </g>
-                <g fill="#fffbeb" font-family="Arial, sans-serif" font-size="18" font-weight="bold" text-anchor="middle">
+                <g fill="#fffbeb" font-family="Arial, sans-serif" font-size="16" font-weight="bold" text-anchor="middle">
                   <text x="235" y="472">LOT 2 (7)</text>
                   <text x="395" y="472">LOT 9 (11)</text>
                   <text x="555" y="472">LOT 11 (9)</text>

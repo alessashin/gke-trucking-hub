@@ -21,11 +21,11 @@
                 <!-- Cargo Bay & Stacked DepEd Cartons -->
                 <rect x="110" y="230" width="490" height="330" rx="8" fill="#1e293b" stroke="#475569" stroke-width="6"/>
                 <rect x="145" y="340" width="125" height="95" fill="#d97706" stroke="#78350f" stroke-width="4"/>
-                <text x="207" y="395" text-anchor="middle" fill="#fffbeb" font-family="Arial, sans-serif" font-size="18" font-weight="bold">LOT 2</text>
+                <text x="207" y="395" text-anchor="middle" fill="#fffbeb" font-family="Arial, sans-serif" font-size="16" font-weight="bold">LOT 2</text>
                 <rect x="280" y="340" width="125" height="95" fill="#b45309" stroke="#78350f" stroke-width="4"/>
-                <text x="342" y="395" text-anchor="middle" fill="#fffbeb" font-family="Arial, sans-serif" font-size="18" font-weight="bold">LOT 9</text>
+                <text x="342" y="395" text-anchor="middle" fill="#fffbeb" font-family="Arial, sans-serif" font-size="16" font-weight="bold">LOT 9</text>
                 <rect x="415" y="340" width="145" height="95" fill="#92400e" stroke="#451a03" stroke-width="4"/>
-                <text x="487" y="395" text-anchor="middle" fill="#fffbeb" font-family="Arial, sans-serif" font-size="18" font-weight="bold">LOT 11</text>
+                <text x="487" y="395" text-anchor="middle" fill="#fffbeb" font-family="Arial, sans-serif" font-size="16" font-weight="bold">LOT 11</text>
                 <rect x="145" y="445" width="415" height="95" fill="#b45309" stroke="#78350f" stroke-width="4"/>
                 <text x="352" y="500" text-anchor="middle" fill="#fef3c7" font-family="Arial, sans-serif" font-size="20" font-weight="bold">DEPED BLR • 27 CARTONS TOTAL</text>
                 <!-- Official School ID Whiteboard Held in Frame -->
