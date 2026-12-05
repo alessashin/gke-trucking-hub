@@ -103,7 +103,7 @@
                             <td class="py-3 px-4">
                                 <span class="px-1.5 py-0.5 bg-royal-100 text-royal-800 rounded font-mono font-bold text-[10px]" x-text="s.school_id"></span>
                                 <div class="font-bold text-slate-900 mt-1" x-text="s.school_name"></div>
-                                <div class="text-[10px] text-amber-800 font-semibold" x-text="(s.lot_no || 'LOT NO. 2, 9 & 11') + ' • ' + (s.total_cartons || 0) + ' ctns'"></div>
+                                <div class="text-[10px] text-amber-800 font-semibold" x-text="(s.assigned_lots_label || s.lot_no || 'NO LOTS ASSIGNED') + ' • ' + (s.total_cartons || 0) + ' ctns'"></div>
                             </td>
                             <td class="py-3 px-4">
                                 <div class="font-bold text-slate-800" x-text="s.region"></div>

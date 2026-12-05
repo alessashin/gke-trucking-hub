@@ -22,11 +22,14 @@ class School extends Model
         'longitude',
         'contact_person',
         'contact_number',
+        'lot_allocations',
+        'assigned_lots_label',
     ];
 
     protected $casts = [
         'latitude' => 'decimal:7',
         'longitude' => 'decimal:7',
+        'lot_allocations' => 'array',
     ];
 
     public function project()

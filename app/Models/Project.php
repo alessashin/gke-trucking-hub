@@ -15,8 +15,13 @@ class Project extends Model
         'client_name',
         'contract_no',
         'cargo_type',
+        'lot_schema',
         'description',
         'status',
+    ];
+
+    protected $casts = [
+        'lot_schema' => 'array',
     ];
 
     public function schools()

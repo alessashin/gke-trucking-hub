@@ -138,7 +138,8 @@
                 <div class="p-1.5 bg-indigo-50 text-indigo-600 rounded-lg"><i data-lucide="boxes" class="w-4 h-4"></i></div>
             </div>
             <div class="text-2xl font-black text-indigo-900" x-text="(activeTotals.cartons || 0).toLocaleString()">0</div>
-            <div class="text-[11px] text-indigo-600 font-semibold mt-1">Lots 2, 9 &amp; 11 Combined</div>
+            <div class="text-[11px] text-indigo-600 font-semibold mt-1 truncate"
+                 x-text="dynamicLots.length > 0 ? (dynamicLots.map(l => l.label).join(', ') + ' Combined') : (activeProject?.cargo_type || 'Project Cargo')"></div>
         </div>
 
         <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
@@ -205,92 +206,71 @@
         </div>
     </div>
 
-    <!-- 5. LOT CARGO SUMMARY WIDGET (LOT 2, LOT 9, LOT 11) -->
+    <!-- 5. DYNAMIC LOT CARGO SUMMARY WIDGET (Per-Contract Lot Schema) -->
     <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-100">
             <div class="flex items-center gap-2">
                 <i data-lucide="package-check" class="w-5 h-5 text-royal-600"></i>
                 <div>
-                    <h2 class="text-sm font-black text-slate-900">Lot Cargo Summary (Carton Counts, CBM &amp; Gross Weight)</h2>
-                    <p class="text-[11px] text-slate-500">Live cargo aggregation for <strong x-text="selectedRegion"></strong> computed from DepEd Raw Data &amp; Item Parameters</p>
+                    <h2 class="text-sm font-black text-slate-900">
+                        Lot / Package Cargo Summary (<span x-text="dynamicLots.length"></span> Contract Lot<span x-text="dynamicLots.length === 1 ? '' : 's'"></span>)
+                    </h2>
+                    <p class="text-[11px] text-slate-500">
+                        Dynamic cargo breakdown for <strong x-text="activeProject?.name || 'Active Project'"></strong> &bull; <strong x-text="selectedRegion"></strong>
+                    </p>
                 </div>
             </div>
-            <button @click="openChecklistModal()"
+            <button x-show="(summary.checklistCount || 0) > 0" @click="openChecklistModal()"
                     class="px-3.5 py-1.5 bg-royal-50 hover:bg-royal-100 text-royal-800 border border-royal-200 rounded-lg text-xs font-bold flex items-center gap-1.5 transition">
                 <i data-lucide="clipboard-list" class="w-4 h-4"></i>
                 <span>Inspect Item Checklists (<span x-text="summary.checklistCount || 0"></span>)</span>
             </button>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <!-- Lot 2 -->
-            <div class="p-4 rounded-xl bg-gradient-to-br from-blue-50 to-white border border-blue-200/80">
-                <div class="flex items-center justify-between mb-2">
-                    <span class="px-2.5 py-0.5 bg-royal-700 text-white rounded text-[10px] font-black uppercase">LOT 2</span>
-                    <span class="text-[11px] font-bold text-royal-700">Science &amp; Math Equipment</span>
-                </div>
-                <h3 class="text-sm font-black text-slate-900 mb-3">BLR Science &amp; Math Equipment</h3>
-                <div class="grid grid-cols-3 gap-2 text-xs">
-                    <div class="bg-white p-2.5 rounded-lg border border-blue-100">
-                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Cartons</span>
-                        <span class="text-sm font-black text-royal-900" x-text="(lots.lot2.cartons || 0).toLocaleString()">0</span>
-                    </div>
-                    <div class="bg-white p-2.5 rounded-lg border border-blue-100">
-                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Total CBM</span>
-                        <span class="text-sm font-black text-blue-700" x-text="(lots.lot2.cbm || 0).toFixed(2)">0.00</span>
-                    </div>
-                    <div class="bg-white p-2.5 rounded-lg border border-blue-100">
-                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Gross Wt</span>
-                        <span class="text-sm font-black text-slate-800" x-text="Math.round(lots.lot2.gross_wt || 0).toLocaleString() + ' kg'">0 kg</span>
-                    </div>
-                </div>
+        <template x-if="dynamicLots.length === 0">
+            <div class="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-500">
+                No lot/package columns detected yet for <strong x-text="activeProject?.name || 'this contract'"></strong>. Upload an Excel (.xlsx) masterlist with lot columns (e.g. <code class="font-mono text-royal-700">LOT 1</code>, <code class="font-mono text-royal-700">LOT 5</code>, <code class="font-mono text-royal-700">PACKAGE A</code>) to populate dynamic cargo summaries.
             </div>
+        </template>
 
-            <!-- Lot 9 -->
-            <div class="p-4 rounded-xl bg-gradient-to-br from-emerald-50 to-white border border-emerald-200/80">
-                <div class="flex items-center justify-between mb-2">
-                    <span class="px-2.5 py-0.5 bg-emerald-700 text-white rounded text-[10px] font-black uppercase">LOT 9</span>
-                    <span class="text-[11px] font-bold text-emerald-700">Mathematics Manipulatives</span>
-                </div>
-                <h3 class="text-sm font-black text-slate-900 mb-3">Math Tools &amp; Teaching Kits</h3>
-                <div class="grid grid-cols-3 gap-2 text-xs">
-                    <div class="bg-white p-2.5 rounded-lg border border-emerald-100">
-                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Cartons</span>
-                        <span class="text-sm font-black text-emerald-900" x-text="(lots.lot9.cartons || 0).toLocaleString()">0</span>
+        <div x-show="dynamicLots.length > 0" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <template x-for="(lot, idx) in dynamicLots" :key="lot.key">
+                <div class="p-4 rounded-xl border bg-gradient-to-br" :class="lotCardBg(idx)">
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <span class="px-2.5 py-0.5 text-white rounded text-[10px] font-black uppercase flex-shrink-0"
+                              :class="lotBadgeBg(idx)"
+                              x-text="lot.label"></span>
+                        <span class="text-[11px] font-bold truncate" :class="lotAccentText(idx)"
+                              x-text="(lot.schools_count || 0).toLocaleString() + ' Schools'"></span>
                     </div>
-                    <div class="bg-white p-2.5 rounded-lg border border-emerald-100">
-                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Total CBM</span>
-                        <span class="text-sm font-black text-emerald-700" x-text="(lots.lot9.cbm || 0).toFixed(2)">0.00</span>
-                    </div>
-                    <div class="bg-white p-2.5 rounded-lg border border-emerald-100">
-                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Gross Wt</span>
-                        <span class="text-sm font-black text-slate-800" x-text="Math.round(lots.lot9.gross_wt || 0).toLocaleString() + ' kg'">0 kg</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Lot 11 -->
-            <div class="p-4 rounded-xl bg-gradient-to-br from-amber-50 to-white border border-amber-200/80">
-                <div class="flex items-center justify-between mb-2">
-                    <span class="px-2.5 py-0.5 bg-amber-600 text-white rounded text-[10px] font-black uppercase">LOT 11</span>
-                    <span class="text-[11px] font-bold text-amber-800">Biology &amp; Health Models</span>
-                </div>
-                <h3 class="text-sm font-black text-slate-900 mb-3">Human Anatomy Models</h3>
-                <div class="grid grid-cols-3 gap-2 text-xs">
-                    <div class="bg-white p-2.5 rounded-lg border border-amber-100">
-                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Cartons</span>
-                        <span class="text-sm font-black text-amber-900" x-text="(lots.lot11.cartons || 0).toLocaleString()">0</span>
-                    </div>
-                    <div class="bg-white p-2.5 rounded-lg border border-amber-100">
-                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Total CBM</span>
-                        <span class="text-sm font-black text-amber-700" x-text="(lots.lot11.cbm || 0).toFixed(2)">0.00</span>
-                    </div>
-                    <div class="bg-white p-2.5 rounded-lg border border-amber-100">
-                        <span class="text-[10px] font-bold text-slate-400 uppercase block">Gross Wt</span>
-                        <span class="text-sm font-black text-slate-800" x-text="Math.round(lots.lot11.gross_wt || 0).toLocaleString() + ' kg'">0 kg</span>
+                    <h3 class="text-sm font-black text-slate-900 mb-3 truncate" x-text="lot.description || (activeProject?.cargo_type || lot.label)"></h3>
+                    <div class="grid gap-2 text-xs" :class="(lot.cbm > 0 || lot.gross_wt > 0) ? 'grid-cols-3' : 'grid-cols-2'">
+                        <div class="bg-white p-2.5 rounded-lg border border-slate-200/70">
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Cartons</span>
+                            <span class="text-sm font-black text-slate-900" x-text="(lot.cartons || 0).toLocaleString()">0</span>
+                        </div>
+                        <template x-if="lot.cbm > 0 || lot.gross_wt > 0">
+                            <div class="bg-white p-2.5 rounded-lg border border-slate-200/70">
+                                <span class="text-[10px] font-bold text-slate-400 uppercase block">Total CBM</span>
+                                <span class="text-sm font-black text-blue-700" x-text="Number(lot.cbm || 0).toFixed(2)">0.00</span>
+                            </div>
+                        </template>
+                        <template x-if="lot.cbm > 0 || lot.gross_wt > 0">
+                            <div class="bg-white p-2.5 rounded-lg border border-slate-200/70">
+                                <span class="text-[10px] font-bold text-slate-400 uppercase block">Gross Wt</span>
+                                <span class="text-sm font-black text-slate-800" x-text="Math.round(lot.gross_wt || 0).toLocaleString() + ' kg'">0 kg</span>
+                            </div>
+                        </template>
+                        <template x-if="!(lot.cbm > 0 || lot.gross_wt > 0)">
+                            <div class="bg-white p-2.5 rounded-lg border border-slate-200/70">
+                                <span class="text-[10px] font-bold text-slate-400 uppercase block">Avg / School</span>
+                                <span class="text-sm font-black text-slate-800"
+                                      x-text="lot.schools_count > 0 ? (lot.cartons / lot.schools_count).toFixed(1) : '0'">0</span>
+                            </div>
+                        </template>
                     </div>
                 </div>
-            </div>
+            </template>
         </div>
     </div>
 
@@ -373,8 +353,8 @@
                 </div>
                 <button @click="checklistModalOpen = false" class="text-blue-200 hover:text-white text-lg">&times;</button>
             </div>
-            <div class="p-4 border-b bg-slate-50 flex items-center gap-2">
-                <template x-for="lotF in ['All', 'Lot 2', 'Lot 9', 'Lot 11']" :key="lotF">
+            <div class="p-4 border-b bg-slate-50 flex flex-wrap items-center gap-2">
+                <template x-for="lotF in checklistLotTabs" :key="lotF">
                     <button @click="checklistLotFilter = lotF"
                             class="px-3 py-1 rounded-lg text-xs font-bold"
                             :class="checklistLotFilter === lotF ? 'bg-royal-600 text-white' : 'bg-white border border-slate-200 text-slate-700'"
@@ -427,6 +407,7 @@ function dashboardAnalytics() {
         summary: {},
         regionalCards: [],
         divisions: [],
+        dynamicLots: [],
         lots: {
             lot2: { cartons: 0, cbm: 0, gross_wt: 0 },
             lot9: { cartons: 0, cbm: 0, gross_wt: 0 },
@@ -439,6 +420,30 @@ function dashboardAnalytics() {
         checklistModalOpen: false,
         checklists: [],
         checklistLotFilter: 'All',
+
+        lotCardBg(idx) {
+            const p = [
+                'from-blue-50 to-white border-blue-200/80',
+                'from-emerald-50 to-white border-emerald-200/80',
+                'from-amber-50 to-white border-amber-200/80',
+                'from-indigo-50 to-white border-indigo-200/80',
+                'from-purple-50 to-white border-purple-200/80',
+                'from-cyan-50 to-white border-cyan-200/80'
+            ];
+            return p[idx % p.length];
+        },
+        lotBadgeBg(idx) {
+            const p = ['bg-royal-700', 'bg-emerald-700', 'bg-amber-600', 'bg-indigo-700', 'bg-purple-700', 'bg-cyan-700'];
+            return p[idx % p.length];
+        },
+        lotAccentText(idx) {
+            const p = ['text-royal-700', 'text-emerald-700', 'text-amber-800', 'text-indigo-700', 'text-purple-700', 'text-cyan-700'];
+            return p[idx % p.length];
+        },
+        get checklistLotTabs() {
+            const unique = [...new Set(this.checklists.map(i => i.lot_no).filter(Boolean))];
+            return ['All', ...unique];
+        },
 
         get filteredDivisions() {
             const q = this.divSearch.toLowerCase().trim();
@@ -482,6 +487,7 @@ function dashboardAnalytics() {
             this.summary = data.summary || {};
             this.regionalCards = data.regionalCards || [];
             this.divisions = data.divisions || [];
+            this.dynamicLots = data.dynamicLots || [];
             this.lots = data.lots || this.lots;
             this.activeTotals = data.activeTotals || this.activeTotals;
             this.loaded = true;

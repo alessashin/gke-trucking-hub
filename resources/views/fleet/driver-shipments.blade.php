@@ -85,10 +85,13 @@
                                     <span class="text-xs font-black text-slate-900" x-text="stop.school_name"></span>
                                 </div>
                                 <p class="text-[11px] text-slate-500 mt-0.5" x-text="stop.municipality + ', ' + stop.division + ' • ' + stop.region"></p>
-                                <div class="mt-1.5 flex flex-wrap items-center gap-2 text-[10px]">
-                                    <span class="px-2 py-0.5 bg-amber-50 border border-amber-200 text-amber-900 rounded font-bold" x-text="stop.lot_no || 'LOT NO. 2, 9 & 11'"></span>
-                                    <span class="font-mono font-semibold text-slate-600"
-                                          x-text="'L2:' + (stop.lot2_carton||0) + ' • L9:' + (stop.lot9_carton||0) + ' • L11:' + (stop.lot11_carton||0) + ' (' + (stop.total_cartons||0) + ' ctns)'"></span>
+                                <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                    <span class="px-2 py-0.5 bg-amber-50 border border-amber-200 text-amber-900 rounded font-bold" x-text="stop.assigned_lots_label || stop.lot_no || 'NO LOTS ASSIGNED'"></span>
+                                    <template x-for="[lKey, lQty] in Object.entries(stop.lot_allocations || {})" :key="lKey">
+                                        <span class="px-1.5 py-0.5 bg-blue-50 text-royal-800 border border-blue-200 rounded font-mono font-bold text-[9px]"
+                                              x-text="lKey + ': ' + lQty"></span>
+                                    </template>
+                                    <span class="font-mono font-semibold text-slate-600" x-text="'(' + (stop.total_cartons || 0) + ' ctns)'"></span>
                                 </div>
                             </div>
                         </div>
@@ -182,7 +185,7 @@
                             </div>
                         </div>
                         <div class="text-right flex-shrink-0">
-                            <span class="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded font-bold text-[10px]" x-text="s.lot_no || 'Lot 2, 9 & 11'"></span>
+                            <span class="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded font-bold text-[10px]" x-text="s.assigned_lots_label || s.lot_no || '—'"></span>
                             <div class="text-[10px] font-mono text-slate-500 mt-0.5" x-text="(s.total_cartons || 27) + ' ctns'"></div>
                         </div>
                     </label>

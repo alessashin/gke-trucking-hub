@@ -253,6 +253,13 @@
                         <span class="opacity-70 flex-shrink-0">Assigned Lots:</span>
                         <span class="font-bold text-royal-600 text-right" x-text="activeSchool.lotNo + ' (' + activeSchool.cartons + ' ctns)'"></span>
                     </div>
+                    <div x-show="activeSchool.lotAllocations && Object.keys(activeSchool.lotAllocations).length > 0"
+                         class="flex flex-wrap justify-end gap-1 pt-0.5">
+                        <template x-for="[lKey, lQty] in Object.entries(activeSchool.lotAllocations || {})" :key="lKey">
+                            <span class="px-1.5 py-0.5 rounded bg-royal-100 text-royal-800 dark:bg-blue-900/60 dark:text-blue-200 font-mono font-bold text-[10px]"
+                                  x-text="lKey + ': ' + lQty + ' ctns'"></span>
+                        </template>
+                    </div>
                     <div class="flex justify-between gap-2">
                         <span class="opacity-70 flex-shrink-0">GPS Coordinates:</span>
                         <span class="font-mono text-royal-700 font-bold" x-text="Number(activeSchool.lat).toFixed(5) + ', ' + Number(activeSchool.lng).toFixed(5)"></span>
@@ -473,7 +480,7 @@
                     address: 'Barangay Buenavista, Surallah, South Cotabato',
                     municipality: 'Surallah', province: 'South Cotabato', region: 'Region XII',
                     altitude: '309.0msnm', contractNo: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
-                    lotNo: 'LOT NO. 2, 9 & 11', cartons: 27, consignor: "METRO MOBILIA CORPORATION'S",
+                    lotNo: 'LOT NO. 2, 9 & 11', lotAllocations: {}, cartons: 27, consignor: "METRO MOBILIA CORPORATION'S",
                     truckPlate: 'LAU 3764', contact_person: 'Berlyn C. Malones',
                     contact_position: 'Teacher V / School Head', contact_number: '0917-474-6258',
                     lat: 6.375812, lng: 124.743120
@@ -588,9 +595,10 @@
                         province: stop.division || 'South Cotabato',
                         region: stop.region || 'Region XII',
                         altitude: (stop.altitude_m || 309.0) + 'msnm',
-                        contractNo: stop.contract_no || stop.project_contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
-                        lotNo: stop.lot_no || 'LOT NO. 2, 9 & 11',
-                        cartons: Number(stop.total_cartons || 27),
+                        contractNo: stop.contract_no || stop.project_contract_no || '',
+                        lotNo: stop.assigned_lots_label || stop.lot_no || 'NO LOTS ASSIGNED',
+                        lotAllocations: (stop.lot_allocations && typeof stop.lot_allocations === 'object') ? stop.lot_allocations : {},
+                        cartons: Number(stop.total_cartons || 0),
                         consignor: stop.project_client || "METRO MOBILIA CORPORATION'S",
                         truckPlate: this.authUser?.truck_plate || 'LAU 3764',
                         contact_person: stop.received_by || stop.contact_person || 'School Property Custodian',

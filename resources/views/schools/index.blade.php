@@ -104,7 +104,7 @@
                     <tr>
                         <th class="py-3 px-3.5">School ID &amp; Name</th>
                         <th class="py-3 px-3.5">Region / Division</th>
-                        <th class="py-3 px-3.5">Lots &amp; Receiver</th>
+                        <th class="py-3 px-3.5">Lots &amp; Cartons / Receiver</th>
                         <th class="py-3 px-3.5">Status</th>
                         <th class="py-3 px-3.5 min-w-[180px]">REMARKS (Editable)</th>
                         <th class="py-3 px-3.5 min-w-[200px]">AUTHORIZATION (Editable)</th>
@@ -138,8 +138,14 @@
                                 <div class="text-[10px] text-slate-400" x-text="s.municipality"></div>
                             </td>
                             <td class="py-3 px-3.5">
-                                <div class="font-bold text-amber-800 text-[10px]" x-text="(s.lot_no || 'LOT NO. 2, 9 & 11') + ' (' + (s.total_cartons || 0) + ' ctns)'"></div>
-                                <div class="font-semibold text-slate-800 text-[11px] mt-0.5 truncate max-w-[170px]" x-text="s.received_by || s.contact_person || '—'"></div>
+                                <div class="font-bold text-amber-800 text-[10px]" x-text="(s.assigned_lots_label || s.lot_no || 'NO LOTS ASSIGNED') + ' (' + (s.total_cartons || 0) + ' ctns)'"></div>
+                                <div class="flex flex-wrap gap-1 mt-1" x-show="s.lot_allocations && Object.keys(s.lot_allocations).length > 0">
+                                    <template x-for="[lotKey, lotQty] in Object.entries(s.lot_allocations || {})" :key="lotKey">
+                                        <span class="px-1.5 py-0.2 rounded bg-blue-50 text-royal-800 border border-blue-200 font-mono font-bold text-[9px]"
+                                              x-text="lotKey + ': ' + lotQty"></span>
+                                    </template>
+                                </div>
+                                <div class="font-semibold text-slate-800 text-[11px] mt-1 truncate max-w-[170px]" x-text="s.received_by || s.contact_person || '—'"></div>
                                 <div class="font-mono text-[10px] text-slate-500" x-text="(s.received_contact || s.contact_number || '—') + (s.date_received ? ' • ' + s.date_received : '')"></div>
                             </td>
                             <td class="py-3 px-3.5 whitespace-nowrap">

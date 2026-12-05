@@ -18,6 +18,9 @@ import {
     db,
     ALLOWED_TABLES,
     sortRegionNames,
+    parseJsonSafe,
+    normalizeLotKey,
+    sortLotKeys,
     formatAssignedLots,
     formatUserRoleBadge,
     hashPassword,
@@ -219,11 +222,24 @@ async function getProjectsWithStats(authUser = null) {
     return rows
         .map(p => ({
             ...p,
+            lot_schema: parseJsonSafe(p.lot_schema, []),
             school_count: Number(p.school_count || 0),
             region_count: Number(p.region_count || 0),
             done_count: Number(p.done_count || 0)
         }))
         .filter(p => userCanAccessProject(authUser, p.id));
+}
+
+function enrichSchoolDynamicLots(s) {
+    if (!s) return s;
+    const alloc = parseJsonSafe(s.lot_allocations, {});
+    const assignedLabel = formatAssignedLots({ ...s, lot_allocations: alloc });
+    return {
+        ...s,
+        lot_allocations: alloc,
+        assigned_lots_label: assignedLabel,
+        lot_no: assignedLabel
+    };
 }
 
 async function resolveActiveProject(req, url, authUser = null) {
@@ -436,13 +452,14 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
     const projectCode = (project?.code || 'SME2').toUpperCase();
     const projectName = (project?.name || 'SME 2 - SCIENCE & MATH EQUIPMENT').toUpperCase();
     const clientName = (project?.client_name || 'DEPARTMENT OF EDUCATION (DEPED)').toUpperCase();
-    const contractStr = (school?.contract_no || project?.contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174').toUpperCase();
+    const contractStr = (school?.contract_no || project?.contract_no || '').toUpperCase();
     const lotLine = formatAssignedLots(school || {});
+    const schoolWithLots = enrichSchoolDynamicLots(school);
 
-    const receiverName = (delivery?.recipient_name || school?.received_by || school?.contact_person || 'BERLYN C. MALONES').toUpperCase();
+    const receiverName = (delivery?.recipient_name || school?.received_by || school?.contact_person || 'PROPERTY CUSTODIAN').toUpperCase();
     const receiverPosition = (delivery?.recipient_designation || school?.received_position || school?.contact_position || 'PROPERTY CUSTODIAN').toUpperCase();
-    const receiverContact = delivery?.recipient_contact || school?.received_contact || school?.contact_number || '0917-474-6258';
-    const dateReceived = school?.date_received || (delivery?.delivered_at ? String(delivery.delivered_at).slice(0, 10) : '2026-10-27');
+    const receiverContact = delivery?.recipient_contact || school?.received_contact || school?.contact_number || '';
+    const dateReceived = school?.date_received || (delivery?.delivered_at ? String(delivery.delivered_at).slice(0, 10) : '');
 
     return {
         schoolName: escHtml(schoolName),
@@ -453,8 +470,8 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
         line1: escHtml(schoolName),
         line2: escHtml(`SCHOOL ID: ${schoolId}`),
         line3: escHtml(`REGION: ${regionStr} (${muniStr}, ${divStr})`),
-        line4: escHtml(`CONTRACT NO.: ${contractStr}`),
-        line5: escHtml(`${lotLine} • ${projectName}`),
+        line4: escHtml(`CONTRACT NO.: ${contractStr || projectCode}`),
+        line5: escHtml(schoolWithLots?.assigned_lots_label || lotLine),
         receiverName: escHtml(receiverName),
         receiverPosition: escHtml(receiverPosition),
         receiverContact: escHtml(receiverContact),
@@ -1242,6 +1259,70 @@ async function handleRequest(req, res) {
                 whereParams
             );
 
+            // Compute completely dynamic per-project lot breakdown from projects.lot_schema + schools.lot_allocations
+            const schemaDefs = Array.isArray(activeProject.lot_schema)
+                ? activeProject.lot_schema
+                : parseJsonSafe(activeProject.lot_schema, []);
+            const lotMetaMap = new Map();
+            const dynamicAgg = new Map();
+            for (const def of schemaDefs) {
+                if (!def?.key) continue;
+                const k = normalizeLotKey(def.key);
+                lotMetaMap.set(k, { key: k, label: def.label || k, description: def.description || `${activeProject.cargo_type || 'Contract'} Cargo` });
+                dynamicAgg.set(k, { cartons: 0, schools_count: 0, cbm: 0, gross_wt: 0 });
+            }
+
+            const allocRows = await db.query(
+                `SELECT lot_allocations FROM schools ${whereClause} AND lot_allocations IS NOT NULL AND lot_allocations != '' AND lot_allocations != '{}'`,
+                whereParams
+            );
+            for (const row of allocRows) {
+                const alloc = parseJsonSafe(row.lot_allocations, {});
+                for (const [rawK, rawV] of Object.entries(alloc || {})) {
+                    const k = normalizeLotKey(rawK);
+                    const qty = Number(rawV || 0);
+                    if (!k || qty <= 0) continue;
+                    if (!lotMetaMap.has(k)) {
+                        lotMetaMap.set(k, { key: k, label: k, description: `${activeProject.cargo_type || 'Contract'} Cargo` });
+                    }
+                    if (!dynamicAgg.has(k)) {
+                        dynamicAgg.set(k, { cartons: 0, schools_count: 0, cbm: 0, gross_wt: 0 });
+                    }
+                    const b = dynamicAgg.get(k);
+                    b.cartons += qty;
+                    b.schools_count += 1;
+                }
+            }
+
+            // Attach CBM & Gross Wt metrics for lots that have them (e.g., SME 2 Lots 2, 9, 11)
+            if (dynamicAgg.has('LOT 2')) {
+                dynamicAgg.get('LOT 2').cbm = Number(lotRow?.l2_cbm || 0);
+                dynamicAgg.get('LOT 2').gross_wt = Number(lotRow?.l2_wt || 0);
+            }
+            if (dynamicAgg.has('LOT 9')) {
+                dynamicAgg.get('LOT 9').cbm = Number(lotRow?.l9_cbm || 0);
+                dynamicAgg.get('LOT 9').gross_wt = Number(lotRow?.l9_wt || 0);
+            }
+            if (dynamicAgg.has('LOT 11')) {
+                dynamicAgg.get('LOT 11').cbm = Number(lotRow?.l11_cbm || 0);
+                dynamicAgg.get('LOT 11').gross_wt = Number(lotRow?.l11_wt || 0);
+            }
+
+            const orderedLotKeys = sortLotKeys(Array.from(dynamicAgg.keys()));
+            const dynamicLots = orderedLotKeys.map(k => {
+                const meta = lotMetaMap.get(k) || { key: k, label: k, description: '' };
+                const b = dynamicAgg.get(k) || { cartons: 0, schools_count: 0, cbm: 0, gross_wt: 0 };
+                return {
+                    key: k,
+                    label: meta.label,
+                    description: meta.description,
+                    cartons: Math.round(b.cartons),
+                    schools_count: b.schools_count,
+                    cbm: Number(b.cbm.toFixed(2)),
+                    gross_wt: Number(b.gross_wt.toFixed(2))
+                };
+            });
+
             const nw = await db.get('SELECT COUNT(*) as c FROM schools WHERE project_id = ?', [activeProjectId]);
             const podCnt = await db.get(
                 `SELECT COUNT(*) as c FROM pod_photos p
@@ -1273,6 +1354,7 @@ async function handleRequest(req, res) {
                 },
                 regionalCards,
                 divisions,
+                dynamicLots,
                 lots: {
                     lot2: { cartons: Number(lotRow?.l2_ctns || 0), cbm: Number(lotRow?.l2_cbm || 0), gross_wt: Number(lotRow?.l2_wt || 0) },
                     lot9: { cartons: Number(lotRow?.l9_ctns || 0), cbm: Number(lotRow?.l9_cbm || 0), gross_wt: Number(lotRow?.l9_wt || 0) },
@@ -1388,8 +1470,9 @@ async function handleRequest(req, res) {
 
             const schools = rawSchools.map(s => {
                 const pm = photoMap.get(Number(s.id));
+                const enriched = enrichSchoolDynamicLots(s);
                 return {
-                    ...s,
+                    ...enriched,
                     project_code: activeProject.code,
                     project_name: activeProject.name,
                     remarks: s.remarks || '',
@@ -1531,7 +1614,7 @@ async function handleRequest(req, res) {
 
             return sendJson(res, {
                 route,
-                stops,
+                stops: stops.map(enrichSchoolDynamicLots),
                 project: activeProject,
                 coordinator: coord || { name: 'Steph (Region XII Coordinator)', phone: '0917-339-1108', assigned_region: 'Region XII' }
             });
@@ -1792,7 +1875,7 @@ async function handleRequest(req, res) {
                  ORDER BY sh.id DESC`,
                 [drvId, drv.name]
             );
-            return sendJson(res, { driver: drv, route, stops, shipments, project: activeProject });
+            return sendJson(res, { driver: drv, route, stops: stops.map(enrichSchoolDynamicLots), shipments, project: activeProject });
         }
 
         const drvAssignMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/assign-schools$/);
@@ -2115,9 +2198,10 @@ async function handleRequest(req, res) {
                 : [];
             const resolvedPhotos = photos.map(p => resolvePodPhoto(p, school, del));
 
+            const enrichedSchool = enrichSchoolDynamicLots(school);
             return sendJson(res, {
                 project: schoolProject || activeProject,
-                school: { ...school, project_code: schoolProject?.code || activeProject.code, project_name: schoolProject?.name || activeProject.name },
+                school: { ...enrichedSchool, project_code: schoolProject?.code || activeProject.code, project_name: schoolProject?.name || activeProject.name },
                 delivery: del || {
                     id: null,
                     school_id: school.id,
@@ -2493,6 +2577,7 @@ async function bootstrap() {
         console.log(`✅ Synced updatedSME.pdf snapshot into SME 2: ${smeStats.synced} updated, ${smeStats.inserted} inserted.`);
     }
 
+    await db.backfillLegacyLotAllocations(smeProjectId);
     await db.seedOperationalDemoData(smeProjectId);
 
     const allProjects = await getProjectsWithStats(null);

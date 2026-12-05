@@ -223,8 +223,8 @@
                         <h3 class="text-lg font-black text-slate-900 mt-1.5" x-text="selectedSchool.school_name"></h3>
                         <div class="text-xs text-slate-600 font-medium mt-0.5">
                             Region: <strong class="text-slate-800" x-text="selectedSchool.region + ' (' + selectedSchool.municipality + ', ' + selectedSchool.division + ')'"></strong> &bull;
-                            Contract: <strong class="text-slate-800 font-mono" x-text="selectedSchool.contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174'"></strong> &bull;
-                            <strong class="text-amber-800" x-text="selectedSchool.lot_no || 'LOT NO. 2, 9 & 11'"></strong>
+                            Contract: <strong class="text-slate-800 font-mono" x-text="selectedSchool.contract_no || '—'"></strong> &bull;
+                            <strong class="text-amber-800" x-text="selectedSchool.assigned_lots_label || selectedSchool.lot_no || 'NO LOTS ASSIGNED'"></strong>
                         </div>
                         <div class="text-[11px] text-slate-500 mt-1 flex flex-wrap gap-x-3 gap-y-1">
                             <span>Receiver: <strong class="text-slate-800" x-text="(selectedSchool.received_by || selectedSchool.contact_person || 'Pending') + ' (' + (selectedSchool.received_position || selectedSchool.contact_position || 'Custodian') + ')'"></strong></span>
