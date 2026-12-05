@@ -287,11 +287,23 @@
                                               x-text="p.audit_status || 'Pending'"></span>
                                     </div>
 
-                                    <div @click="openLightbox(p)" class="aspect-[4/3] bg-slate-900 overflow-hidden cursor-zoom-in relative group">
-                                        <img :src="p.watermarked_path" :alt="p.slot_label"
-                                             onerror="this.onerror=null;this.src='/assets/pod-mock/del-1-gate.svg'"
-                                             class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
-                                        <span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 bg-black/70 text-white text-[9px] rounded opacity-0 group-hover:opacity-100 transition">Click to zoom</span>
+                                    <div @click="if (!p.is_missing && p.watermarked_path) openLightbox(p)"
+                                         class="aspect-[4/3] overflow-hidden relative group"
+                                         :class="p.is_missing || !p.watermarked_path ? 'bg-rose-50 flex items-center justify-center p-3 text-center' : 'bg-slate-900 cursor-zoom-in'">
+                                        <template x-if="!p.is_missing && p.watermarked_path">
+                                            <img :src="p.watermarked_path" :alt="p.slot_label" loading="lazy"
+                                                 @error="p.is_missing = true; p.missing_reason = 'Photo could not be loaded — driver re-capture required.'"
+                                                 class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                                        </template>
+                                        <template x-if="p.is_missing || !p.watermarked_path">
+                                            <div class="space-y-1">
+                                                <div class="text-[11px] font-black uppercase text-rose-700">Missing Upload</div>
+                                                <p class="text-[10px] font-semibold text-rose-600 leading-tight"
+                                                   x-text="p.missing_reason || 'Photo file missing — driver re-capture required.'"></p>
+                                            </div>
+                                        </template>
+                                        <span x-show="!p.is_missing && p.watermarked_path"
+                                              class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 bg-black/70 text-white text-[9px] rounded opacity-0 group-hover:opacity-100 transition">Click to zoom</span>
                                     </div>
 
                                     <div class="p-2.5 bg-white border-t border-slate-200 space-y-2">
@@ -340,10 +352,21 @@
                                               x-text="p.audit_status || 'Pending'"></span>
                                     </div>
 
-                                    <div @click="openLightbox(p)" class="aspect-[3/2] bg-slate-100 overflow-hidden cursor-zoom-in relative group">
-                                        <img :src="p.watermarked_path" :alt="p.slot_label"
-                                             onerror="this.onerror=null;this.src='/assets/pod-mock/id-1-prc.svg'"
-                                             class="w-full h-full object-contain group-hover:scale-105 transition duration-300" />
+                                    <div @click="if (!p.is_missing && p.watermarked_path) openLightbox(p)"
+                                         class="aspect-[3/2] overflow-hidden relative group"
+                                         :class="p.is_missing || !p.watermarked_path ? 'bg-rose-50 flex items-center justify-center p-3 text-center' : 'bg-slate-100 cursor-zoom-in'">
+                                        <template x-if="!p.is_missing && p.watermarked_path">
+                                            <img :src="p.watermarked_path" :alt="p.slot_label" loading="lazy"
+                                                 @error="p.is_missing = true; p.missing_reason = 'Signatory ID photo could not be loaded — driver re-capture required.'"
+                                                 class="w-full h-full object-contain group-hover:scale-105 transition duration-300" />
+                                        </template>
+                                        <template x-if="p.is_missing || !p.watermarked_path">
+                                            <div class="space-y-1">
+                                                <div class="text-[11px] font-black uppercase text-rose-700">Missing ID Upload</div>
+                                                <p class="text-[10px] font-semibold text-rose-600 leading-tight"
+                                                   x-text="p.missing_reason || 'ID photo file missing — driver re-capture required.'"></p>
+                                            </div>
+                                        </template>
                                     </div>
 
                                     <div class="p-2.5 bg-white border-t border-slate-200 space-y-2">

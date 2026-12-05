@@ -4,8 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ $schoolName ?? 'DEPED 2-PAGE COLLAGE' }} (ID: {{ $schoolId ?? '130774' }}) - Printable Collage</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
     <style>
         @page {
             size: A4 portrait;
@@ -16,67 +14,179 @@
             print-color-adjust: exact !important;
             box-sizing: border-box;
         }
+        html, body {
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: #e2e8f0;
+            color: #0f172a;
+        }
+        body {
+            padding: 20px 12px 32px 12px;
+        }
+
+        /* Screen-only Top Action Toolbar (self-contained, zero CDN reliance) */
+        .print-toolbar {
+            max-width: 210mm;
+            margin: 0 auto 18px auto;
+            background: #ffffff;
+            padding: 12px 16px;
+            border-radius: 12px;
+            border: 1px solid #cbd5e1;
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .toolbar-group {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+        }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 7px 12px;
+            border-radius: 8px;
+            font-size: 12px;
+            font-weight: 700;
+            text-decoration: none;
+            cursor: pointer;
+            border: 1px solid transparent;
+            line-height: 1.2;
+        }
+        .btn-muted {
+            background: #f1f5f9;
+            color: #334155;
+            border-color: #cbd5e1;
+        }
+        .btn-muted:hover { background: #e2e8f0; }
+        .btn-dark {
+            background: #1e293b;
+            color: #ffffff;
+        }
+        .btn-dark:hover { background: #0f172a; }
+        .btn-primary {
+            background: #1e40af;
+            color: #ffffff;
+            box-shadow: 0 2px 6px rgba(30, 64, 175, 0.25);
+        }
+        .btn-primary:hover { background: #1e3a8a; }
+        .jump-input {
+            padding: 7px 10px;
+            font-size: 12px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            width: 185px;
+            color: #0f172a;
+        }
+        .project-pill {
+            font-size: 11px;
+            font-weight: 800;
+            text-transform: uppercase;
+            color: #3730a3;
+            background: #eef2ff;
+            border: 1px solid #c7d2fe;
+            padding: 5px 10px;
+            border-radius: 8px;
+        }
+
+        /* Exact A4 Printable Sheet (273mm safe height leaves 4mm Chrome/Edge rounding buffer) */
         .collage-sheet {
             width: 210mm;
-            min-height: 277mm;
-            margin: 0 auto 24px auto;
+            height: 273mm;
+            max-height: 273mm;
+            margin: 0 auto 22px auto;
             background: #ffffff;
-            padding: 12mm 12mm 10mm 12mm;
+            padding: 8mm 10mm 7mm 10mm;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
             display: flex;
             flex-direction: column;
-            justify-content: space-between;
+            gap: 8px;
+            overflow: hidden;
         }
+
+        /* 5-Line Bold Centered Uppercase Header (word-wrapped safely for long school names / multi-lots) */
         .collage-header {
+            flex: 0 0 auto;
             text-align: center;
             text-transform: uppercase;
             font-weight: 900;
             color: #000000;
-            line-height: 1.35;
-            margin-bottom: 14px;
-            padding-bottom: 10px;
+            line-height: 1.24;
+            padding-bottom: 7px;
             border-bottom: 2px solid #0f172a;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
-        .collage-header .line-1 { font-size: 18px; letter-spacing: 0.03em; }
-        .collage-header .line-2 { font-size: 13.5px; margin-top: 2px; }
-        .collage-header .line-3 { font-size: 13.5px; }
-        .collage-header .line-4 { font-size: 13px; }
-        .collage-header .line-5 { font-size: 13.5px; }
+        .collage-header .line-1 { font-size: 15.5px; letter-spacing: 0.02em; }
+        .collage-header .line-2 { font-size: 12px; margin-top: 2px; }
+        .collage-header .line-3 { font-size: 12px; }
+        .collage-header .line-4 { font-size: 11.5px; }
+        .collage-header .line-5 { font-size: 12px; }
+
+        /* Flex-Constrained Photo Region (never expands beyond sheet height!) */
+        .collage-body {
+            flex: 1 1 0%;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
 
         .delivery-grid {
+            flex: 1 1 0%;
+            min-height: 0;
+            height: 100%;
             display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 10px;
-            flex: 1;
-            align-content: start;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-rows: repeat(2, minmax(0, 1fr));
+            gap: 8px;
         }
         .delivery-photo-cell {
+            width: 100%;
+            height: 100%;
+            min-height: 0;
             border: 1.5px solid #cbd5e1;
             background: #0f172a;
             overflow: hidden;
-            aspect-ratio: 4 / 3;
             display: flex;
             align-items: center;
             justify-content: center;
         }
+        /* object-fit: contain guarantees portrait delivery photos NEVER crop top GKE emblem or bottom GPS watermark */
         .delivery-photo-cell img {
             width: 100%;
             height: 100%;
-            object-fit: cover;
+            object-fit: contain;
             display: block;
+            background: #0f172a;
         }
 
         .id-photo-grid {
+            flex: 1 1 0%;
+            min-height: 0;
+            height: 100%;
             display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 14px;
-            flex: 1;
-            align-content: start;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-rows: repeat(2, minmax(0, 1fr));
+            gap: 10px;
         }
         .id-photo-cell {
+            width: 100%;
+            height: 100%;
+            min-height: 0;
             border: 1.5px solid #cbd5e1;
             background: #f8fafc;
             overflow: hidden;
-            aspect-ratio: 3 / 2;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -94,6 +204,53 @@
             display: block;
         }
 
+        /* Self-Contained Receiver Strip & Footer (zero Tailwind CDN dependency) */
+        .collage-bottom {
+            flex: 0 0 auto;
+        }
+        .receiver-strip {
+            padding: 7px 10px;
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 8px;
+            font-size: 10px;
+            color: #1e293b;
+        }
+        .receiver-label {
+            display: block;
+            font-size: 8px;
+            font-weight: 800;
+            text-transform: uppercase;
+            color: #64748b;
+            margin-bottom: 1px;
+        }
+        .receiver-val {
+            font-weight: 800;
+            text-transform: uppercase;
+            word-break: break-word;
+            display: block;
+        }
+        .receiver-mono {
+            font-weight: 700;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            display: block;
+        }
+        .collage-footer {
+            padding-top: 6px;
+            margin-top: 6px;
+            border-top: 1px solid #e2e8f0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            font-size: 9.5px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            color: #64748b;
+        }
+
         @media print {
             html, body {
                 margin: 0 !important;
@@ -105,45 +262,50 @@
             }
             .collage-sheet {
                 width: 100% !important;
-                height: 277mm !important;
-                min-height: 277mm !important;
-                max-height: 277mm !important;
+                height: 273mm !important;
+                max-height: 273mm !important;
+                min-height: 0 !important;
                 margin: 0 !important;
-                padding: 4mm 6mm !important;
+                padding: 3mm 4mm 3mm 4mm !important;
                 box-shadow: none !important;
                 border: none !important;
                 border-radius: 0 !important;
                 overflow: hidden !important;
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
             }
             .page-break {
                 page-break-after: always !important;
                 break-after: page !important;
             }
+            .last-page {
+                page-break-after: auto !important;
+                break-after: auto !important;
+            }
         }
     </style>
 </head>
-<body class="bg-slate-200 font-sans py-6 text-slate-900">
+<body>
 
     <!-- Top Action Toolbar (Hidden in Print / Ctrl+P) -->
-    <div class="no-print max-w-[210mm] mx-auto mb-5 bg-white p-4 rounded-xl shadow-md border border-slate-300 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
-            <a href="/pod-audit" class="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 transition">
-                <i data-lucide="arrow-left" class="w-4 h-4"></i>
+    <div class="no-print print-toolbar">
+        <div class="toolbar-group">
+            <a href="/pod-audit" class="btn btn-muted">
+                <span>&larr;</span>
                 <span>Back to POD Audit</span>
             </a>
-            <form onsubmit="event.preventDefault(); const v = document.getElementById('jumpSchool').value.trim(); if (v) window.location.href = '/reports/pdf-collage/' + encodeURIComponent(v);" class="flex items-center gap-1.5">
-                <input id="jumpSchool" type="text" placeholder="Jump School ID (e.g. 130774)"
-                       class="px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg w-44 font-mono">
-                <button type="submit" class="px-2.5 py-1.5 bg-slate-800 text-white rounded-lg text-xs font-bold hover:bg-slate-900">Load</button>
+            <form onsubmit="event.preventDefault(); const v = document.getElementById('jumpSchool').value.trim(); if (v) window.location.href = '/reports/pdf-collage/' + encodeURIComponent(v);" class="toolbar-group">
+                <input id="jumpSchool" type="text" placeholder="Jump School ID (e.g. 130774)" class="jump-input">
+                <button type="submit" class="btn btn-dark">Load</button>
             </form>
         </div>
 
-        <div class="flex items-center gap-2">
-            <span class="text-[11px] font-black text-indigo-800 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg uppercase">
+        <div class="toolbar-group">
+            <span class="project-pill">
                 {{ $projectCode ?? 'SME2' }} &bull; {{ $projectName ?? 'SME 2 - SCIENCE & MATH EQUIPMENT' }}
             </span>
-            <button onclick="window.print()" class="flex items-center gap-1.5 px-4 py-2 bg-blue-800 hover:bg-blue-900 text-white rounded-lg text-xs font-bold shadow-md transition">
-                <i data-lucide="printer" class="w-4 h-4"></i>
+            <button onclick="window.print()" class="btn btn-primary">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
                 <span>Print / Save 2-Page PDF (Ctrl+P)</span>
             </button>
         </div>
@@ -152,24 +314,22 @@
     <!-- ========================================================================= -->
     <!-- PAGE 1: CENTERED 5-LINE HEADER + 2x2 WATERMARKED DELIVERY PHOTOS          -->
     <!-- ========================================================================= -->
-    <section class="collage-sheet shadow-xl rounded-lg border border-slate-300 page-break">
-        <div>
-            <!-- Exact 5-Line Bold Centered Uppercase Header Block -->
-            <header class="collage-header">
-                <div class="line-1">{{ $line1 ?? 'NEW BUENAVISTA ELEMENTARY SCHOOL' }}</div>
-                <div class="line-2">{{ $line2 ?? 'SCHOOL ID: 130774' }}</div>
-                <div class="line-3">{{ $line3 ?? 'REGION: REGION XII (SURALLAH, SOUTH COTABATO)' }}</div>
-                <div class="line-4">{{ $line4 ?? 'CONTRACT NO.: 2025-BLR4(001)-BVI-CB002-C171, C173 & C174' }}</div>
-                <div class="line-5">{{ $line5 ?? 'LOT NO. 2, 9 & 11' }}</div>
-            </header>
+    <section class="collage-sheet page-break">
+        <header class="collage-header">
+            <div class="line-1">{{ $line1 ?? 'NEW BUENAVISTA ELEMENTARY SCHOOL' }}</div>
+            <div class="line-2">{{ $line2 ?? 'SCHOOL ID: 130774' }}</div>
+            <div class="line-3">{{ $line3 ?? 'REGION: REGION XII (SURALLAH, SOUTH COTABATO)' }}</div>
+            <div class="line-4">{{ $line4 ?? 'CONTRACT NO.: 2025-BLR4(001)-BVI-CB002-C171, C173 & C174' }}</div>
+            <div class="line-5">{{ $line5 ?? 'LOT NO. 2, 9 & 11' }}</div>
+        </header>
 
-            <!-- 2x2 Grid of 4 Watermarked Delivery & Wet-Ink Signing Photos -->
+        <div class="collage-body">
             <div class="delivery-grid">
                 {{ $deliveryPhotosHtml ?? '' }}
             </div>
         </div>
 
-        <footer class="pt-3 mt-4 border-t border-slate-200 flex items-center justify-between text-[10px] font-mono text-slate-500">
+        <footer class="collage-bottom collage-footer">
             <span>GKE TRUCKING SERVICES &bull; {{ $projectName ?? 'DEPED FULFILLMENT COLLAGE' }}</span>
             <span>PAGE 1 OF 2 &bull; DELIVERY &amp; WET-INK SIGNING VERIFICATION</span>
         </footer>
@@ -178,41 +338,47 @@
     <!-- ========================================================================= -->
     <!-- PAGE 2: REPEATED 5-LINE HEADER + SIGNATORY / INSPECTOR PHYSICAL ID PHOTOS -->
     <!-- ========================================================================= -->
-    <section class="collage-sheet shadow-xl rounded-lg border border-slate-300">
-        <div>
-            <!-- Exact Repeated 5-Line Bold Centered Uppercase Header Block -->
-            <header class="collage-header">
-                <div class="line-1">{{ $line1 ?? 'NEW BUENAVISTA ELEMENTARY SCHOOL' }}</div>
-                <div class="line-2">{{ $line2 ?? 'SCHOOL ID: 130774' }}</div>
-                <div class="line-3">{{ $line3 ?? 'REGION: REGION XII (SURALLAH, SOUTH COTABATO)' }}</div>
-                <div class="line-4">{{ $line4 ?? 'CONTRACT NO.: 2025-BLR4(001)-BVI-CB002-C171, C173 & C174' }}</div>
-                <div class="line-5">{{ $line5 ?? 'LOT NO. 2, 9 & 11' }}</div>
-            </header>
+    <section class="collage-sheet last-page">
+        <header class="collage-header">
+            <div class="line-1">{{ $line1 ?? 'NEW BUENAVISTA ELEMENTARY SCHOOL' }}</div>
+            <div class="line-2">{{ $line2 ?? 'SCHOOL ID: 130774' }}</div>
+            <div class="line-3">{{ $line3 ?? 'REGION: REGION XII (SURALLAH, SOUTH COTABATO)' }}</div>
+            <div class="line-4">{{ $line4 ?? 'CONTRACT NO.: 2025-BLR4(001)-BVI-CB002-C171, C173 & C174' }}</div>
+            <div class="line-5">{{ $line5 ?? 'LOT NO. 2, 9 & 11' }}</div>
+        </header>
 
-            <!-- Clean Printable Photo Grid of Actual Uploaded Signatory/Inspector Physical IDs -->
+        <div class="collage-body">
             <div class="id-photo-grid">
                 {{ $signatoryIdPhotosHtml ?? '' }}
             </div>
         </div>
 
-        <div>
-            <!-- Synced Receiver Verification Strip (Matches Mam Steph's Excel Export Columns) -->
-            <div class="mt-3 px-3 py-2 bg-slate-50 border border-slate-300 rounded text-[10px] grid grid-cols-4 gap-2 text-slate-800">
-                <div><span class="block text-[8px] font-bold uppercase text-slate-400">Received By</span><strong class="uppercase">{{ $receiverName ?? 'BERLYN C. MALONES' }}</strong></div>
-                <div><span class="block text-[8px] font-bold uppercase text-slate-400">Position</span><strong class="uppercase">{{ $receiverPosition ?? 'TEACHER V / SCHOOL HEAD' }}</strong></div>
-                <div><span class="block text-[8px] font-bold uppercase text-slate-400">Contact No.</span><strong class="font-mono">{{ $receiverContact ?? '0917-474-6258' }}</strong></div>
-                <div><span class="block text-[8px] font-bold uppercase text-slate-400">Date Received</span><strong class="font-mono">{{ $dateReceived ?? '2026-10-27' }}</strong></div>
+        <div class="collage-bottom">
+            <div class="receiver-strip">
+                <div>
+                    <span class="receiver-label">Received By</span>
+                    <span class="receiver-val">{{ $receiverName ?? 'BERLYN C. MALONES' }}</span>
+                </div>
+                <div>
+                    <span class="receiver-label">Position</span>
+                    <span class="receiver-val">{{ $receiverPosition ?? 'TEACHER V / SCHOOL HEAD' }}</span>
+                </div>
+                <div>
+                    <span class="receiver-label">Contact No.</span>
+                    <span class="receiver-mono">{{ $receiverContact ?? '0917-474-6258' }}</span>
+                </div>
+                <div>
+                    <span class="receiver-label">Date Received</span>
+                    <span class="receiver-mono">{{ $dateReceived ?? '2026-10-27' }}</span>
+                </div>
             </div>
 
-            <footer class="pt-2.5 mt-2 border-t border-slate-200 flex items-center justify-between text-[10px] font-mono text-slate-500">
+            <footer class="collage-footer">
                 <span>GKE TRUCKING SERVICES &bull; {{ $projectCode ?? 'SME2' }} &bull; SIGNATORY &amp; INSPECTOR ID PHOTOS</span>
                 <span>PAGE 2 OF 2 &bull; OFFICIAL PHYSICAL IDS (PRC / UMID / DEPED ID)</span>
             </footer>
         </div>
     </section>
 
-    <script>
-        lucide.createIcons();
-    </script>
 </body>
 </html>

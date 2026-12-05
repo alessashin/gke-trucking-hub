@@ -147,9 +147,14 @@
                 <span class="text-[11px] font-bold uppercase tracking-wider text-purple-600">POD / IAR Ready</span>
                 <div class="p-1.5 bg-purple-50 text-purple-600 rounded-lg"><i data-lucide="file-check-2" class="w-4 h-4"></i></div>
             </div>
-            <div class="text-2xl font-black text-purple-700" x-text="summary.podPhotoCount || 7">7</div>
+            <div class="text-2xl font-black text-purple-700" x-text="(summary.podPhotoCount ?? 0).toLocaleString()">0</div>
             <div class="text-[11px] mt-1">
-                <a href="/reports/pdf-collage/1" target="_blank" class="text-royal-600 hover:underline font-bold">Open 2-Page Collage &rarr;</a>
+                <template x-if="summary.latestCollageTarget">
+                    <a :href="'/reports/pdf-collage/' + encodeURIComponent(summary.latestCollageTarget)" target="_blank" class="text-royal-600 hover:underline font-bold">Open 2-Page Collage &rarr;</a>
+                </template>
+                <template x-if="!summary.latestCollageTarget">
+                    <span class="text-slate-400 font-semibold">No schools loaded yet</span>
+                </template>
             </div>
         </div>
     </div>

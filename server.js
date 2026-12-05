@@ -43,8 +43,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 8000);
 const HOST = process.env.HOST || '0.0.0.0';
-const UPLOADS_POD_DIR = path.join(__dirname, 'public', 'uploads', 'pod');
-if (!fs.existsSync(UPLOADS_POD_DIR)) fs.mkdirSync(UPLOADS_POD_DIR, { recursive: true });
+const MAX_POD_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB safety cap per compressed POD photo
 
 // Real-Time Operations Chat SSE Subscribers
 const chatSseClients = new Set();
@@ -55,6 +54,7 @@ function broadcastChatEvent(eventName, payload) {
         try {
             if (payload.channel_type === 'all_coordinators' && isDriverRole(client.role)) continue;
             if (payload.channel_type === 'direct' && Array.isArray(payload.participant_ids) && !payload.participant_ids.includes(client.userId)) continue;
+            if (payload.channel_type !== 'direct' && payload.project_id && Number(client.projectId) !== Number(payload.project_id)) continue;
             client.res.write(dataStr);
         } catch (_) {
             chatSseClients.delete(client);
@@ -343,20 +343,83 @@ function renderView(viewPath, data = {}, authUser = null, projectCtx = null) {
 // =========================================================================
 // Dynamic 2-Page PDF Collage Builder (Exact REGION 12-COLLAGE.pdf Layout)
 // =========================================================================
-function resolvePodPhoto(photo, school, delivery = null) {
+function parseImageDataUri(dataUri) {
+    const raw = String(dataUri || '').trim();
+    const match = raw.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!match) return null;
+    let subType = match[1].toLowerCase();
+    if (subType === 'jpg') subType = 'jpeg';
+    const allowed = new Set(['jpeg', 'png', 'webp', 'gif', 'svg+xml']);
+    if (!allowed.has(subType)) return null;
+    const cleanB64 = match[2].replace(/\s+/g, '');
+    const buffer = Buffer.from(cleanB64, 'base64');
+    if (!buffer.length) return null;
+    return {
+        mime: `image/${subType}`,
+        buffer,
+        normalizedUri: `data:image/${subType};base64,${cleanB64}`
+    };
+}
+
+function buildPodPhotoImageUrl(photo) {
+    const v = encodeURIComponent(String(photo?.captured_at || photo?.id || '1'));
+    return `/api/v1/pod-photos/${photo.id}/image?v=${v}`;
+}
+
+function resolvePodPhoto(photo, school, delivery = null, opts = {}) {
     const rawPath = String(photo?.watermarked_path || '').trim();
-    const isMockOrMissing = !rawPath || rawPath.startsWith('/assets/pod-mock/');
-    let useDynamic = isMockOrMissing;
-    if (!useDynamic && rawPath.startsWith('/uploads/')) {
+    const embedDataUri = Boolean(opts.embedDataUri);
+
+    // 1. Persisted Base64 photo stored directly in PostgreSQL / SQLite
+    if (rawPath === '__DB_BASE64__' || rawPath.startsWith('data:image/')) {
+        if (embedDataUri && rawPath.startsWith('data:image/')) {
+            return {
+                ...photo,
+                watermarked_path: rawPath,
+                storage_mode: 'db_base64',
+                is_missing: false,
+                is_mock: false
+            };
+        }
+        return {
+            ...photo,
+            watermarked_path: photo?.id ? buildPodPhotoImageUrl(photo) : rawPath,
+            storage_mode: 'db_base64',
+            is_missing: false,
+            is_mock: false
+        };
+    }
+
+    // 2. Legacy local-disk upload path (/uploads/...): NEVER silently substitute a mock SVG if missing on Render!
+    if (rawPath.startsWith('/uploads/')) {
         const safeRel = path.normalize(rawPath).replace(/^(\.\.(\/|\\|$))+/, '');
         const absFile = path.join(__dirname, 'public', safeRel);
-        if (!fs.existsSync(absFile)) useDynamic = true;
+        if (fs.existsSync(absFile) && fs.statSync(absFile).isFile()) {
+            return {
+                ...photo,
+                watermarked_path: photo?.id ? buildPodPhotoImageUrl(photo) : rawPath,
+                storage_mode: 'legacy_disk',
+                is_missing: false,
+                is_mock: false
+            };
+        }
+        return {
+            ...photo,
+            watermarked_path: '',
+            storage_mode: 'missing_upload',
+            is_missing: true,
+            is_mock: false,
+            missing_reason: 'Uploaded photo missing from ephemeral disk storage — driver re-capture required.'
+        };
     }
+
+    // 3. Intentional seeded demo mock assets (/assets/pod-mock/* or empty placeholder on demo records)
     return {
         ...photo,
-        watermarked_path: useDynamic
-            ? buildDynamicPodPhotoDataUri(photo?.slot_code || 'DEL-1', school, delivery)
-            : rawPath
+        watermarked_path: buildDynamicPodPhotoDataUri(photo?.slot_code || 'DEL-1', school, delivery),
+        storage_mode: 'demo_mock',
+        is_missing: false,
+        is_mock: true
     };
 }
 
@@ -367,48 +430,55 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
     const pid = Number(activeProjectId || 1);
 
     if (rawParam) {
-        // 1. If 6+ digits (DepEd School ID, e.g. 131442), prioritize active project school_id lookup first
+        // 1. If 6+ digits (DepEd School ID), look up strictly within the active project workspace
         if (/^\d{6,}$/.test(rawParam)) {
-            school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [pid, rawParam])
-                || await db.get('SELECT * FROM schools WHERE school_id = ?', [rawParam]);
+            school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [pid, rawParam]);
             if (school) {
-                delivery = await db.get('SELECT * FROM deliveries WHERE school_id = ? ORDER BY id DESC LIMIT 1', [school.id]);
+                delivery = await db.get('SELECT * FROM deliveries WHERE project_id = ? AND school_id = ? ORDER BY id DESC LIMIT 1', [pid, school.id]);
             }
         }
-        // 2. Try lookup by delivery numeric ID (e.g. /reports/pdf-collage/1)
+        // 2. Try lookup by delivery numeric ID strictly within the active project workspace
         if (!school && /^\d+$/.test(rawParam)) {
-            delivery = await db.get('SELECT * FROM deliveries WHERE id = ?', [Number(rawParam)]);
+            delivery = await db.get(
+                `SELECT d.* FROM deliveries d
+                 JOIN schools s ON s.id = d.school_id
+                 WHERE d.id = ? AND s.project_id = ?`,
+                [Number(rawParam), pid]
+            );
             if (delivery) {
-                school = await db.get('SELECT * FROM schools WHERE id = ?', [delivery.school_id]);
+                school = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [delivery.school_id, pid]);
             }
         }
-        // 3. Fallback lookup by school_id string
+        // 3. Fallback lookup by school_id string strictly within the active project workspace
         if (!school) {
-            school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [pid, rawParam])
-                || await db.get('SELECT * FROM schools WHERE school_id = ?', [rawParam]);
+            school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [pid, rawParam]);
             if (school) {
-                delivery = await db.get('SELECT * FROM deliveries WHERE school_id = ? ORDER BY id DESC LIMIT 1', [school.id]);
+                delivery = await db.get('SELECT * FROM deliveries WHERE project_id = ? AND school_id = ? ORDER BY id DESC LIMIT 1', [pid, school.id]);
             }
         }
     }
 
-    // Fallback to active project's first delivery/school, then global Delivery #1
-    if (!school) {
-        delivery = await db.get('SELECT * FROM deliveries WHERE project_id = ? ORDER BY id ASC LIMIT 1', [pid])
-            || await db.get('SELECT * FROM deliveries ORDER BY id ASC LIMIT 1');
+    // Strict active-project fallback ONLY (never leak SME 2 schools into MEXICO / Textbooks!)
+    if (!school && !rawParam) {
+        delivery = await db.get(
+            `SELECT d.* FROM deliveries d
+             JOIN schools s ON s.id = d.school_id
+             WHERE s.project_id = ? ORDER BY d.id ASC LIMIT 1`,
+            [pid]
+        );
         if (delivery) {
-            school = await db.get('SELECT * FROM schools WHERE id = ?', [delivery.school_id]);
+            school = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [delivery.school_id, pid]);
+        }
+        if (!school) {
+            school = await db.get('SELECT * FROM schools WHERE project_id = ? ORDER BY id ASC LIMIT 1', [pid]);
         }
     }
+
     if (!school) {
-        school = await db.get('SELECT * FROM schools WHERE project_id = ? LIMIT 1', [pid])
-            || await db.get("SELECT * FROM schools WHERE school_id = '130774'")
-            || await db.get('SELECT * FROM schools LIMIT 1');
+        return null;
     }
 
-    const project = school?.project_id
-        ? await db.get('SELECT * FROM projects WHERE id = ?', [school.project_id])
-        : await db.get('SELECT * FROM projects WHERE id = ?', [pid]);
+    const project = await db.get('SELECT * FROM projects WHERE id = ?', [pid]);
 
     // Fetch uploaded photos for this delivery and merge with school-specific dynamic SVG data URIs
     const photos = delivery
@@ -419,20 +489,29 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
     const delBySlot = new Map(
         photos
             .filter(p => p.section === 'delivery')
-            .map(p => [String(p.slot_code || '').toUpperCase(), resolvePodPhoto(p, school, delivery)])
+            .map(p => [String(p.slot_code || '').toUpperCase(), resolvePodPhoto(p, school, delivery, { embedDataUri: true })])
     );
     const idBySlot = new Map(
         photos
             .filter(p => p.section === 'signatory_id')
-            .map(p => [String(p.slot_code || '').toUpperCase(), resolvePodPhoto(p, school, delivery)])
+            .map(p => [String(p.slot_code || '').toUpperCase(), resolvePodPhoto(p, school, delivery, { embedDataUri: true })])
     );
 
     const finalDelPhotos = dynamicSet.deliveryPhotos.map(slot => delBySlot.get(slot.slot_code) || slot);
     const finalIdPhotos = dynamicSet.idPhotos.map(slot => idBySlot.get(slot.slot_code) || slot);
 
+    const renderMissingCellHtml = (p) => `
+            <div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px;text-align:center;background:#fef2f2;color:#991b1b;font-family:sans-serif;">
+                <div style="font-size:11px;font-weight:900;letter-spacing:0.04em;text-transform:uppercase;">Missing Photo (${escHtml(p.slot_code || 'POD')})</div>
+                <div style="font-size:9px;margin-top:4px;color:#b91c1c;">${escHtml(p.missing_reason || 'Original upload unavailable — driver re-capture required.')}</div>
+            </div>
+    `;
+
     const deliveryPhotosHtml = finalDelPhotos.map(p => `
         <div class="delivery-photo-cell">
-            <img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />
+            ${p.is_missing || !p.watermarked_path
+                ? renderMissingCellHtml(p)
+                : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
         </div>
     `).join('\n');
 
@@ -440,7 +519,9 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
         const isThirdCentered = finalIdPhotos.length === 3 && idx === 2;
         return `
         <div class="id-photo-cell ${isThirdCentered ? 'span-center' : ''}">
-            <img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />
+            ${p.is_missing || !p.watermarked_path
+                ? renderMissingCellHtml(p)
+                : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
         </div>
         `;
     }).join('\n');
@@ -642,16 +723,31 @@ async function handleRequest(req, res) {
     }
 
     // ---------------------------------------------------------------------
-    // Printable 2-Page Collage (/reports/pdf-collage/:id)
+    // Printable 2-Page Collage (/reports/pdf-collage/:id) — Auth & Active-Project Locked
     // Note: Exact /reports/pdf-collage opens the School-First Master List below
     // ---------------------------------------------------------------------
     if (pathname.startsWith('/reports/pdf-collage/') && pathname.split('/')[3]) {
-        if (authUser && isDriverRole(authUser.role)) {
+        if (!authUser) {
+            const nextUrl = encodeURIComponent(pathname + (url.search || ''));
+            return redirect(res, `/login?next=${nextUrl}`);
+        }
+        if (isDriverRole(authUser.role)) {
             return redirect(res, '/driver/pwa');
         }
         const projectCtx = await resolveActiveProject(req, url, authUser);
         const idPart = decodeURIComponent(pathname.split('/')[3] || '');
         const viewData = await buildCollageViewData(idPart, projectCtx.activeProject.id);
+        if (!viewData) {
+            return sendHtml(
+                res,
+                `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Collage Not Found</title></head><body style="font-family:sans-serif;max-width:560px;margin:64px auto;padding:24px;border:1px solid #cbd5e1;border-radius:12px;">
+                    <h2 style="margin:0 0 8px;color:#0f172a;">School / Delivery Not Found in ${escHtml(projectCtx.activeProject.code)}</h2>
+                    <p style="color:#475569;font-size:14px;line-height:1.5;">No school or delivery matching <code>${escHtml(idPart)}</code> exists in the active contract workspace (<strong>${escHtml(projectCtx.activeProject.name)}</strong>).</p>
+                    <p style="margin-top:16px;"><a href="/reports/pdf-collage" style="color:#1d4ed8;font-weight:700;">&larr; Return to 2-Page Collage Master List</a></p>
+                </body></html>`,
+                404
+            );
+        }
         return sendHtml(res, renderView('reports/pdf-collage.blade.php', viewData, authUser, projectCtx));
     }
 
@@ -943,6 +1039,15 @@ async function handleRequest(req, res) {
             if (ch.type === 'all_coordinators' && userIsDriver) {
                 return sendJson(res, { error: 'Access denied. HQ Coordinator channel is restricted to Admin/Coordinator staff.' }, 403);
             }
+            if (ch.type !== 'direct' && !userCanAccessProject(authUser, ch.project_id)) {
+                return sendJson(res, { error: 'Access denied for this project channel.' }, 403);
+            }
+            if (ch.type === 'direct') {
+                const parts = getDmParticipants(ch.dm_key);
+                if (parts.length > 0 && !parts.includes(Number(authUser.id)) && authUser.role !== 'Super Admin') {
+                    return sendJson(res, { error: 'Access denied to this direct conversation.' }, 403);
+                }
+            }
             await markChannelRead(chanId, authUser.id);
             return sendJson(res, { ok: true });
         }
@@ -953,9 +1058,15 @@ async function handleRequest(req, res) {
             const ch = await db.get('SELECT * FROM chat_channels WHERE id = ?', [chanId]);
             if (!ch) return sendJson(res, { error: 'Channel not found.' }, 404);
 
-            // Strict RBAC: Field Drivers CANNOT read or post to "# All Coordinators & HQ"
+            // Strict RBAC & Multi-Project Isolation on Chat Channels
             if (ch.type === 'all_coordinators' && userIsDriver) {
                 return sendJson(res, { error: 'Access denied. # All Coordinators & HQ is restricted to Admins, Coordinators, and Warehouse Supervisors.' }, 403);
+            }
+            if (ch.type !== 'direct' && !userCanAccessProject(authUser, ch.project_id)) {
+                return sendJson(res, { error: 'Access denied for this project channel.' }, 403);
+            }
+            if (ch.type !== 'direct' && !userIsDriver && Number(ch.project_id) !== Number(activeProjectId)) {
+                return sendJson(res, { error: 'Channel does not belong to the active project workspace.' }, 403);
             }
             if (ch.type === 'direct') {
                 const parts = getDmParticipants(ch.dm_key);
@@ -1358,6 +1469,18 @@ async function handleRequest(req, res) {
                 [activeProjectId]
             );
             const chkCnt = await db.get('SELECT COUNT(*) as c FROM item_checklists WHERE project_id = ?', [activeProjectId]);
+            const latestDel = await db.get(
+                `SELECT d.id FROM deliveries d
+                 JOIN schools s ON s.id = d.school_id
+                 WHERE s.project_id = ?
+                 ORDER BY CASE WHEN EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = d.id) THEN 0 ELSE 1 END, d.id DESC
+                 LIMIT 1`,
+                [activeProjectId]
+            );
+            const firstProjSchool = !latestDel
+                ? await db.get('SELECT school_id FROM schools WHERE project_id = ? ORDER BY id ASC LIMIT 1', [activeProjectId])
+                : null;
+            const latestCollageTarget = latestDel?.id ? String(latestDel.id) : (firstProjSchool?.school_id ? String(firstProjSchool.school_id) : null);
 
             const actTotal = Number(lotRow?.total || 0);
             const actDone = Number(lotRow?.done || 0);
@@ -1369,7 +1492,8 @@ async function handleRequest(req, res) {
                     nationwideTotal: Number(nw?.c || 0),
                     regionCount: projectRegions.length,
                     podPhotoCount: Number(podCnt?.c || 0),
-                    checklistCount: Number(chkCnt?.c || 0)
+                    checklistCount: Number(chkCnt?.c || 0),
+                    latestCollageTarget
                 },
                 activeTotals: {
                     total: actTotal,
@@ -1539,28 +1663,42 @@ async function handleRequest(req, res) {
             });
         }
 
-        // 4. Pin-Drop Editor: Save Updated School Coordinates
+        // 4. Pin-Drop Editor: Save Updated School Coordinates (Scoped to Active Project + Staff RBAC)
         const coordMatch = pathname.match(/^\/api\/v1\/schools\/(\d+)\/coordinates$/);
         if (coordMatch && method === 'PATCH') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to edit school coordinates.' }, 403);
+            }
             const schoolDbId = Number(coordMatch[1]);
+            const existing = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
+            if (!existing) return sendJson(res, { error: 'School not found in active project.' }, 404);
+            if (authUser.role === 'Region Coordinator' && authUser.assigned_region && authUser.assigned_region !== 'All Regions' && existing.region !== authUser.assigned_region) {
+                return sendJson(res, { error: 'Access denied: school is outside your assigned region.' }, 403);
+            }
             const body = await readJsonBody(req);
             const lat = Number(body.latitude);
             const lng = Number(body.longitude);
             if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
                 return sendJson(res, { error: 'Valid latitude and longitude are required.' }, 400);
             }
-            await db.run('UPDATE schools SET latitude = ?, longitude = ?, pin_verified = 1 WHERE id = ?', [lat, lng, schoolDbId]);
-            const updated = await db.get('SELECT * FROM schools WHERE id = ?', [schoolDbId]);
+            await db.run('UPDATE schools SET latitude = ?, longitude = ?, pin_verified = 1 WHERE id = ? AND project_id = ?', [lat, lng, schoolDbId, activeProjectId]);
+            const updated = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
             return sendJson(res, { ok: true, school: updated });
         }
 
-        // 5. Inline School Delivery Status, Remarks & Authorization Update
+        // 5. Inline School Delivery Status, Remarks & Authorization Update (Scoped to Active Project + Staff RBAC)
         const statusMatch = pathname.match(/^\/api\/v1\/schools\/(\d+)\/(status|details)$/);
         if (statusMatch && method === 'PATCH') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to edit school records.' }, 403);
+            }
             const schoolDbId = Number(statusMatch[1]);
             const body = await readJsonBody(req);
-            const existing = await db.get('SELECT * FROM schools WHERE id = ?', [schoolDbId]);
-            if (!existing) return sendJson(res, { error: 'School not found.' }, 404);
+            const existing = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
+            if (!existing) return sendJson(res, { error: 'School not found in active project.' }, 404);
+            if (authUser.role === 'Region Coordinator' && authUser.assigned_region && authUser.assigned_region !== 'All Regions' && existing.region !== authUser.assigned_region) {
+                return sendJson(res, { error: 'Access denied: school is outside your assigned region.' }, 403);
+            }
 
             const today = new Date().toISOString().slice(0, 10);
             const nextStatus = body.delivery_status !== undefined ? String(body.delivery_status) : (existing.delivery_status || 'Pending');
@@ -1584,10 +1722,10 @@ async function handleRequest(req, res) {
                     received_by = ?,
                     received_position = ?,
                     received_contact = ?
-                 WHERE id = ?`,
-                [nextStatus, nextRemarks, nextAuth, nextDate, nextRecBy, nextRecPos, nextRecContact, schoolDbId]
+                 WHERE id = ? AND project_id = ?`,
+                [nextStatus, nextRemarks, nextAuth, nextDate, nextRecBy, nextRecPos, nextRecContact, schoolDbId, activeProjectId]
             );
-            const updated = await db.get('SELECT * FROM schools WHERE id = ?', [schoolDbId]);
+            const updated = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
             return sendJson(res, { ok: true, school: updated });
         }
 
@@ -1804,26 +1942,34 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true });
         }
 
-        // 6D. Drivers CRUD & Driver-Specific School Manifest + Multi-School Assignment
+        // 6D. Drivers CRUD & Driver-Specific School Manifest + Multi-School Assignment (Scoped to Active Project + Staff RBAC)
         if (pathname === '/api/v1/drivers' && method === 'GET') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required.' }, 403);
+            }
             const rows = await db.query(
                 `SELECT id, name, email, role, assigned_region, phone, license_no, license_expiry, years_exp, rating, total_trips, home_base, assigned_vehicle_id, truck_plate, status
                  FROM users WHERE role = 'Field Driver' ORDER BY id ASC`
             );
             const drivers = [];
             for (const d of rows) {
-                const latestRoute = await db.get('SELECT id FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [d.id]);
-                let stopCnt = 0;
-                if (latestRoute) {
-                    const cRow = await db.get('SELECT COUNT(*) as c FROM route_stops WHERE route_id = ?', [latestRoute.id]);
-                    stopCnt = Number(cRow?.c || 0);
-                }
-                drivers.push({ ...d, assigned_schools_count: stopCnt });
+                const cRow = await db.get(
+                    `SELECT COUNT(DISTINCT rs.school_id) as c
+                     FROM route_stops rs
+                     JOIN routes r ON r.id = rs.route_id
+                     JOIN schools s ON s.id = rs.school_id
+                     WHERE r.driver_id = ? AND s.project_id = ?`,
+                    [d.id, activeProjectId]
+                );
+                drivers.push({ ...d, assigned_schools_count: Number(cRow?.c || 0) });
             }
-            return sendJson(res, { drivers });
+            return sendJson(res, { drivers, project_id: activeProjectId });
         }
 
         if (pathname === '/api/v1/drivers' && method === 'POST') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to create drivers.' }, 403);
+            }
             const b = await readJsonBody(req);
             if (!b.name || !b.email || !b.password) {
                 return sendJson(res, { error: 'Full name, login email, and password are required.' }, 400);
@@ -1836,12 +1982,13 @@ async function handleRequest(req, res) {
             }
             try {
                 const r = await db.run(
-                    `INSERT INTO users (name, email, password_hash, role, assigned_region, phone, license_no, license_expiry, years_exp, rating, total_trips, home_base, assigned_vehicle_id, truck_plate, status, created_at)
-                     VALUES (?, ?, ?, 'Field Driver', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?)`,
+                    `INSERT INTO users (name, email, password_hash, role, project_id, allowed_projects, assigned_region, phone, license_no, license_expiry, years_exp, rating, total_trips, home_base, assigned_vehicle_id, truck_plate, status, created_at)
+                     VALUES (?, ?, ?, 'Field Driver', ?, 'ALL', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', ?)`,
                     [
                         String(b.name).trim(),
                         String(b.email).trim().toLowerCase(),
                         hashPassword(b.password),
+                        activeProjectId,
                         String(b.assigned_region || '').trim() || 'All Regions',
                         b.phone || '',
                         b.license_no || '',
@@ -1883,11 +2030,15 @@ async function handleRequest(req, res) {
         const drvShipMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/shipments$/);
         if (drvShipMatch && method === 'GET') {
             const drvId = Number(drvShipMatch[1]);
-            const scopeProject = url.searchParams.get('project_scope') === '1';
+            if (isDriverRole(authUser.role) && Number(authUser.id) !== drvId) {
+                return sendJson(res, { error: 'Drivers can only view their own manifest.' }, 403);
+            }
+            const scopeProject = url.searchParams.get('project_scope') !== '0';
             const drv = sanitizeUser(await db.get('SELECT * FROM users WHERE id = ?', [drvId]));
             if (!drv) return sendJson(res, { error: 'Driver not found.' }, 404);
             const route = scopeProject
                 ? await db.get('SELECT * FROM routes WHERE driver_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [drvId, activeProjectId])
+                    || await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId])
                 : await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId]);
             let stops = [];
             if (route) {
@@ -1903,19 +2054,31 @@ async function handleRequest(req, res) {
                     scopeProject ? [route.id, activeProjectId] : [route.id]
                 );
             }
-            const shipments = await db.query(
-                `SELECT sh.*, p.code as project_code, p.name as project_name
-                 FROM shipments sh
-                 LEFT JOIN projects p ON p.id = sh.project_id
-                 WHERE (sh.driver_id = ? OR LOWER(sh.driver_name) = LOWER(?))
-                 ORDER BY sh.id DESC`,
-                [drvId, drv.name]
-            );
+            const shipments = scopeProject
+                ? await db.query(
+                    `SELECT sh.*, p.code as project_code, p.name as project_name
+                     FROM shipments sh
+                     LEFT JOIN projects p ON p.id = sh.project_id
+                     WHERE sh.project_id = ? AND (sh.driver_id = ? OR LOWER(sh.driver_name) = LOWER(?))
+                     ORDER BY sh.id DESC`,
+                    [activeProjectId, drvId, drv.name]
+                )
+                : await db.query(
+                    `SELECT sh.*, p.code as project_code, p.name as project_name
+                     FROM shipments sh
+                     LEFT JOIN projects p ON p.id = sh.project_id
+                     WHERE (sh.driver_id = ? OR LOWER(sh.driver_name) = LOWER(?))
+                     ORDER BY sh.id DESC`,
+                    [drvId, drv.name]
+                );
             return sendJson(res, { driver: drv, route, stops: stops.map(enrichSchoolDynamicLots), shipments, project: activeProject });
         }
 
         const drvAssignMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/assign-schools$/);
         if (drvAssignMatch && method === 'POST') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to assign schools.' }, 403);
+            }
             const drvId = Number(drvAssignMatch[1]);
             const drv = await db.get('SELECT * FROM users WHERE id = ?', [drvId]);
             if (!drv) return sendJson(res, { error: 'Driver not found.' }, 404);
@@ -1931,7 +2094,7 @@ async function handleRequest(req, res) {
 
             for (const sid of schoolIds) {
                 if (existingSet.has(sid)) continue;
-                const sc = await db.get('SELECT * FROM schools WHERE id = ?', [sid]);
+                const sc = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [sid, activeProjectId]);
                 if (!sc) continue;
                 const st = ['Done', 'Delivered', 'Completed'].includes(sc.delivery_status) ? 'Done' : (sc.delivery_status || 'Pending');
                 await db.run('INSERT INTO route_stops (route_id, school_id, stop_order, status) VALUES (?, ?, ?, ?)', [route.id, sid, nextOrder++, st]);
@@ -1942,8 +2105,13 @@ async function handleRequest(req, res) {
 
         const drvStopStatusMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/stops\/(\d+)\/status$/);
         if (drvStopStatusMatch && method === 'PATCH') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required.' }, 403);
+            }
             const drvId = Number(drvStopStatusMatch[1]);
             const schoolDbId = Number(drvStopStatusMatch[2]);
+            const sc = await db.get('SELECT id FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
+            if (!sc) return sendJson(res, { error: 'School not found in active project.' }, 404);
             const b = await readJsonBody(req);
             const newStatus = String(b.status || 'Pending');
             const route = await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId]);
@@ -1952,17 +2120,22 @@ async function handleRequest(req, res) {
             }
             const today = new Date().toISOString().slice(0, 10);
             await db.run(
-                `UPDATE schools SET delivery_status = ?, date_received = CASE WHEN ? = 'Done' THEN COALESCE(NULLIF(date_received,''), ?) ELSE date_received END WHERE id = ?`,
-                [newStatus, newStatus, today, schoolDbId]
+                `UPDATE schools SET delivery_status = ?, date_received = CASE WHEN ? = 'Done' THEN COALESCE(NULLIF(date_received,''), ?) ELSE date_received END WHERE id = ? AND project_id = ?`,
+                [newStatus, newStatus, today, schoolDbId, activeProjectId]
             );
-            await db.run('UPDATE deliveries SET delivery_status = ? WHERE school_id = ?', [newStatus, schoolDbId]);
+            await db.run('UPDATE deliveries SET delivery_status = ? WHERE school_id = ? AND project_id = ?', [newStatus, schoolDbId, activeProjectId]);
             return sendJson(res, { ok: true, status: newStatus });
         }
 
         const drvStopDelMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/stops\/(\d+)$/);
         if (drvStopDelMatch && method === 'DELETE') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required.' }, 403);
+            }
             const drvId = Number(drvStopDelMatch[1]);
             const schoolDbId = Number(drvStopDelMatch[2]);
+            const sc = await db.get('SELECT id FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
+            if (!sc) return sendJson(res, { error: 'School not found in active project.' }, 404);
             const route = await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId]);
             if (route) {
                 await db.run('DELETE FROM route_stops WHERE route_id = ? AND school_id = ?', [route.id, schoolDbId]);
@@ -2007,6 +2180,9 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/shipments' && method === 'POST') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to create shipments.' }, 403);
+            }
             const b = await readJsonBody(req);
             if (!b.tracking_number || !b.driver_id || !b.vehicle_id) {
                 return sendJson(res, { error: 'Tracking number, Driver, and Vehicle are required.' }, 400);
@@ -2019,10 +2195,10 @@ async function handleRequest(req, res) {
             let totalCtns = 0;
             const schoolsList = [];
             for (const sid of schoolIds) {
-                const sc = await db.get('SELECT * FROM schools WHERE id = ?', [sid]);
+                const sc = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [sid, activeProjectId]);
                 if (sc) {
                     schoolsList.push(sc);
-                    totalCtns += Number(sc.total_cartons || 27);
+                    totalCtns += Number(sc.total_cartons || 0);
                 }
             }
 
@@ -2035,7 +2211,7 @@ async function handleRequest(req, res) {
                         String(b.tracking_number).trim(),
                         String(b.batch_number || `${activeProject.code}-BATCH-NEW`).trim(),
                         b.contract_no || activeProject.contract_no || 'GKE-CONTRACT',
-                        b.lot_no || activeProject.cargo_type || 'LOT NO. 2, 9 & 11',
+                        b.lot_no || activeProject.cargo_type || 'Contract Cargo',
                         b.supplier_consignor || activeProject.client_name || "METRO MOBILIA CORPORATION'S",
                         drv.id,
                         drv.name,
@@ -2077,10 +2253,13 @@ async function handleRequest(req, res) {
             }
         }
 
-        // 7. Live Synced Chat Messages (Driver PWA <-> Web Admin Portal)
+        // 7. Live Synced Chat Messages (Scoped strictly by activeProjectId)
         if (pathname === '/api/v1/messages' && method === 'GET') {
-            const messages = await db.query('SELECT * FROM messages ORDER BY id ASC LIMIT 100');
-            return sendJson(res, { messages });
+            const messages = await db.query(
+                'SELECT * FROM messages WHERE project_id = ? ORDER BY id ASC LIMIT 100',
+                [activeProjectId]
+            );
+            return sendJson(res, { messages, project_id: activeProjectId });
         }
 
         if (pathname === '/api/v1/messages' && method === 'POST') {
@@ -2088,11 +2267,11 @@ async function handleRequest(req, res) {
             const text = String(body.message || '').trim();
             if (!text) return sendJson(res, { error: 'Message text required' }, 400);
             const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
-            const senderType = body.sender_type === 'driver' ? 'driver' : 'coordinator';
+            const senderType = isDriverRole(authUser.role) ? 'driver' : (body.sender_type === 'driver' ? 'driver' : 'coordinator');
             const r = await db.run(
-                `INSERT INTO messages (sender_type, sender_name, sender_role, driver_id, school_id, region, message, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [senderType, body.sender_name || authUser.name, body.sender_role || authUser.role, authUser.id, body.school_id || null, body.region || authUser.assigned_region || 'All Regions', text, now]
+                `INSERT INTO messages (project_id, sender_type, sender_name, sender_role, driver_id, school_id, region, message, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [activeProjectId, senderType, authUser.name, authUser.role, authUser.id, body.school_id || null, body.region || authUser.assigned_region || 'All Regions', text, now]
             );
             const inserted = await db.get('SELECT * FROM messages WHERE id = ?', [r.lastInsertRowid]);
             return sendJson(res, { ok: true, message: inserted }, 201);
@@ -2102,11 +2281,13 @@ async function handleRequest(req, res) {
         if (pathname === '/api/v1/driver/sync' && method === 'POST') {
             const body = await readJsonBody(req);
             const school = (body.school_db_id ? await db.get('SELECT * FROM schools WHERE id = ?', [Number(body.school_db_id)]) : null)
-                || await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, String(body.school_id || '')])
-                || await db.get('SELECT * FROM schools WHERE school_id = ?', [String(body.school_id || '')]);
+                || await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, String(body.school_id || '')]);
             if (!school) return sendJson(res, { error: 'School not found' }, 404);
 
             const schoolProjectId = Number(school.project_id || activeProjectId || 1);
+            if (!userCanAccessProject(authUser, schoolProjectId)) {
+                return sendJson(res, { error: 'Access denied for this contract workspace.' }, 403);
+            }
             const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
             const dateReceived = String(body.date_received || school.date_received || now.slice(0, 10));
             const recName = String(body.recipient_name || school.received_by || school.contact_person || 'Property Custodian').trim();
@@ -2121,19 +2302,24 @@ async function handleRequest(req, res) {
                     received_contact = ?,
                     date_received = ?,
                     remarks = CASE WHEN COALESCE(remarks,'') = '' OR LOWER(remarks) LIKE '%not yet%' THEN 'Delivered' ELSE remarks END
-                 WHERE id = ?`,
-                [recName, recPos, recPhone, dateReceived, school.id]
+                 WHERE id = ? AND project_id = ?`,
+                [recName, recPos, recPhone, dateReceived, school.id, schoolProjectId]
             );
             await db.run("UPDATE route_stops SET status = 'Done' WHERE school_id = ?", [school.id]);
 
-            // Create or update delivery record with receiver details
-            let del = await db.get('SELECT * FROM deliveries WHERE school_id = ? ORDER BY id DESC LIMIT 1', [school.id]);
+            // Create or update delivery record with receiver details (link ONLY to a shipment in the same project, NEVER hardcoded shipment_id=1!)
+            let del = await db.get('SELECT * FROM deliveries WHERE school_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [school.id, schoolProjectId]);
             let deliveryId;
             if (!del) {
+                const matchingShip = await db.get(
+                    `SELECT id FROM shipments WHERE project_id = ? AND (driver_id = ? OR LOWER(driver_name) = LOWER(?)) ORDER BY id DESC LIMIT 1`,
+                    [schoolProjectId, authUser.id, authUser.name]
+                );
+                const resolvedShipmentId = matchingShip ? Number(matchingShip.id) : null;
                 const ins = await db.run(
                     `INSERT INTO deliveries (project_id, shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, arrived_at, delivered_at, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details)
-                     VALUES (?, 1, ?, ?, 1, ?, 'Delivered', ?, ?, ?, ?, ?, ?, 'Synced from Driver PWA')`,
-                    [schoolProjectId, authUser.id, school.id, `${school.lot_no || 'Cargo'} (${school.total_cartons || 27} cartons)`, now, now, recName, recPos, recPhone, Number(body.total_cartons || school.total_cartons || 27)]
+                     VALUES (?, ?, ?, ?, 1, ?, 'Delivered', ?, ?, ?, ?, ?, ?, 'Synced from Driver PWA')`,
+                    [schoolProjectId, resolvedShipmentId, authUser.id, school.id, `${school.assigned_lots_label || school.lot_no || 'Cargo'} (${Number(body.total_cartons || school.total_cartons || 0)} cartons)`, now, now, recName, recPos, recPhone, Number(body.total_cartons || school.total_cartons || 0)]
                 );
                 deliveryId = ins.lastInsertRowid;
             } else {
@@ -2144,35 +2330,58 @@ async function handleRequest(req, res) {
                 );
             }
 
-            // Save captured photos to disk & DB
+            // Persist compressed POD & Signatory ID photos directly in PostgreSQL / SQLite as Base64 data URIs (Render-safe; zero local disk writes)
             const savePhotos = async (arr, section) => {
-                if (!Array.isArray(arr)) return;
+                if (!Array.isArray(arr)) return 0;
+                let savedCount = 0;
                 for (const p of arr) {
-                    if (!p?.dataUrl || !p.dataUrl.startsWith('data:image/')) continue;
-                    const match = p.dataUrl.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
-                    if (!match) continue;
-                    const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
-                    const filename = `${school.school_id}_${p.code}_${Date.now()}.${ext}`;
-                    fs.writeFileSync(path.join(UPLOADS_POD_DIR, filename), Buffer.from(match[2], 'base64'));
-                    const webPath = `/uploads/pod/${filename}`;
+                    if (!p?.dataUrl || !String(p.dataUrl).startsWith('data:image/')) continue;
+                    const parsed = parseImageDataUri(p.dataUrl);
+                    if (!parsed) continue;
+                    if (parsed.buffer.length > MAX_POD_PHOTO_BYTES) {
+                        throw new Error(`Photo ${p.code || section} exceeds 5 MB limit (${Math.round(parsed.buffer.length / 1024)} KB). Please capture a compressed photo.`);
+                    }
+                    const persistedDataUri = parsed.normalizedUri;
+                    const captureLat = Number.isFinite(Number(p.capture_lat)) ? Number(p.capture_lat) : school.latitude;
+                    const captureLng = Number.isFinite(Number(p.capture_lng)) ? Number(p.capture_lng) : school.longitude;
+                    const captureAlt = Number.isFinite(Number(p.altitude_msnm)) ? Number(p.altitude_msnm) : (school.altitude_m || 0);
 
                     const existingPhoto = await db.get('SELECT id FROM pod_photos WHERE delivery_id = ? AND slot_code = ?', [deliveryId, p.code]);
                     if (existingPhoto) {
-                        await db.run("UPDATE pod_photos SET project_id = ?, watermarked_path = ?, captured_at = ?, audit_status = 'Pending', rejection_reason = NULL WHERE id = ?", [schoolProjectId, webPath, now, existingPhoto.id]);
+                        await db.run(
+                            `UPDATE pod_photos
+                             SET project_id = ?, watermarked_path = ?, capture_lat = ?, capture_lng = ?, altitude_msnm = ?, captured_at = ?, audit_status = 'Pending', rejection_reason = NULL
+                             WHERE id = ?`,
+                            [schoolProjectId, persistedDataUri, captureLat, captureLng, captureAlt, now, existingPhoto.id]
+                        );
                     } else {
                         await db.run(
                             `INSERT INTO pod_photos (project_id, delivery_id, section, slot_code, slot_label, watermarked_path, capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status)
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Pending')`,
-                            [schoolProjectId, deliveryId, section, p.code, p.label || p.code, webPath, school.latitude, school.longitude, school.altitude_m || 0, now]
+                            [schoolProjectId, deliveryId, section, p.code, p.label || p.code, persistedDataUri, captureLat, captureLng, captureAlt, now]
                         );
                     }
+                    savedCount++;
                 }
+                return savedCount;
             };
 
-            await savePhotos(body.delivery_photos, 'delivery');
-            await savePhotos(body.id_photos, 'signatory_id');
+            let deliverySaved = 0;
+            let idSaved = 0;
+            try {
+                deliverySaved = await savePhotos(body.delivery_photos, 'delivery');
+                idSaved = await savePhotos(body.id_photos, 'signatory_id');
+            } catch (photoErr) {
+                return sendJson(res, { error: photoErr.message }, 413);
+            }
 
-            return sendJson(res, { ok: true, delivery_id: deliveryId, project_id: schoolProjectId, receiver: { name: recName, position: recPos, contact: recPhone, date_received: dateReceived } });
+            return sendJson(res, {
+                ok: true,
+                delivery_id: deliveryId,
+                project_id: schoolProjectId,
+                photos_saved: { delivery: deliverySaved, signatory_id: idSaved, storage: 'database_base64' },
+                receiver: { name: recName, position: recPos, contact: recPhone, date_received: dateReceived }
+            });
         }
 
         // 9. POD Audit Desk Data (Scoped to Active Project)
@@ -2189,8 +2398,12 @@ async function handleRequest(req, res) {
                  ORDER BY d.id DESC LIMIT 50`,
                 [activeProjectId]
             );
+            // Avoid pulling multi-MB Base64 blobs in list query: replace data URIs with lightweight marker in SQL
             const allPhotos = await db.query(
-                `SELECT p.* FROM pod_photos p
+                `SELECT p.id, p.project_id, p.delivery_id, p.section, p.slot_code, p.slot_label,
+                        CASE WHEN p.watermarked_path LIKE 'data:image/%' THEN '__DB_BASE64__' ELSE p.watermarked_path END as watermarked_path,
+                        p.capture_lat, p.capture_lng, p.altitude_msnm, p.speed_kmh, p.captured_at, p.audit_status, p.rejection_reason
+                 FROM pod_photos p
                  LEFT JOIN deliveries d ON d.id = p.delivery_id
                  LEFT JOIN schools s ON s.id = d.school_id
                  WHERE COALESCE(s.project_id, p.project_id, 1) = ?
@@ -2221,16 +2434,24 @@ async function handleRequest(req, res) {
 
         const podSchoolMatch = pathname.match(/^\/api\/v1\/pod-audit\/school\/([^/]+)$/);
         if (podSchoolMatch && method === 'GET') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required for POD Audit Desk.' }, 403);
+            }
             const key = decodeURIComponent(podSchoolMatch[1]);
             const school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, key])
-                || (/^\d+$/.test(key) ? await db.get('SELECT * FROM schools WHERE id = ?', [Number(key)]) : null)
-                || await db.get('SELECT * FROM schools WHERE school_id = ?', [key]);
-            if (!school) return sendJson(res, { error: 'School not found.' }, 404);
+                || (/^\d+$/.test(key) ? await db.get('SELECT * FROM schools WHERE project_id = ? AND id = ?', [activeProjectId, Number(key)]) : null);
+            if (!school) return sendJson(res, { error: 'School not found in active project.' }, 404);
 
             const schoolProject = await db.get('SELECT * FROM projects WHERE id = ?', [school.project_id || activeProjectId]);
             let del = await db.get('SELECT * FROM deliveries WHERE school_id = ? ORDER BY id DESC LIMIT 1', [school.id]);
             let photos = del
-                ? await db.query('SELECT * FROM pod_photos WHERE delivery_id = ? ORDER BY slot_code ASC', [del.id])
+                ? await db.query(
+                    `SELECT id, project_id, delivery_id, section, slot_code, slot_label,
+                            CASE WHEN watermarked_path LIKE 'data:image/%' THEN '__DB_BASE64__' ELSE watermarked_path END as watermarked_path,
+                            capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status, rejection_reason
+                     FROM pod_photos WHERE delivery_id = ? ORDER BY slot_code ASC`,
+                    [del.id]
+                )
                 : [];
             const resolvedPhotos = photos.map(p => resolvePodPhoto(p, school, del));
 
@@ -2261,15 +2482,109 @@ async function handleRequest(req, res) {
             });
         }
 
+        // Cached Binary Image Endpoint for PostgreSQL/SQLite Base64 POD Photos (keeps /api/v1/pod-audit fast)
+        const podImageMatch = pathname.match(/^\/api\/v1\/pod-photos\/(\d+)\/image$/);
+        if (podImageMatch && method === 'GET') {
+            const photoId = Number(podImageMatch[1]);
+            const row = await db.get(
+                `SELECT p.*, d.school_id as del_school_id, d.recipient_name, d.recipient_designation, d.recipient_contact, d.delivered_at,
+                        COALESCE(s.project_id, p.project_id, 1) as resolved_project_id
+                 FROM pod_photos p
+                 LEFT JOIN deliveries d ON d.id = p.delivery_id
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 WHERE p.id = ?`,
+                [photoId]
+            );
+            if (!row) return sendJson(res, { error: 'POD photo not found.' }, 404);
+            if (!userCanAccessProject(authUser, row.resolved_project_id)) {
+                return sendJson(res, { error: 'Access denied for this project.' }, 403);
+            }
+
+            const rawPath = String(row.watermarked_path || '').trim();
+
+            // 1. Base64 image stored directly in PostgreSQL / SQLite
+            if (rawPath.startsWith('data:image/')) {
+                const parsed = parseImageDataUri(rawPath);
+                if (!parsed) return sendJson(res, { error: 'Corrupted image data in database.' }, 500);
+                const hash = crypto.createHash('sha1').update(parsed.buffer).digest('hex').slice(0, 16);
+                const etag = `"pod-${photoId}-${hash}"`;
+                if (req.headers['if-none-match'] === etag) {
+                    res.writeHead(304, {
+                        ETag: etag,
+                        'Cache-Control': 'private, max-age=86400, immutable'
+                    });
+                    return res.end();
+                }
+                res.writeHead(200, {
+                    'Content-Type': parsed.mime,
+                    'Content-Length': parsed.buffer.length,
+                    ETag: etag,
+                    'Cache-Control': 'private, max-age=86400, immutable'
+                });
+                return res.end(parsed.buffer);
+            }
+
+            // 2. Legacy local-disk upload path: serve if present, otherwise return explicit 404 (NO silent mock SVG!)
+            if (rawPath.startsWith('/uploads/')) {
+                const safeRel = path.normalize(rawPath).replace(/^(\.\.(\/|\\|$))+/, '');
+                const absFile = path.join(__dirname, 'public', safeRel);
+                if (!fs.existsSync(absFile) || !fs.statSync(absFile).isFile()) {
+                    return sendJson(res, { error: 'Uploaded POD photo missing from ephemeral disk storage — driver re-capture required.', is_missing: true }, 404);
+                }
+                const buf = fs.readFileSync(absFile);
+                const ext = path.extname(absFile).toLowerCase();
+                const mimeMap = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml' };
+                const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16);
+                const etag = `"pod-disk-${photoId}-${hash}"`;
+                if (req.headers['if-none-match'] === etag) {
+                    res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, max-age=86400' });
+                    return res.end();
+                }
+                res.writeHead(200, {
+                    'Content-Type': mimeMap[ext] || 'application/octet-stream',
+                    'Content-Length': buf.length,
+                    ETag: etag,
+                    'Cache-Control': 'private, max-age=86400'
+                });
+                return res.end(buf);
+            }
+
+            // 3. Seeded demo mock asset (/assets/pod-mock/* or empty placeholder)
+            const school = row.del_school_id ? await db.get('SELECT * FROM schools WHERE id = ?', [row.del_school_id]) : null;
+            const svgDataUri = buildDynamicPodPhotoDataUri(row.slot_code || 'DEL-1', school, row);
+            const parsedSvg = parseImageDataUri(svgDataUri);
+            if (!parsedSvg) return sendJson(res, { error: 'Demo preview unavailable.' }, 404);
+            res.writeHead(200, {
+                'Content-Type': parsedSvg.mime,
+                'Content-Length': parsedSvg.buffer.length,
+                'Cache-Control': 'private, max-age=3600'
+            });
+            return res.end(parsedSvg.buffer);
+        }
+
         const podAuditMatch = pathname.match(/^\/api\/v1\/pod-photos\/(\d+)\/audit$/);
         if (podAuditMatch && method === 'PATCH') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Only Admins, Coordinators, or Warehouse Supervisors can audit POD photos.' }, 403);
+            }
             const photoId = Number(podAuditMatch[1]);
             const body = await readJsonBody(req);
             const newAuditStatus = body.audit_status || 'Approved';
             const reason = body.rejection_reason ? String(body.rejection_reason).trim() : null;
 
-            const photo = await db.get('SELECT * FROM pod_photos WHERE id = ?', [photoId]);
+            const photo = await db.get(
+                `SELECT p.*, COALESCE(s.project_id, p.project_id, 1) as resolved_project_id
+                 FROM pod_photos p
+                 LEFT JOIN deliveries d ON d.id = p.delivery_id
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 WHERE p.id = ?`,
+                [photoId]
+            );
             if (!photo) return sendJson(res, { error: 'POD photo not found.' }, 404);
+            const resolvedPid = Number(photo.resolved_project_id || 1);
+            if (!userCanAccessProject(authUser, resolvedPid) || resolvedPid !== activeProjectId) {
+                return sendJson(res, { error: 'POD photo does not belong to the active project workspace.' }, 403);
+            }
 
             await db.run('UPDATE pod_photos SET audit_status = ?, rejection_reason = ? WHERE id = ?', [newAuditStatus, reason, photoId]);
 
@@ -2288,9 +2603,9 @@ async function handleRequest(req, res) {
                     if (newAuditStatus === 'Rejected' && reason) {
                         const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
                         await db.run(
-                            `INSERT INTO messages (sender_type, sender_name, sender_role, driver_id, school_id, region, message, created_at)
-                             VALUES ('coordinator', ?, ?, ?, ?, ?, ?, ?)`,
-                            [authUser.name, authUser.role, del.driver_id || authUser.id, del.school_id, school?.region || 'All Regions', `POD Re-take Needed [${school?.school_name || 'School'} • ${photo.slot_code}]: ${reason}`, now]
+                            `INSERT INTO messages (project_id, sender_type, sender_name, sender_role, driver_id, school_id, region, message, created_at)
+                             VALUES (?, 'coordinator', ?, ?, ?, ?, ?, ?, ?)`,
+                            [resolvedPid, authUser.name, authUser.role, del.driver_id || authUser.id, del.school_id, school?.region || 'All Regions', `POD Re-take Needed [${school?.school_name || 'School'} • ${photo.slot_code}]: ${reason}`, now]
                         );
                     }
                 } else if (allApproved) {
@@ -2302,13 +2617,20 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true, audit_status: newAuditStatus, rejection_reason: reason });
         }
 
-        // 10. Excel (.xlsx) Import & Export (Scoped to Active Project)
+        // 10. Excel (.xlsx) Import & Export (Scoped to Active Project + Staff RBAC)
         if (pathname === '/api/v1/excel/import' && method === 'POST') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to import Excel workbooks.' }, 403);
+            }
             try {
                 const rawBuf = await readRawBody(req, 35 * 1024 * 1024);
                 if (!rawBuf.length) return sendJson(res, { error: 'Empty file uploaded.' }, 400);
                 const targetPid = Number(url.searchParams.get('project_id') || activeProjectId);
-                const targetProj = await db.get('SELECT * FROM projects WHERE id = ?', [targetPid]) || activeProject;
+                if (!userCanAccessProject(authUser, targetPid)) {
+                    return sendJson(res, { error: 'Access denied for target project workspace.' }, 403);
+                }
+                const targetProj = await db.get('SELECT * FROM projects WHERE id = ?', [targetPid]);
+                if (!targetProj) return sendJson(res, { error: 'Target project workspace not found.' }, 404);
                 const result = await importWorkbookBuffer(rawBuf, targetProj.id, targetProj);
                 await db.ensureProjectChatChannels(targetProj.id);
                 return sendJson(res, { ok: true, project: targetProj, ...result });

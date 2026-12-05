@@ -78,6 +78,18 @@
         <!-- Scrollable Body -->
         <main class="flex-1 overflow-y-auto p-3.5 space-y-4">
 
+            <!-- Non-blocking Mobile Status Toast -->
+            <div x-show="statusBanner" x-cloak
+                 class="px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 shadow-xs"
+                 :class="statusBannerType === 'error'
+                     ? 'bg-rose-50 border-rose-300 text-rose-800'
+                     : (statusBannerType === 'warn'
+                         ? 'bg-amber-50 border-amber-300 text-amber-900'
+                         : 'bg-emerald-50 border-emerald-300 text-emerald-900')">
+                <span x-text="statusBanner"></span>
+                <button type="button" @click="statusBanner = ''" class="text-sm leading-none opacity-70 hover:opacity-100">&times;</button>
+            </div>
+
             <!-- 1. MY SHIFT PROGRESS DASHBOARD CARD -->
             <div class="rounded-2xl p-4 bg-gradient-to-br from-royal-900 via-royal-800 to-blue-700 text-white shadow-lg border border-blue-600/40 space-y-3">
                 <div class="flex items-center justify-between">
@@ -261,8 +273,20 @@
                         </template>
                     </div>
                     <div class="flex justify-between gap-2">
-                        <span class="opacity-70 flex-shrink-0">GPS Coordinates:</span>
-                        <span class="font-mono text-royal-700 font-bold" x-text="Number(activeSchool.lat).toFixed(5) + ', ' + Number(activeSchool.lng).toFixed(5)"></span>
+                        <span class="opacity-70 flex-shrink-0">School Pin:</span>
+                        <span class="font-mono text-royal-700 font-bold" x-text="Number(activeSchool.lat || 0).toFixed(5) + ', ' + Number(activeSchool.lng || 0).toFixed(5)"></span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 pt-0.5">
+                        <span class="opacity-70 flex-shrink-0">Device GPS:</span>
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase truncate"
+                                  :class="gpsStatusBadgeClass"
+                                  x-text="gpsStatusLabel"></span>
+                            <button type="button" @click="refreshDeviceGps()"
+                                    class="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-[9px] font-bold">
+                                Refresh
+                            </button>
+                        </div>
                     </div>
                 </div>
 
@@ -282,12 +306,12 @@
             <div class="rounded-xl p-4 border shadow-sm transition-colors space-y-4"
                  :class="isDark ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'">
                 <div class="flex border-b text-xs font-bold" :class="isDark ? 'border-slate-800' : 'border-slate-200'">
-                    <button @click="currentSection = 'A'"
+                    <button @click="currentSection = 'A'; if (!selectedSlot || !selectedSlot.code.startsWith('DEL-')) selectedSlot = deliverySlots[0]"
                             class="flex-1 py-2 text-center border-b-2 transition"
                             :class="currentSection === 'A' ? 'border-royal-600 text-royal-600' : (isDark ? 'text-slate-400 border-transparent' : 'text-slate-500 border-transparent')">
                         Section A: Delivery (<span x-text="deliverySlots.filter(s => s.photoData).length"></span>/4)
                     </button>
-                    <button @click="currentSection = 'B'"
+                    <button @click="currentSection = 'B'; if (!selectedSlot || !selectedSlot.code.startsWith('ID-')) selectedSlot = idSlots[0]"
                             class="flex-1 py-2 text-center border-b-2 transition"
                             :class="currentSection === 'B' ? 'border-royal-600 text-royal-600' : (isDark ? 'text-slate-400 border-transparent' : 'text-slate-500 border-transparent')">
                         Section B: Signatory IDs (<span x-text="idSlots.filter(s => s.photoData).length"></span>/3)
@@ -331,26 +355,31 @@
 
                 <!-- Camera Viewport -->
                 <div class="rounded-xl overflow-hidden border relative" :class="isDark ? 'bg-black border-slate-800' : 'bg-slate-900 border-slate-300'">
-                    <div class="p-2 bg-slate-900/90 text-white text-xs border-b border-slate-800 font-bold text-blue-200"
-                         x-text="selectedSlot.code + ': ' + selectedSlot.label"></div>
+                    <div class="p-2 bg-slate-900/90 text-white text-xs border-b border-slate-800 flex items-center justify-between gap-2">
+                        <span class="font-bold text-blue-200 truncate" x-text="selectedSlot.code + ': ' + selectedSlot.label"></span>
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold flex-shrink-0"
+                              :class="gpsStatusBadgeClass"
+                              x-text="gpsShortLabel"></span>
+                    </div>
                     <canvas id="watermarkCanvas" class="hidden"></canvas>
                     <div class="aspect-[4/3] relative flex items-center justify-center bg-black">
                         <template x-if="!selectedSlot.photoData">
                             <div class="text-center p-4 text-slate-400 space-y-1">
                                 <i data-lucide="camera" class="w-8 h-8 mx-auto text-slate-500"></i>
                                 <p class="text-xs font-semibold">Tap below to capture photo</p>
-                                <p class="text-[10px] text-slate-500">Auto-burns GKE Emblem, Mini OSM Pin &amp; GPS metadata</p>
+                                <p class="text-[10px] text-slate-500">Auto-resizes (max 1024px) &amp; burns GKE Emblem + GPS metadata</p>
                             </div>
                         </template>
                         <template x-if="selectedSlot.photoData">
-                            <img :src="selectedSlot.photoData" class="w-full h-full object-cover" />
+                            <img :src="selectedSlot.photoData" class="w-full h-full object-contain bg-black" />
                         </template>
                     </div>
                     <div class="p-3 bg-slate-950">
-                        <label class="w-full py-2.5 px-4 bg-royal-600 hover:bg-royal-500 text-white font-bold text-xs rounded-lg flex items-center justify-center gap-2 cursor-pointer shadow-md transition">
+                        <label class="w-full py-2.5 px-4 bg-royal-600 hover:bg-royal-500 text-white font-bold text-xs rounded-lg flex items-center justify-center gap-2 cursor-pointer shadow-md transition"
+                               :class="processingPhoto ? 'opacity-60 pointer-events-none' : ''">
                             <i data-lucide="camera" class="w-4 h-4"></i>
-                            <span x-text="selectedSlot.photoData ? 'Re-take Photo' : 'Capture & Burn Watermark'"></span>
-                            <input type="file" accept="image/*" capture="environment" @change="processCapturedPhoto($event)" class="hidden" />
+                            <span x-text="processingPhoto ? 'Compressing & Watermarking...' : (selectedSlot.photoData ? 'Re-take Photo' : 'Capture & Burn Watermark')"></span>
+                            <input type="file" accept="image/*" capture="environment" :disabled="processingPhoto" @change="processCapturedPhoto($event)" class="hidden" />
                         </label>
                     </div>
                 </div>
@@ -451,16 +480,154 @@
     </div>
 
     <script>
+        // =====================================================================
+        // IndexedDB Persistent Offline Storage (replaces 5MB-capped localStorage)
+        // Stores large multi-photo delivery payloads & offline assigned stops
+        // =====================================================================
+        const GkeDriverStore = (() => {
+            const DB_NAME = 'gke_driver_pwa_db';
+            const DB_VERSION = 1;
+            let dbPromise = null;
+
+            function open() {
+                if (dbPromise) return dbPromise;
+                dbPromise = new Promise((resolve, reject) => {
+                    if (typeof indexedDB === 'undefined') {
+                        return reject(new Error('IndexedDB unavailable'));
+                    }
+                    const req = indexedDB.open(DB_NAME, DB_VERSION);
+                    req.onupgradeneeded = () => {
+                        const idb = req.result;
+                        if (!idb.objectStoreNames.contains('offline_queue')) {
+                            idb.createObjectStore('offline_queue', { keyPath: 'queueId' });
+                        }
+                        if (!idb.objectStoreNames.contains('kv_cache')) {
+                            idb.createObjectStore('kv_cache', { keyPath: 'key' });
+                        }
+                    };
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+                });
+                return dbPromise;
+            }
+
+            async function withStore(storeName, mode, fn) {
+                const idb = await open();
+                return new Promise((resolve, reject) => {
+                    const tx = idb.transaction(storeName, mode);
+                    const store = tx.objectStore(storeName);
+                    const result = fn(store);
+                    tx.oncomplete = () => resolve(result?._resolvedValue ?? result?.result);
+                    tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+                    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+                });
+            }
+
+            return {
+                async getQueue() {
+                    try {
+                        const idb = await open();
+                        return await new Promise((resolve, reject) => {
+                            const tx = idb.transaction('offline_queue', 'readonly');
+                            const req = tx.objectStore('offline_queue').getAll();
+                            req.onsuccess = () => {
+                                const rows = req.result || [];
+                                rows.sort((a, b) => Number(a.queuedAt || 0) - Number(b.queuedAt || 0));
+                                resolve(rows);
+                            };
+                            req.onerror = () => reject(req.error);
+                        });
+                    } catch (_) {
+                        return [];
+                    }
+                },
+                async addQueueItem(payload) {
+                    const item = {
+                        ...payload,
+                        queueId: payload.queueId || `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                        queuedAt: payload.queuedAt || Date.now()
+                    };
+                    await withStore('offline_queue', 'readwrite', store => store.put(item));
+                    return item;
+                },
+                async deleteQueueItem(queueId) {
+                    if (!queueId) return;
+                    await withStore('offline_queue', 'readwrite', store => store.delete(queueId));
+                },
+                async putCache(key, value) {
+                    try {
+                        await withStore('kv_cache', 'readwrite', store => store.put({ key, value, updatedAt: Date.now() }));
+                    } catch (_) {}
+                },
+                async getCache(key) {
+                    try {
+                        const idb = await open();
+                        return await new Promise((resolve) => {
+                            const tx = idb.transaction('kv_cache', 'readonly');
+                            const req = tx.objectStore('kv_cache').get(key);
+                            req.onsuccess = () => resolve(req.result?.value ?? null);
+                            req.onerror = () => resolve(null);
+                        });
+                    } catch (_) {
+                        return null;
+                    }
+                }
+            };
+        })();
+
+        const DELIVERY_SLOT_TEMPLATES = [
+            { code: 'DEL-1', label: 'School Gate & Signage with Delivery Truck' },
+            { code: 'DEL-2', label: 'Unloading & Cargo Boxes with School ID Whiteboard' },
+            { code: 'DEL-3', label: 'Equipment Staging & Count Inside Room' },
+            { code: 'DEL-4', label: 'School Head / Custodian Wet-Ink Signing of IAR' }
+        ];
+        const ID_SLOT_TEMPLATES = [
+            { code: 'ID-1', label: 'Inspector 1 Official ID (PRC Teacher ID)' },
+            { code: 'ID-2', label: 'Inspector 2 Official ID (Philippines UMID)' },
+            { code: 'ID-3', label: 'Property Custodian Official ID (DepEd ID)' }
+        ];
+
+        function buildSlotsFromSaved(templates, savedMap = {}) {
+            return templates.map(t => {
+                const prev = savedMap[t.code] || null;
+                return {
+                    code: t.code,
+                    label: t.label,
+                    photoData: prev?.photoData || null,
+                    capture_lat: prev?.capture_lat ?? null,
+                    capture_lng: prev?.capture_lng ?? null,
+                    altitude_msnm: prev?.altitude_msnm ?? null,
+                    gps_source: prev?.gps_source || null,
+                    captured_at: prev?.captured_at || null
+                };
+            });
+        }
+
         function driverApp() {
             return {
                 authUser: window.__GKE_USER__ || null,
                 isDark: localStorage.getItem('gke_driver_theme') === 'dark',
                 isOnline: navigator.onLine,
                 currentSection: 'A',
-                offlineQueue: JSON.parse(localStorage.getItem('gke_driver_queue') || '[]'),
+                offlineQueue: [],
                 syncing: false,
+                processingPhoto: false,
+                statusBanner: '',
+                statusBannerType: 'ok',
+                statusTimer: null,
                 routingMode: 'osrm',
                 routeDistanceKm: '0.0',
+
+                // Live Device GPS state with cached GPS & School Pin fallback
+                gpsState: {
+                    lat: null,
+                    lng: null,
+                    altitude: null,
+                    accuracy: null,
+                    source: 'school_pin', // 'device_gps' | 'cached_gps' | 'school_pin'
+                    updatedAt: 0
+                },
+                gpsWatchId: null,
 
                 coordinator: { name: 'GKE Dispatch HQ', phone: '' },
                 chatOpen: false,
@@ -474,31 +641,69 @@
                 stops: [],
                 activeStopIndex: 0,
                 activeSchool: {
-                    id: 1, school_id: '130774', name: 'New Buenavista Elementary School',
-                    projectId: 1, projectCode: 'SME2', projectName: 'SME 2 - Science & Math Equipment',
-                    cargoType: 'Science & Math Equipment',
-                    address: 'Barangay Buenavista, Surallah, South Cotabato',
+                    id: 1, school_id: '', name: 'Loading assigned stop...',
+                    projectId: 1, projectCode: 'SME2', projectName: '',
+                    cargoType: '',
+                    address: '',
                     municipality: '', province: '', region: '',
-                    altitude: '309.0msnm', contractNo: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
-                    lotNo: 'LOT NO. 2, 9 & 11', lotAllocations: {}, cartons: 27, consignor: "METRO MOBILIA CORPORATION'S",
-                    truckPlate: 'LAU 3764', contact_person: 'Berlyn C. Malones',
-                    contact_position: 'Teacher V / School Head', contact_number: '0917-474-6258',
-                    lat: 6.375812, lng: 124.743120
+                    altitude: '0.0msnm', contractNo: '',
+                    lotNo: 'NO LOTS ASSIGNED', lotAllocations: {}, cartons: 0, consignor: '',
+                    truckPlate: '', contact_person: 'School Property Custodian',
+                    contact_position: 'Property Custodian', contact_number: '',
+                    lat: 10.3157, lng: 123.8854
                 },
-                deliverySlots: [
-                    { code: 'DEL-1', label: 'School Gate & Signage with Delivery Truck', photoData: null },
-                    { code: 'DEL-2', label: 'Unloading & Cargo Boxes with School ID Whiteboard', photoData: null },
-                    { code: 'DEL-3', label: 'Equipment Staging & Count Inside Room', photoData: null },
-                    { code: 'DEL-4', label: 'School Head / Custodian Wet-Ink Signing of IAR', photoData: null }
-                ],
-                idSlots: [
-                    { code: 'ID-1', label: 'Inspector 1 Official ID (PRC Teacher ID)', photoData: null },
-                    { code: 'ID-2', label: 'Inspector 2 Official ID (Philippines UMID)', photoData: null },
-                    { code: 'ID-3', label: 'Property Custodian Official ID (DepEd ID)', photoData: null }
-                ],
+
+                // Per-stop photo storage keyed by school_db_id/school_id so Stop 1 photos NEVER bleed into Stop 2
+                stopPhotosMap: {},
+                deliverySlots: buildSlotsFromSaved(DELIVERY_SLOT_TEMPLATES, {}),
+                idSlots: buildSlotsFromSaved(ID_SLOT_TEMPLATES, {}),
                 selectedSlot: null,
                 map: null,
                 routeLayer: null,
+
+                showBanner(msg, type = 'ok', ms = 4500) {
+                    this.statusBanner = msg;
+                    this.statusBannerType = type;
+                    if (this.statusTimer) clearTimeout(this.statusTimer);
+                    if (ms > 0) this.statusTimer = setTimeout(() => { this.statusBanner = ''; }, ms);
+                },
+
+                get routeCacheKey() {
+                    return `cached_route_${this.authUser?.id || 'default'}`;
+                },
+                get draftPhotosCacheKey() {
+                    return `draft_stop_photos_${this.authUser?.id || 'default'}`;
+                },
+                get activeStopKey() {
+                    const st = this.stops[this.activeStopIndex];
+                    if (st) return String(st.school_db_id || st.id || st.school_id);
+                    return String(this.activeSchool?.id || this.activeSchool?.school_id || 'default');
+                },
+
+                get gpsStatusLabel() {
+                    if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat)) {
+                        const acc = Number.isFinite(this.gpsState.accuracy) ? ` ±${Math.round(this.gpsState.accuracy)}m` : '';
+                        return `Live GPS${acc}`;
+                    }
+                    if (this.gpsState.source === 'cached_gps' && Number.isFinite(this.gpsState.lat)) {
+                        return 'Cached GPS';
+                    }
+                    return 'School Pin Fallback';
+                },
+                get gpsShortLabel() {
+                    if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat)) return 'GPS LIVE';
+                    if (this.gpsState.source === 'cached_gps' && Number.isFinite(this.gpsState.lat)) return 'GPS CACHED';
+                    return 'SCHOOL PIN';
+                },
+                get gpsStatusBadgeClass() {
+                    if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat)) {
+                        return 'bg-emerald-100 text-emerald-800';
+                    }
+                    if (this.gpsState.source === 'cached_gps' && Number.isFinite(this.gpsState.lat)) {
+                        return 'bg-amber-100 text-amber-900';
+                    }
+                    return 'bg-slate-200 text-slate-700';
+                },
 
                 normalizeStatus(st) {
                     const s = String(st || 'Pending').toLowerCase();
@@ -527,10 +732,10 @@
                     return this.stops.filter(s => this.normalizeStatus(s.stop_status || s.delivery_status) === 'Done').length;
                 },
                 get remainingStopsCount() { return Math.max(0, this.stops.length - this.completedStopsCount); },
-                get totalShiftCartons() { return this.stops.reduce((sum, s) => sum + Number(s.total_cartons || 27), 0); },
+                get totalShiftCartons() { return this.stops.reduce((sum, s) => sum + Number(s.total_cartons || 0), 0); },
                 get cartonsDeliveredCount() {
                     return this.stops.filter(s => this.normalizeStatus(s.stop_status || s.delivery_status) === 'Done')
-                        .reduce((sum, s) => sum + Number(s.total_cartons || 27), 0);
+                        .reduce((sum, s) => sum + Number(s.total_cartons || 0), 0);
                 },
                 get shiftPct() { return this.stops.length === 0 ? 0 : Math.round((this.completedStopsCount / this.stops.length) * 100); },
                 get activeStopStatus() {
@@ -544,12 +749,35 @@
 
                 async init() {
                     this.selectedSlot = this.deliverySlots[0];
-                    window.addEventListener('online', () => { this.isOnline = true; this.drawRouteMap(); });
-                    window.addEventListener('offline', () => { this.isOnline = false; });
 
+                    // 1. Load & migrate IndexedDB offline queue + per-stop draft photos + cached GPS
+                    await this.initOfflineStorage();
+                    this.startGeolocation();
+
+                    // 2. Auto-sync queued deliveries & refresh map whenever device reconnects
+                    window.addEventListener('online', async () => {
+                        this.isOnline = true;
+                        this.showBanner('Back online — syncing queued deliveries...', 'ok', 3500);
+                        if (this.offlineQueue.length > 0 && !this.syncing) {
+                            await this.syncNow(true);
+                        }
+                        await this.loadActiveRoute();
+                        this.drawRouteMap();
+                    });
+                    window.addEventListener('offline', () => {
+                        this.isOnline = false;
+                        this.showBanner('Device offline — stops & photos will be saved to IndexedDB.', 'warn', 4500);
+                    });
+
+                    // 3. Load assigned route (online with automatic offline IndexedDB fallback)
                     await this.loadActiveRoute();
                     await this.sendChatHeartbeat();
                     await this.loadDriverChatBootstrap();
+
+                    // Auto-sync any leftover queued deliveries if online at startup
+                    if (this.isOnline && this.offlineQueue.length > 0) {
+                        this.syncNow(true);
+                    }
 
                     // 20-second online presence heartbeat so driver shows "Active Now" in Admin Portal
                     setInterval(() => this.sendChatHeartbeat(), 20000);
@@ -562,22 +790,232 @@
                     this.$nextTick(() => { this.initMap(); lucide.createIcons(); });
                 },
 
-                cleanPhone(num) { return String(num || '').replace(/[^+\d]/g, ''); },
-
-                async loadActiveRoute() {
+                async initOfflineStorage() {
+                    // Migrate any legacy localStorage queue items into IndexedDB and free localStorage
                     try {
-                        const drvParam = this.authUser?.role === 'Field Driver' ? `?driver_id=${this.authUser.id}` : '';
-                        const res = await fetch('/api/v1/routes/active' + drvParam);
-                        if (res.ok) {
-                            const data = await res.json();
-                            if (data.coordinator) this.coordinator = data.coordinator;
-                            if (data.stops && data.stops.length > 0) {
-                                this.stops = data.stops;
-                                this.setActiveStop(this.stops[0], 0);
-                                return;
+                        const legacyRaw = localStorage.getItem('gke_driver_queue');
+                        if (legacyRaw) {
+                            const legacyItems = JSON.parse(legacyRaw);
+                            if (Array.isArray(legacyItems)) {
+                                for (const item of legacyItems) {
+                                    await GkeDriverStore.addQueueItem(item);
+                                }
                             }
+                            localStorage.removeItem('gke_driver_queue');
                         }
                     } catch (_) {}
+
+                    this.offlineQueue = await GkeDriverStore.getQueue();
+
+                    // Restore per-stop draft photos from IndexedDB
+                    const savedDrafts = await GkeDriverStore.getCache(this.draftPhotosCacheKey);
+                    if (savedDrafts && typeof savedDrafts === 'object') {
+                        this.stopPhotosMap = savedDrafts;
+                    }
+
+                    // Restore cached last-known GPS (from IndexedDB or tiny localStorage fallback)
+                    let cachedGps = await GkeDriverStore.getCache('last_known_gps');
+                    if (!cachedGps) {
+                        try {
+                            const rawGps = localStorage.getItem('gke_driver_last_gps');
+                            if (rawGps) cachedGps = JSON.parse(rawGps);
+                        } catch (_) {}
+                    }
+                    if (cachedGps && Number.isFinite(Number(cachedGps.lat)) && Number.isFinite(Number(cachedGps.lng))) {
+                        this.gpsState = {
+                            lat: Number(cachedGps.lat),
+                            lng: Number(cachedGps.lng),
+                            altitude: Number.isFinite(Number(cachedGps.altitude)) ? Number(cachedGps.altitude) : null,
+                            accuracy: Number.isFinite(Number(cachedGps.accuracy)) ? Number(cachedGps.accuracy) : null,
+                            source: 'cached_gps',
+                            updatedAt: Number(cachedGps.updatedAt || Date.now())
+                        };
+                    }
+                },
+
+                startGeolocation() {
+                    if (!('geolocation' in navigator)) return;
+                    const onPos = (pos) => {
+                        const c = pos.coords;
+                        if (!c || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return;
+                        this.gpsState = {
+                            lat: c.latitude,
+                            lng: c.longitude,
+                            altitude: Number.isFinite(c.altitude) ? c.altitude : null,
+                            accuracy: Number.isFinite(c.accuracy) ? c.accuracy : null,
+                            source: 'device_gps',
+                            updatedAt: Date.now()
+                        };
+                        const persist = {
+                            lat: this.gpsState.lat,
+                            lng: this.gpsState.lng,
+                            altitude: this.gpsState.altitude,
+                            accuracy: this.gpsState.accuracy,
+                            updatedAt: this.gpsState.updatedAt
+                        };
+                        try { localStorage.setItem('gke_driver_last_gps', JSON.stringify(persist)); } catch (_) {}
+                        GkeDriverStore.putCache('last_known_gps', persist);
+                    };
+                    const onErr = () => {
+                        if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat)) {
+                            this.gpsState.source = 'cached_gps';
+                        }
+                    };
+                    const opts = { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 };
+                    try {
+                        navigator.geolocation.getCurrentPosition(onPos, onErr, opts);
+                        if (this.gpsWatchId === null) {
+                            this.gpsWatchId = navigator.geolocation.watchPosition(onPos, onErr, opts);
+                        }
+                    } catch (_) {}
+                },
+
+                refreshDeviceGps() {
+                    if (!('geolocation' in navigator)) {
+                        this.showBanner('Device GPS not supported — using school pin fallback.', 'warn', 3000);
+                        return;
+                    }
+                    navigator.geolocation.getCurrentPosition(
+                        (pos) => {
+                            const c = pos.coords;
+                            this.gpsState = {
+                                lat: c.latitude,
+                                lng: c.longitude,
+                                altitude: Number.isFinite(c.altitude) ? c.altitude : null,
+                                accuracy: Number.isFinite(c.accuracy) ? c.accuracy : null,
+                                source: 'device_gps',
+                                updatedAt: Date.now()
+                            };
+                            const persist = { lat: c.latitude, lng: c.longitude, altitude: this.gpsState.altitude, accuracy: this.gpsState.accuracy, updatedAt: this.gpsState.updatedAt };
+                            try { localStorage.setItem('gke_driver_last_gps', JSON.stringify(persist)); } catch (_) {}
+                            GkeDriverStore.putCache('last_known_gps', persist);
+                            this.showBanner(`Live GPS locked (±${Math.round(c.accuracy || 0)}m).`, 'ok', 2500);
+                        },
+                        () => {
+                            this.showBanner(
+                                Number.isFinite(this.gpsState.lat) ? 'GPS signal weak — using cached device GPS.' : 'GPS unavailable — using school pin coordinates.',
+                                'warn',
+                                3500
+                            );
+                        },
+                        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+                    );
+                },
+
+                resolveCaptureCoords() {
+                    const tenMinMs = 10 * 60 * 1000;
+                    if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat) && Number.isFinite(this.gpsState.lng) && (Date.now() - this.gpsState.updatedAt) <= tenMinMs) {
+                        return {
+                            lat: this.gpsState.lat,
+                            lng: this.gpsState.lng,
+                            altitude: Number.isFinite(this.gpsState.altitude) ? this.gpsState.altitude : (parseFloat(this.activeSchool.altitude) || 0),
+                            accuracy: this.gpsState.accuracy,
+                            source: 'device_gps',
+                            tag: Number.isFinite(this.gpsState.accuracy) ? `GPS ±${Math.round(this.gpsState.accuracy)}m` : 'LIVE GPS'
+                        };
+                    }
+                    if (Number.isFinite(this.gpsState.lat) && Number.isFinite(this.gpsState.lng)) {
+                        return {
+                            lat: this.gpsState.lat,
+                            lng: this.gpsState.lng,
+                            altitude: Number.isFinite(this.gpsState.altitude) ? this.gpsState.altitude : (parseFloat(this.activeSchool.altitude) || 0),
+                            accuracy: this.gpsState.accuracy,
+                            source: 'cached_gps',
+                            tag: 'CACHED GPS'
+                        };
+                    }
+                    return {
+                        lat: Number(this.activeSchool.lat || 10.3157),
+                        lng: Number(this.activeSchool.lng || 123.8854),
+                        altitude: parseFloat(this.activeSchool.altitude) || 0,
+                        accuracy: null,
+                        source: 'school_pin',
+                        tag: 'SCHOOL PIN'
+                    };
+                },
+
+                cleanPhone(num) { return String(num || '').replace(/[^+\d]/g, ''); },
+
+                async persistOfflineRouteCache() {
+                    const snapshot = {
+                        stops: this.stops,
+                        coordinator: this.coordinator,
+                        cachedAt: Date.now()
+                    };
+                    await GkeDriverStore.putCache(this.routeCacheKey, snapshot);
+                    try { localStorage.setItem(this.routeCacheKey, JSON.stringify(snapshot)); } catch (_) {}
+                },
+
+                async restoreOfflineRouteCache() {
+                    let cached = await GkeDriverStore.getCache(this.routeCacheKey);
+                    if (!cached) {
+                        try {
+                            const raw = localStorage.getItem(this.routeCacheKey);
+                            if (raw) cached = JSON.parse(raw);
+                        } catch (_) {}
+                    }
+                    if (cached && Array.isArray(cached.stops) && cached.stops.length > 0) {
+                        if (cached.coordinator) this.coordinator = cached.coordinator;
+                        this.stops = cached.stops;
+                        const safeIdx = Math.min(this.activeStopIndex, this.stops.length - 1);
+                        this.setActiveStop(this.stops[safeIdx], safeIdx);
+                        return true;
+                    }
+                    return false;
+                },
+
+                async loadActiveRoute() {
+                    if (this.isOnline) {
+                        try {
+                            const drvParam = this.authUser?.role === 'Field Driver' ? `?driver_id=${this.authUser.id}` : '';
+                            const res = await fetch('/api/v1/routes/active' + drvParam);
+                            if (res.ok) {
+                                const data = await res.json();
+                                if (data.coordinator) this.coordinator = data.coordinator;
+                                if (data.stops && data.stops.length > 0) {
+                                    // Preserve locally completed offline statuses for stops still sitting in offlineQueue
+                                    const queuedIds = new Set(this.offlineQueue.map(q => String(q.school_db_id || q.school_id)));
+                                    this.stops = data.stops.map(s => {
+                                        const k = String(s.school_db_id || s.id || s.school_id);
+                                        return queuedIds.has(k) ? { ...s, stop_status: 'Done', delivery_status: 'Done' } : s;
+                                    });
+                                    await this.persistOfflineRouteCache();
+                                    const safeIdx = Math.min(this.activeStopIndex, this.stops.length - 1);
+                                    this.setActiveStop(this.stops[safeIdx], safeIdx);
+                                    return;
+                                }
+                            }
+                        } catch (_) {}
+                    }
+                    // Offline or server unreachable: restore cached assigned stops from IndexedDB
+                    const restored = await this.restoreOfflineRouteCache();
+                    if (restored && !this.isOnline) {
+                        this.showBanner(`Loaded ${this.stops.length} cached stop(s) for offline mode.`, 'warn', 3500);
+                    }
+                },
+
+                loadSlotsForStop(stopKey) {
+                    const entry = this.stopPhotosMap[stopKey] || { delivery: {}, id: {} };
+                    this.deliverySlots = buildSlotsFromSaved(DELIVERY_SLOT_TEMPLATES, entry.delivery || {});
+                    this.idSlots = buildSlotsFromSaved(ID_SLOT_TEMPLATES, entry.id || {});
+                    const activeList = this.currentSection === 'B' ? this.idSlots : this.deliverySlots;
+                    const prevCode = this.selectedSlot?.code;
+                    this.selectedSlot = activeList.find(s => s.code === prevCode) || activeList[0];
+                },
+
+                async saveCurrentSlotToStopMap(slotObj) {
+                    const key = this.activeStopKey;
+                    if (!this.stopPhotosMap[key]) this.stopPhotosMap[key] = { delivery: {}, id: {} };
+                    const bucket = slotObj.code.startsWith('ID-') ? 'id' : 'delivery';
+                    this.stopPhotosMap[key][bucket][slotObj.code] = {
+                        photoData: slotObj.photoData,
+                        capture_lat: slotObj.capture_lat,
+                        capture_lng: slotObj.capture_lng,
+                        altitude_msnm: slotObj.altitude_msnm,
+                        gps_source: slotObj.gps_source,
+                        captured_at: slotObj.captured_at
+                    };
+                    await GkeDriverStore.putCache(this.draftPhotosCacheKey, this.stopPhotosMap);
                 },
 
                 setActiveStop(stop, idx) {
@@ -590,24 +1028,28 @@
                         projectCode: stop.project_code || 'SME2',
                         projectName: stop.project_name || 'SME 2 - Science & Math Equipment',
                         cargoType: stop.project_cargo_type || '',
-                        address: stop.complete_address || `${stop.municipality}, ${stop.division}`,
-                        municipality: stop.municipality || 'Surallah',
-                        province: stop.division || 'South Cotabato',
+                        address: stop.complete_address || `${stop.municipality || ''}, ${stop.division || ''}`,
+                        municipality: stop.municipality || '',
+                        province: stop.division || '',
                         region: stop.region || '',
-                        altitude: (stop.altitude_m || 309.0) + 'msnm',
+                        altitude: (stop.altitude_m || 0) + 'msnm',
                         contractNo: stop.contract_no || stop.project_contract_no || '',
                         lotNo: stop.assigned_lots_label || stop.lot_no || 'NO LOTS ASSIGNED',
                         lotAllocations: (stop.lot_allocations && typeof stop.lot_allocations === 'object') ? stop.lot_allocations : {},
                         cartons: Number(stop.total_cartons || 0),
                         consignor: stop.project_client || "METRO MOBILIA CORPORATION'S",
-                        truckPlate: this.authUser?.truck_plate || 'LAU 3764',
+                        truckPlate: this.authUser?.truck_plate || 'GKE Truck',
                         contact_person: stop.received_by || stop.contact_person || 'School Property Custodian',
                         contact_position: stop.received_position || stop.contact_position || 'Property Custodian',
-                        contact_number: stop.received_contact || stop.contact_number || '0917-474-6258',
-                        lat: Number(stop.latitude),
-                        lng: Number(stop.longitude)
+                        contact_number: stop.received_contact || stop.contact_number || '',
+                        lat: Number(stop.latitude || 10.3157),
+                        lng: Number(stop.longitude || 123.8854)
                     };
-                    if (this.map) this.map.panTo([this.activeSchool.lat, this.activeSchool.lng]);
+                    // Load ONLY this stop's isolated photo slots so previous stop's photos NEVER bleed over!
+                    this.loadSlotsForStop(String(stop.school_db_id || stop.id || stop.school_id));
+                    if (this.map && Number.isFinite(this.activeSchool.lat) && Number.isFinite(this.activeSchool.lng)) {
+                        this.map.panTo([this.activeSchool.lat, this.activeSchool.lng]);
+                    }
                 },
 
                 initMap() {
@@ -674,7 +1116,15 @@
                     localStorage.setItem('gke_driver_theme', this.isDark ? 'dark' : 'light');
                     this.$nextTick(() => lucide.createIcons());
                 },
-                toggleOffline() { this.isOnline = !this.isOnline; if (this.isOnline) this.drawRouteMap(); },
+                async toggleOffline() {
+                    this.isOnline = !this.isOnline;
+                    if (this.isOnline) {
+                        this.drawRouteMap();
+                        if (this.offlineQueue.length > 0 && !this.syncing) {
+                            await this.syncNow(true);
+                        }
+                    }
+                },
                 selectSlot(slot) { this.selectedSlot = slot; },
 
                 formatChatTime(iso) {
@@ -743,83 +1193,205 @@
                     }
                 },
 
+                // Memory-safe camera capture: URL.createObjectURL + aspect-ratio resize (max 1024px) + JPEG 0.72 + real GPS watermark
                 processCapturedPhoto(event) {
-                    const file = event.target.files[0];
-                    if (!file) return;
-                    const reader = new FileReader();
-                    reader.onload = (e) => {
-                        const img = new Image();
-                        img.onload = () => {
+                    const file = event.target?.files?.[0];
+                    if (event.target) event.target.value = ''; // Always reset so re-takes trigger @change
+                    if (!file || !this.selectedSlot) return;
+
+                    this.processingPhoto = true;
+                    const targetSlot = this.selectedSlot;
+                    const isDeliverySection = !targetSlot.code.startsWith('ID-');
+                    const coords = this.resolveCaptureCoords();
+                    const objectUrl = URL.createObjectURL(file);
+                    const img = new Image();
+
+                    img.onload = async () => {
+                        try {
+                            URL.revokeObjectURL(objectUrl);
                             const canvas = document.getElementById('watermarkCanvas');
                             const ctx = canvas.getContext('2d');
-                            canvas.width = 1200;
-                            canvas.height = 900;
-                            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-                            if (this.currentSection === 'A') {
-                                const ex = canvas.width - 95, ey = 95;
-                                ctx.save();
-                                ctx.beginPath(); ctx.arc(ex, ey, 58, 0, Math.PI * 2);
-                                ctx.fillStyle = '#0e265c'; ctx.fill(); ctx.lineWidth = 4; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-                                ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.font = 'bold 20px sans-serif';
-                                ctx.fillText('GKE', ex, ey - 6); ctx.font = 'bold 9px sans-serif'; ctx.fillStyle = '#93c5fd';
-                                ctx.fillText('TRUCKING SERVICES', ex, ey + 12); ctx.restore();
+                            // Aspect-ratio-preserving downscale to max 1024px on longest side (zero stretching on portrait or IDs!)
+                            const MAX_DIM = 1024;
+                            const srcW = img.naturalWidth || img.width || 1024;
+                            const srcH = img.naturalHeight || img.height || 768;
+                            const scale = Math.min(1, MAX_DIM / Math.max(srcW, srcH));
+                            const targetW = Math.max(1, Math.round(srcW * scale));
+                            const targetH = Math.max(1, Math.round(srcH * scale));
 
-                                const mx = 25, my = canvas.height - 135;
+                            canvas.width = targetW;
+                            canvas.height = targetH;
+                            ctx.drawImage(img, 0, 0, targetW, targetH);
+
+                            if (isDeliverySection) {
+                                const unit = Math.min(targetW, targetH);
+                                const pad = Math.round(unit * 0.03);
+
+                                // Proportional GKE circular emblem (top-right)
+                                const radius = Math.max(28, Math.round(unit * 0.065));
+                                const ex = targetW - radius - pad;
+                                const ey = radius + pad;
                                 ctx.save();
-                                ctx.fillStyle = 'rgba(255,255,255,0.94)'; ctx.fillRect(mx, my, 160, 110);
-                                ctx.strokeStyle = '#0e265c'; ctx.lineWidth = 3; ctx.strokeRect(mx, my, 160, 110);
-                                ctx.fillStyle = '#bfdbfe'; ctx.fillRect(mx + 6, my + 6, 148, 80);
-                                ctx.fillStyle = '#ef4444'; ctx.beginPath(); ctx.arc(mx + 80, my + 46, 8, 0, Math.PI * 2); ctx.fill();
-                                ctx.fillStyle = '#0e265c'; ctx.font = 'bold 10px sans-serif'; ctx.textAlign = 'center';
-                                ctx.fillText(`${this.activeSchool.lat.toFixed(4)}, ${this.activeSchool.lng.toFixed(4)}`, mx + 80, my + 102); ctx.restore();
+                                ctx.beginPath();
+                                ctx.arc(ex, ey, radius, 0, Math.PI * 2);
+                                ctx.fillStyle = '#0e265c';
+                                ctx.fill();
+                                ctx.lineWidth = Math.max(2, Math.round(radius * 0.07));
+                                ctx.strokeStyle = '#ffffff';
+                                ctx.stroke();
+                                ctx.fillStyle = '#ffffff';
+                                ctx.textAlign = 'center';
+                                ctx.font = `bold ${Math.round(radius * 0.36)}px sans-serif`;
+                                ctx.fillText('GKE', ex, ey - Math.round(radius * 0.08));
+                                ctx.font = `bold ${Math.max(7, Math.round(radius * 0.16))}px sans-serif`;
+                                ctx.fillStyle = '#93c5fd';
+                                ctx.fillText('TRUCKING', ex, ey + Math.round(radius * 0.22));
+                                ctx.restore();
+
+                                // Proportional Mini GPS Pin Box (bottom-left)
+                                const boxW = Math.max(112, Math.round(targetW * 0.16));
+                                const boxH = Math.round(boxW * 0.68);
+                                const mx = pad;
+                                const my = targetH - boxH - pad;
+                                ctx.save();
+                                ctx.fillStyle = 'rgba(255,255,255,0.93)';
+                                ctx.fillRect(mx, my, boxW, boxH);
+                                ctx.strokeStyle = '#0e265c';
+                                ctx.lineWidth = 2;
+                                ctx.strokeRect(mx, my, boxW, boxH);
+                                ctx.fillStyle = '#bfdbfe';
+                                ctx.fillRect(mx + 4, my + 4, boxW - 8, boxH - 22);
+                                ctx.fillStyle = '#ef4444';
+                                ctx.beginPath();
+                                ctx.arc(mx + boxW / 2, my + (boxH - 18) / 2, Math.max(4, Math.round(boxW * 0.045)), 0, Math.PI * 2);
+                                ctx.fill();
+                                ctx.fillStyle = '#0e265c';
+                                ctx.font = `bold ${Math.max(8, Math.round(boxW * 0.072))}px sans-serif`;
+                                ctx.textAlign = 'center';
+                                ctx.fillText(`${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`, mx + boxW / 2, my + boxH - 6);
+                                ctx.restore();
+
+                                // Proportional Right-Aligned Metadata Watermark (bottom-right)
+                                const fontSize = Math.max(13, Math.round(unit * 0.025));
+                                const lineGap = Math.round(fontSize * 1.28);
+                                const nowStr = new Date().toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit', hour: 'numeric', minute: '2-digit' });
+                                const altStr = `${Math.round(coords.altitude * 10) / 10}msnm`;
+                                const lines = [
+                                    `[${this.activeSchool.projectCode || 'SME2'}] ${this.activeSchool.school_id} • ${this.activeSchool.name}`.slice(0, 56),
+                                    `${nowStr} • ${coords.tag}`,
+                                    `${this.activeSchool.municipality}${this.activeSchool.province ? ', ' + this.activeSchool.province : ''}`.trim(),
+                                    this.activeSchool.region || '',
+                                    `Alt: ${altStr} • ${this.activeSchool.truckPlate || 'GKE'}`
+                                ].filter(Boolean);
 
                                 ctx.save();
                                 ctx.textAlign = 'right';
-                                const nowStr = new Date().toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit', hour: 'numeric', minute: '2-digit' });
-                                const lines = [
-                                    `[${this.activeSchool.projectCode || 'SME2'}] ${this.activeSchool.projectName || ''}`,
-                                    nowStr,
-                                    `${this.activeSchool.municipality}, ${this.activeSchool.province}`,
-                                    this.activeSchool.region,
-                                    'Altitude:' + this.activeSchool.altitude,
-                                    `${this.activeSchool.truckPlate} • ${this.activeSchool.contractNo}`
-                                ];
-                                ctx.font = 'bold 21px sans-serif';
-                                let y = canvas.height - 175;
+                                ctx.font = `bold ${fontSize}px sans-serif`;
+                                const maxTextW = targetW - (mx + boxW + pad * 2);
+                                let y = targetH - pad - (lines.length - 1) * lineGap;
                                 lines.forEach(line => {
-                                    ctx.strokeStyle = 'rgba(0,0,0,0.88)'; ctx.lineWidth = 5; ctx.strokeText(line, canvas.width - 25, y);
-                                    ctx.fillStyle = '#ffffff'; ctx.fillText(line, canvas.width - 25, y); y += 26;
+                                    ctx.strokeStyle = 'rgba(0,0,0,0.88)';
+                                    ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.22));
+                                    ctx.strokeText(line, targetW - pad, y, Math.max(160, maxTextW));
+                                    ctx.fillStyle = '#ffffff';
+                                    ctx.fillText(line, targetW - pad, y, Math.max(160, maxTextW));
+                                    y += lineGap;
                                 });
                                 ctx.restore();
                             }
-                            this.selectedSlot.photoData = canvas.toDataURL('image/jpeg', 0.85);
-                        };
-                        img.src = e.target.result;
+
+                            const compressedUri = canvas.toDataURL('image/jpeg', 0.72);
+
+                            // Immediately release mobile GPU canvas memory
+                            canvas.width = 1;
+                            canvas.height = 1;
+
+                            targetSlot.photoData = compressedUri;
+                            targetSlot.capture_lat = coords.lat;
+                            targetSlot.capture_lng = coords.lng;
+                            targetSlot.altitude_msnm = coords.altitude;
+                            targetSlot.gps_source = coords.source;
+                            targetSlot.captured_at = new Date().toISOString();
+
+                            await this.saveCurrentSlotToStopMap(targetSlot);
+                            const approxKb = Math.round((compressedUri.length * 3) / 4 / 1024);
+                            this.showBanner(`${targetSlot.code} captured (${targetW}×${targetH}, ~${approxKb} KB, ${coords.tag}).`, 'ok', 2800);
+                        } catch (err) {
+                            this.showBanner('Photo capture failed: ' + (err?.message || 'Memory error'), 'error', 5000);
+                        } finally {
+                            this.processingPhoto = false;
+                        }
                     };
-                    reader.readAsDataURL(file);
+
+                    img.onerror = () => {
+                        URL.revokeObjectURL(objectUrl);
+                        this.processingPhoto = false;
+                        this.showBanner('Could not decode selected image. Please try again.', 'error', 4000);
+                    };
+
+                    img.src = objectUrl;
+                },
+
+                async enqueueOfflineDelivery(payload, reasonMsg = '') {
+                    try {
+                        await GkeDriverStore.addQueueItem(payload);
+                        this.offlineQueue = await GkeDriverStore.getQueue();
+                        this.showBanner(
+                            reasonMsg || `Stop ${this.activeStopIndex + 1} saved to IndexedDB Offline Queue (${this.offlineQueue.length} pending).`,
+                            'warn',
+                            5000
+                        );
+                    } catch (err) {
+                        this.showBanner('Offline storage error: ' + (err?.message || 'Unable to queue delivery'), 'error', 6000);
+                    }
+                },
+
+                async clearStopDraftPhotos(stopKey) {
+                    if (this.stopPhotosMap[stopKey]) {
+                        delete this.stopPhotosMap[stopKey];
+                        await GkeDriverStore.putCache(this.draftPhotosCacheKey, this.stopPhotosMap);
+                    }
                 },
 
                 async completeDelivery() {
+                    const stopKey = this.activeStopKey;
+                    const fallbackCoords = this.resolveCaptureCoords();
                     const payload = {
                         school_id: this.activeSchool.school_id,
                         school_db_id: this.activeSchool.id,
                         date_received: new Date().toISOString().slice(0, 10),
                         total_cartons: this.activeSchool.cartons,
-                        delivery_photos: this.deliverySlots.filter(s => s.photoData).map(s => ({ code: s.code, label: s.label, dataUrl: s.photoData })),
-                        id_photos: this.idSlots.filter(s => s.photoData).map(s => ({ code: s.code, label: s.label, dataUrl: s.photoData }))
+                        delivery_photos: this.deliverySlots.filter(s => s.photoData).map(s => ({
+                            code: s.code,
+                            label: s.label,
+                            dataUrl: s.photoData,
+                            capture_lat: s.capture_lat ?? fallbackCoords.lat,
+                            capture_lng: s.capture_lng ?? fallbackCoords.lng,
+                            altitude_msnm: s.altitude_msnm ?? fallbackCoords.altitude,
+                            gps_source: s.gps_source || fallbackCoords.source
+                        })),
+                        id_photos: this.idSlots.filter(s => s.photoData).map(s => ({
+                            code: s.code,
+                            label: s.label,
+                            dataUrl: s.photoData,
+                            capture_lat: s.capture_lat ?? fallbackCoords.lat,
+                            capture_lng: s.capture_lng ?? fallbackCoords.lng,
+                            altitude_msnm: s.altitude_msnm ?? fallbackCoords.altitude,
+                            gps_source: s.gps_source || fallbackCoords.source
+                        }))
                     };
 
                     if (this.stops[this.activeStopIndex]) {
                         this.stops[this.activeStopIndex].stop_status = 'Done';
                         this.stops[this.activeStopIndex].delivery_status = 'Done';
                         this.drawRouteMap();
+                        await this.persistOfflineRouteCache();
                     }
 
                     if (!this.isOnline) {
-                        this.offlineQueue.push(payload);
-                        localStorage.setItem('gke_driver_queue', JSON.stringify(this.offlineQueue));
-                        alert(`Stop ${this.activeStopIndex + 1} saved to Offline Sync Queue!`);
+                        await this.enqueueOfflineDelivery(payload);
+                        await this.clearStopDraftPhotos(stopKey);
                         return;
                     }
 
@@ -831,37 +1403,55 @@
                             body: JSON.stringify(payload)
                         });
                         if (res.ok) {
-                            alert(`Stop ${this.activeStopIndex + 1} (${this.activeSchool.name}) completed & ${payload.delivery_photos.length} delivery + ${payload.id_photos.length} ID photos synced to GKE Server!`);
+                            await this.clearStopDraftPhotos(stopKey);
+                            this.showBanner(
+                                `Stop ${this.activeStopIndex + 1} (${this.activeSchool.name}) synced: ${payload.delivery_photos.length} delivery + ${payload.id_photos.length} ID photos saved to PostgreSQL!`,
+                                'ok',
+                                5500
+                            );
                         } else {
-                            this.offlineQueue.push(payload);
-                            localStorage.setItem('gke_driver_queue', JSON.stringify(this.offlineQueue));
+                            await this.enqueueOfflineDelivery(payload, 'Server busy — saved to IndexedDB Offline Queue for auto-sync.');
                         }
                     } catch (_) {
-                        this.offlineQueue.push(payload);
-                        localStorage.setItem('gke_driver_queue', JSON.stringify(this.offlineQueue));
+                        await this.enqueueOfflineDelivery(payload, 'Connection dropped — saved to IndexedDB Offline Queue for auto-sync.');
                     } finally {
                         this.syncing = false;
                     }
                 },
 
-                async syncNow() {
-                    if (!this.isOnline) return alert('Device is OFFLINE. Reconnect to sync.');
+                async syncNow(isAuto = false) {
+                    if (!this.isOnline) {
+                        if (!isAuto) this.showBanner('Device is OFFLINE. Will auto-sync when connection returns.', 'warn', 4000);
+                        return;
+                    }
+                    if (this.syncing) return;
                     this.syncing = true;
-                    const remaining = [];
-                    for (const item of this.offlineQueue) {
+                    let syncedCount = 0;
+                    const items = await GkeDriverStore.getQueue();
+                    for (const item of items) {
                         try {
                             const res = await fetch('/api/v1/driver/sync', {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify(item)
                             });
-                            if (!res.ok) remaining.push(item);
-                        } catch (_) { remaining.push(item); }
+                            if (res.ok) {
+                                await GkeDriverStore.deleteQueueItem(item.queueId);
+                                syncedCount++;
+                            }
+                        } catch (_) {}
                     }
-                    this.offlineQueue = remaining;
-                    localStorage.setItem('gke_driver_queue', JSON.stringify(remaining));
+                    this.offlineQueue = await GkeDriverStore.getQueue();
                     this.syncing = false;
-                    alert(remaining.length === 0 ? 'All queued deliveries synced to GKE Server!' : `${remaining.length} items still pending.`);
+                    if (this.offlineQueue.length === 0 && syncedCount > 0) {
+                        this.showBanner(`Auto-synced ${syncedCount} queued delivery(s) to GKE Server!`, 'ok', 4500);
+                    } else if (!isAuto) {
+                        this.showBanner(
+                            this.offlineQueue.length === 0 ? 'All queued deliveries are synced!' : `${this.offlineQueue.length} delivery(s) still waiting to sync.`,
+                            this.offlineQueue.length === 0 ? 'ok' : 'warn',
+                            4500
+                        );
+                    }
                 },
 
                 openDeviceMaps(lat, lng, schoolName) {
@@ -903,6 +1493,9 @@
                 },
 
                 async logout() {
+                    if (this.gpsWatchId !== null && 'geolocation' in navigator) {
+                        try { navigator.geolocation.clearWatch(this.gpsWatchId); } catch (_) {}
+                    }
                     await fetch('/api/v1/auth/logout', { method: 'POST' });
                     window.location.href = '/driver/login';
                 }
