@@ -80,6 +80,7 @@
 
                             <div class="min-w-0">
                                 <div class="flex flex-wrap items-center gap-1.5">
+                                    <span x-show="stop.project_code" class="px-1.5 py-0.5 rounded font-black text-[10px] uppercase bg-indigo-100 text-indigo-800 border border-indigo-200" x-text="stop.project_code"></span>
                                     <span class="px-1.5 py-0.5 bg-royal-100 text-royal-800 rounded font-mono font-bold text-[10px]" x-text="'ID: ' + stop.school_id"></span>
                                     <span class="text-xs font-black text-slate-900" x-text="stop.school_name"></span>
                                 </div>
@@ -148,13 +149,10 @@
                 <div class="sm:col-span-3">
                     <select x-model="assignRegion" :disabled="isRegionLocked" @change="assignDivision = ''; loadDivisions(); searchSchools()"
                             class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-semibold">
-                        <option value="All Regions">All Target Regions</option>
-                        <option value="Region VI">Region VI</option>
-                        <option value="Region VII">Region VII</option>
-                        <option value="Region VIII">Region VIII</option>
-                        <option value="Region XI">Region XI</option>
-                        <option value="Region XII">Region XII</option>
-                        <option value="CARAGA Region">CARAGA Region</option>
+                        <option value="All Regions">All Regions</option>
+                        <template x-for="reg in regions" :key="reg">
+                            <option :value="reg" x-text="reg"></option>
+                        </template>
                     </select>
                 </div>
                 <div class="sm:col-span-4">
@@ -220,6 +218,7 @@ function driverManifestApp() {
         // Assign Schools modal state
         assignModalOpen: false,
         schoolSearch: '',
+        regions: [],
         assignRegion: 'All Regions',
         assignDivision: '',
         isRegionLocked: false,
@@ -272,11 +271,15 @@ function driverManifestApp() {
             }).addTo(this.map);
             this.routeLayer = L.layerGroup().addTo(this.map);
 
-            await this.loadManifest();
-            if (!this.isRegionLocked && this.driver.assigned_region && this.driver.assigned_region !== 'All Regions') {
+            await Promise.all([this.loadRegions(), this.loadManifest()]);
+            if (!this.isRegionLocked && this.driver.assigned_region && this.driver.assigned_region !== 'All Regions' && this.regions.includes(this.driver.assigned_region)) {
                 this.assignRegion = this.driver.assigned_region;
             }
             this.$nextTick(() => lucide.createIcons());
+        },
+        async loadRegions() {
+            const res = await fetch('/api/v1/regions');
+            if (res.ok) this.regions = (await res.json()).regions || [];
         },
 
         async loadManifest() {

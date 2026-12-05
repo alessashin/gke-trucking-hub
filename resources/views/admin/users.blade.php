@@ -259,12 +259,28 @@
                         <label class="block font-bold text-slate-600 mb-1">Assigned Region</label>
                         <select x-model="editingUser.assigned_region" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
                             <option value="All Regions">All Regions</option>
-                            <option value="Region VI">Region VI</option>
-                            <option value="Region VII">Region VII</option>
-                            <option value="Region VIII">Region VIII</option>
-                            <option value="Region XI">Region XI</option>
-                            <option value="Region XII">Region XII</option>
-                            <option value="CARAGA Region">CARAGA Region</option>
+                            <template x-for="reg in regions" :key="reg">
+                                <option :value="reg" x-text="reg"></option>
+                            </template>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-600 mb-1">Default Project / Contract</label>
+                        <select x-model="editingUser.project_id" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
+                            <template x-for="p in projects" :key="p.id">
+                                <option :value="p.id" x-text="p.code + ' — ' + p.name"></option>
+                            </template>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-600 mb-1">Multi-Project Access</label>
+                        <select x-model="editingUser.allowed_projects" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
+                            <option value="ALL">All Projects (Multi-Contract Access)</option>
+                            <template x-for="p in projects" :key="'allow-' + p.id">
+                                <option :value="String(p.id)" x-text="'Only ' + p.code + ' (' + p.name + ')'"></option>
+                            </template>
                         </select>
                     </div>
                 </div>
@@ -352,6 +368,8 @@ function adminUsersDbApp() {
         toast: '',
         dbStatus: {},
         users: [],
+        projects: window.__GKE_PROJECTS__ || [],
+        regions: [],
         userSearch: '',
         roleFilter: '',
         userModalOpen: false,
@@ -391,8 +409,13 @@ function adminUsersDbApp() {
         },
 
         async init() {
-            await Promise.all([this.loadUsers(), this.loadDbMeta()]);
+            await Promise.all([this.loadUsers(), this.loadDbMeta(), this.loadRegionsAndProjects()]);
             this.$nextTick(() => lucide.createIcons());
+        },
+        async loadRegionsAndProjects() {
+            const [rRes, pRes] = await Promise.all([fetch('/api/v1/regions'), fetch('/api/v1/projects')]);
+            if (rRes.ok) this.regions = (await rRes.json()).regions || [];
+            if (pRes.ok) this.projects = (await pRes.json()).projects || this.projects;
         },
         notify(msg) {
             this.toast = msg;
@@ -424,7 +447,18 @@ function adminUsersDbApp() {
             }
         },
         openCreateUser() {
-            this.editingUser = { name: '', email: '', password: '', role: 'Region Coordinator', assigned_region: 'Region XII', phone: '', truck_plate: '', status: 'Active' };
+            this.editingUser = {
+                name: '',
+                email: '',
+                password: '',
+                role: 'Region Coordinator',
+                project_id: window.__GKE_PROJECT__?.id || 1,
+                allowed_projects: 'ALL',
+                assigned_region: 'All Regions',
+                phone: '',
+                truck_plate: '',
+                status: 'Active'
+            };
             this.userModalOpen = true;
         },
         openEditUser(u) {

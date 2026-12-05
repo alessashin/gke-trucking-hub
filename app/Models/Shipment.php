@@ -10,6 +10,7 @@ class Shipment extends Model
     use HasFactory;
 
     protected $fillable = [
+        'project_id',
         'tracking_number',
         'batch_number',
         'driver_id',
@@ -27,6 +28,11 @@ class Shipment extends Model
         'dispatch_date' => 'date',
         'estimated_completion' => 'date',
     ];
+
+    public function project()
+    {
+        return $this->belongsTo(Project::class);
+    }
 
     public function driver()
     {

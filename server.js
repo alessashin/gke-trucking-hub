@@ -16,8 +16,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
     db,
-    TARGET_REGIONS,
     ALLOWED_TABLES,
+    sortRegionNames,
     formatAssignedLots,
     hashPassword,
     verifyPassword
@@ -121,7 +121,8 @@ async function getSessionUser(req) {
     const token = cookies.gke_session;
     if (!token) return null;
     const row = await db.get(
-        `SELECT u.* FROM sessions s
+        `SELECT u.*, s.active_project_id as session_project_id, s.token as session_token
+         FROM sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token = ? AND s.expires_at > ?`,
         [token, new Date().toISOString()]
@@ -129,16 +130,96 @@ async function getSessionUser(req) {
     return sanitizeUser(row);
 }
 
+function userCanAccessProject(authUser, projectId) {
+    if (!authUser) return true;
+    if (authUser.role === 'Super Admin') return true;
+    const allowed = String(authUser.allowed_projects || 'ALL').trim();
+    if (!allowed || allowed.toUpperCase() === 'ALL') return true;
+    const ids = allowed.split(',').map(s => Number(s.trim())).filter(Boolean);
+    if (ids.length === 0) return true;
+    return ids.includes(Number(projectId)) || Number(authUser.project_id) === Number(projectId);
+}
+
+async function getProjectsWithStats(authUser = null) {
+    const rows = await db.query(
+        `SELECT p.*,
+            (SELECT COUNT(*) FROM schools s WHERE s.project_id = p.id) as school_count,
+            (SELECT COUNT(DISTINCT s.region) FROM schools s WHERE s.project_id = p.id AND s.region IS NOT NULL AND s.region != '') as region_count,
+            (SELECT SUM(CASE WHEN s.delivery_status IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END) FROM schools s WHERE s.project_id = p.id) as done_count
+         FROM projects p
+         ORDER BY p.id ASC`
+    );
+    return rows
+        .map(p => ({
+            ...p,
+            school_count: Number(p.school_count || 0),
+            region_count: Number(p.region_count || 0),
+            done_count: Number(p.done_count || 0)
+        }))
+        .filter(p => userCanAccessProject(authUser, p.id));
+}
+
+async function resolveActiveProject(req, url, authUser = null) {
+    const cookies = parseCookies(req);
+    const projects = await getProjectsWithStats(authUser);
+    if (projects.length === 0) {
+        return {
+            activeProject: {
+                id: 1,
+                code: 'SME2',
+                name: 'SME 2 - Science & Math Equipment',
+                client_name: 'Department of Education (DepEd)',
+                contract_no: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
+                cargo_type: 'Science & Math Equipment',
+                status: 'Active',
+                school_count: 0,
+                region_count: 0,
+                done_count: 0
+            },
+            projects: []
+        };
+    }
+
+    const candidates = [
+        url.searchParams.get('project_id'),
+        req.headers['x-project-id'],
+        cookies.gke_project_id,
+        authUser?.session_project_id,
+        authUser?.project_id
+    ].map(v => Number(v)).filter(v => Number.isFinite(v) && v > 0);
+
+    for (const cid of candidates) {
+        const match = projects.find(p => Number(p.id) === cid);
+        if (match) return { activeProject: match, projects };
+    }
+    return { activeProject: projects[0], projects };
+}
+
+function generateProjectCode(name, customCode = '') {
+    const base = String(customCode || name || 'PRJ')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '')
+        .slice(0, 12);
+    return base || ('PRJ' + Date.now().toString().slice(-4));
+}
+
 // =========================================================================
 // View Rendering Engine
 // =========================================================================
-function renderView(viewPath, data = {}, authUser = null) {
+function renderView(viewPath, data = {}, authUser = null, projectCtx = null) {
     const fullPath = path.join(__dirname, 'resources', 'views', viewPath);
     if (!fs.existsSync(fullPath)) return `<h1>404 View Not Found: ${escHtml(viewPath)}</h1>`;
 
     let content = fs.readFileSync(fullPath, 'utf8');
     const safeUserJson = JSON.stringify(authUser || null).replace(/</g, '\\u003c');
-    const mergedData = { ...data, authUserJson: safeUserJson };
+    const safeProjectJson = JSON.stringify(projectCtx?.activeProject || null).replace(/</g, '\\u003c');
+    const safeProjectsJson = JSON.stringify(projectCtx?.projects || []).replace(/</g, '\\u003c');
+    const mergedData = {
+        ...data,
+        authUserJson: safeUserJson,
+        activeProjectJson: safeProjectJson,
+        projectsJson: safeProjectsJson
+    };
 
     // Standalone views (Login, Driver Login, Driver PWA, 2-Page PDF Collage print sheet)
     if (viewPath.startsWith('driver/') || viewPath === 'reports/pdf-collage.blade.php' || viewPath.startsWith('auth/')) {
@@ -166,6 +247,8 @@ function renderView(viewPath, data = {}, authUser = null) {
     });
 
     layout = layout.replace(/\{\{\s*\$authUserJson\s*\?\?\s*([^\}]+)\}\}/g, safeUserJson);
+    layout = layout.replace(/\{\{\s*\$activeProjectJson\s*\?\?\s*([^\}]+)\}\}/g, safeProjectJson);
+    layout = layout.replace(/\{\{\s*\$projectsJson\s*\?\?\s*([^\}]+)\}\}/g, safeProjectsJson);
     layout = layout.replace(/@yield\('title',\s*'([^']+)'\)/g, title);
     layout = layout.replace(/@yield\('page_title',\s*'([^']+)'\)/g, pageTitle);
     layout = layout.replace(/@yield\('content'\)/g, body);
@@ -193,15 +276,17 @@ function resolvePodPhoto(photo, school, delivery = null) {
     };
 }
 
-async function buildCollageViewData(idParam) {
+async function buildCollageViewData(idParam, activeProjectId = 1) {
     let delivery = null;
     let school = null;
     const rawParam = String(idParam || '').trim();
+    const pid = Number(activeProjectId || 1);
 
     if (rawParam) {
-        // 1. If 6+ digits (DepEd School ID, e.g. 131442), prioritize school_id lookup first
+        // 1. If 6+ digits (DepEd School ID, e.g. 131442), prioritize active project school_id lookup first
         if (/^\d{6,}$/.test(rawParam)) {
-            school = await db.get('SELECT * FROM schools WHERE school_id = ?', [rawParam]);
+            school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [pid, rawParam])
+                || await db.get('SELECT * FROM schools WHERE school_id = ?', [rawParam]);
             if (school) {
                 delivery = await db.get('SELECT * FROM deliveries WHERE school_id = ? ORDER BY id DESC LIMIT 1', [school.id]);
             }
@@ -215,23 +300,31 @@ async function buildCollageViewData(idParam) {
         }
         // 3. Fallback lookup by school_id string
         if (!school) {
-            school = await db.get('SELECT * FROM schools WHERE school_id = ?', [rawParam]);
+            school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [pid, rawParam])
+                || await db.get('SELECT * FROM schools WHERE school_id = ?', [rawParam]);
             if (school) {
                 delivery = await db.get('SELECT * FROM deliveries WHERE school_id = ? ORDER BY id DESC LIMIT 1', [school.id]);
             }
         }
     }
 
-    // Fallback to Delivery #1 (New Buenavista Elementary School)
+    // Fallback to active project's first delivery/school, then global Delivery #1
     if (!school) {
-        delivery = await db.get('SELECT * FROM deliveries ORDER BY id ASC LIMIT 1');
+        delivery = await db.get('SELECT * FROM deliveries WHERE project_id = ? ORDER BY id ASC LIMIT 1', [pid])
+            || await db.get('SELECT * FROM deliveries ORDER BY id ASC LIMIT 1');
         if (delivery) {
             school = await db.get('SELECT * FROM schools WHERE id = ?', [delivery.school_id]);
         }
     }
     if (!school) {
-        school = await db.get("SELECT * FROM schools WHERE school_id = '130774'") || await db.get('SELECT * FROM schools LIMIT 1');
+        school = await db.get('SELECT * FROM schools WHERE project_id = ? LIMIT 1', [pid])
+            || await db.get("SELECT * FROM schools WHERE school_id = '130774'")
+            || await db.get('SELECT * FROM schools LIMIT 1');
     }
+
+    const project = school?.project_id
+        ? await db.get('SELECT * FROM projects WHERE id = ?', [school.project_id])
+        : await db.get('SELECT * FROM projects WHERE id = ?', [pid]);
 
     // Fetch uploaded photos for this delivery and merge with school-specific dynamic SVG data URIs
     const photos = delivery
@@ -273,7 +366,10 @@ async function buildCollageViewData(idParam) {
     const regionStr = (school?.region || 'REGION XII').toUpperCase();
     const muniStr = (school?.municipality || 'SURALLAH').toUpperCase();
     const divStr = (school?.division || 'SOUTH COTABATO').toUpperCase();
-    const contractStr = (school?.contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174').toUpperCase();
+    const projectCode = (project?.code || 'SME2').toUpperCase();
+    const projectName = (project?.name || 'SME 2 - SCIENCE & MATH EQUIPMENT').toUpperCase();
+    const clientName = (project?.client_name || 'DEPARTMENT OF EDUCATION (DEPED)').toUpperCase();
+    const contractStr = (school?.contract_no || project?.contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174').toUpperCase();
     const lotLine = formatAssignedLots(school || {});
 
     const receiverName = (delivery?.recipient_name || school?.received_by || school?.contact_person || 'BERLYN C. MALONES').toUpperCase();
@@ -284,11 +380,14 @@ async function buildCollageViewData(idParam) {
     return {
         schoolName: escHtml(schoolName),
         schoolId: escHtml(schoolId),
+        projectCode: escHtml(projectCode),
+        projectName: escHtml(projectName),
+        clientName: escHtml(clientName),
         line1: escHtml(schoolName),
         line2: escHtml(`SCHOOL ID: ${schoolId}`),
         line3: escHtml(`REGION: ${regionStr} (${muniStr}, ${divStr})`),
         line4: escHtml(`CONTRACT NO.: ${contractStr}`),
-        line5: escHtml(lotLine),
+        line5: escHtml(`${lotLine} • ${projectName}`),
         receiverName: escHtml(receiverName),
         receiverPosition: escHtml(receiverPosition),
         receiverContact: escHtml(receiverContact),
@@ -339,22 +438,40 @@ async function handleRequest(req, res) {
     const authUser = await getSessionUser(req);
 
     // ---------------------------------------------------------------------
-    // Public API: Ping & Auth
+    // Public API: Ping, Public Projects List (for /login) & Auth
     // ---------------------------------------------------------------------
     if (pathname === '/api/v1/ping' && method === 'GET') {
         const cnt = await db.get('SELECT COUNT(*) as c FROM schools');
+        const projCnt = await db.get('SELECT COUNT(*) as c FROM projects');
         return sendJson(res, {
             status: 'online',
             dialect: db.dialect,
             connection: db.connectionInfo,
             total_schools: Number(cnt?.c || 0),
+            total_projects: Number(projCnt?.c || 0),
             server_time: new Date().toISOString()
+        });
+    }
+
+    if (pathname === '/api/v1/projects/public' && method === 'GET') {
+        const projects = await getProjectsWithStats(null);
+        return sendJson(res, {
+            projects: projects.filter(p => p.status !== 'Archived').map(p => ({
+                id: p.id,
+                code: p.code,
+                name: p.name,
+                client_name: p.client_name,
+                contract_no: p.contract_no,
+                cargo_type: p.cargo_type,
+                school_count: p.school_count,
+                region_count: p.region_count
+            }))
         });
     }
 
     if (pathname === '/api/v1/auth/login' && method === 'POST') {
         try {
-            const { email, identifier, password, remember, app_mode } = await readJsonBody(req);
+            const { email, identifier, password, remember, app_mode, project_id } = await readJsonBody(req);
             const loginId = String(identifier || email || '').trim();
             if (!loginId || !password) return sendJson(res, { error: 'Driver ID / Email and password are required.' }, 400);
             const user = await db.get(
@@ -377,19 +494,33 @@ async function handleRequest(req, res) {
                 return sendJson(res, { error: 'Field Driver accounts must sign in using the Field Driver App (/driver/login).' }, 403);
             }
 
+            // Resolve initial workspace / project
+            let selectedProjectId = Number(project_id || user.project_id || 1);
+            const validProj = await db.get('SELECT id FROM projects WHERE id = ?', [selectedProjectId]);
+            if (!validProj || !userCanAccessProject(user, selectedProjectId)) {
+                const firstProj = await db.get('SELECT id FROM projects ORDER BY id ASC LIMIT 1');
+                selectedProjectId = firstProj?.id || 1;
+            }
+
             const token = crypto.randomBytes(32).toString('hex');
             const ttlMs = (remember ? 7 : 1) * 24 * 60 * 60 * 1000;
             const expiresAt = new Date(Date.now() + ttlMs).toISOString();
             const now = new Date().toISOString();
 
-            await db.run('INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)', [token, user.id, expiresAt, now]);
+            await db.run(
+                'INSERT INTO sessions (token, user_id, active_project_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)',
+                [token, user.id, selectedProjectId, expiresAt, now]
+            );
             await db.run('UPDATE users SET last_login_at = ? WHERE id = ?', [now, user.id]);
 
             const maxAge = Math.floor(ttlMs / 1000);
-            const cookie = `gke_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}`;
+            const cookiesOut = [
+                `gke_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}`,
+                `gke_project_id=${selectedProjectId}; Path=/; SameSite=Lax; Max-Age=${maxAge}`
+            ];
             const safe = sanitizeUser(user);
             const dest = userIsDriver ? '/driver/pwa' : '/dashboard';
-            return sendJson(res, { user: safe, redirect: dest }, 200, { 'Set-Cookie': cookie });
+            return sendJson(res, { user: safe, active_project_id: selectedProjectId, redirect: dest }, 200, { 'Set-Cookie': cookiesOut });
         } catch (err) {
             return sendJson(res, { error: err.message }, 400);
         }
@@ -433,9 +564,10 @@ async function handleRequest(req, res) {
         if (authUser && isDriverRole(authUser.role)) {
             return redirect(res, '/driver/pwa');
         }
+        const projectCtx = await resolveActiveProject(req, url, authUser);
         const idPart = decodeURIComponent(pathname.split('/')[3] || '');
-        const viewData = await buildCollageViewData(idPart);
-        return sendHtml(res, renderView('reports/pdf-collage.blade.php', viewData, authUser));
+        const viewData = await buildCollageViewData(idPart, projectCtx.activeProject.id);
+        return sendHtml(res, renderView('reports/pdf-collage.blade.php', viewData, authUser, projectCtx));
     }
 
     // ---------------------------------------------------------------------
@@ -446,6 +578,10 @@ async function handleRequest(req, res) {
             return sendJson(res, { error: 'Authentication required' }, 401);
         }
 
+        const projectCtx = await resolveActiveProject(req, url, authUser);
+        const activeProject = projectCtx.activeProject;
+        const activeProjectId = Number(activeProject.id || 1);
+
         // Helper: enforce Region Coordinator scope
         const getEffectiveRegion = (requestedRegion) => {
             if (authUser.role === 'Region Coordinator' && authUser.assigned_region && authUser.assigned_region !== 'All Regions') {
@@ -454,24 +590,145 @@ async function handleRequest(req, res) {
             return requestedRegion || 'All Regions';
         };
 
-        // 1. Multi-Region & Division Dashboard Analytics
-        if (pathname === '/api/v1/dashboard/analytics' && method === 'GET') {
-            const reqReg = getEffectiveRegion(url.searchParams.get('region'));
-            const regionalCards = [];
-            for (const reg of TARGET_REGIONS) {
-                const agg = await db.get(
-                    `SELECT COUNT(*) as total,
-                        SUM(CASE WHEN delivery_status IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END) as done,
-                        SUM(CASE WHEN delivery_status NOT IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END) as pending,
-                        COUNT(DISTINCT division) as divisions,
-                        SUM(total_cartons) as cartons
-                     FROM schools WHERE region = ?`,
-                    [reg]
+        // 0A. Multi-Project Workspace Management APIs
+        if (pathname === '/api/v1/projects' && method === 'GET') {
+            return sendJson(res, {
+                projects: projectCtx.projects,
+                active_project_id: activeProjectId,
+                active_project: activeProject
+            });
+        }
+
+        if (pathname === '/api/v1/projects' && method === 'POST') {
+            if (authUser.role !== 'Super Admin' && authUser.role !== 'Region Coordinator') {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to create a project.' }, 403);
+            }
+            try {
+                const b = await readJsonBody(req);
+                const name = String(b.name || '').trim();
+                if (!name) return sendJson(res, { error: 'Project / Contract Name is required.' }, 400);
+
+                let code = generateProjectCode(name, b.code);
+                const dup = await db.get('SELECT id FROM projects WHERE UPPER(code) = UPPER(?)', [code]);
+                if (dup) {
+                    code = `${code.slice(0, 8)}${Math.floor(10 + Math.random() * 89)}`;
+                }
+
+                const now = new Date().toISOString();
+                const ins = await db.run(
+                    `INSERT INTO projects (code, name, client_name, contract_no, cargo_type, description, status, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        code,
+                        name,
+                        String(b.client_name || 'Department of Education (DepEd)').trim(),
+                        String(b.contract_no || '').trim(),
+                        String(b.cargo_type || 'Educational Equipment').trim(),
+                        String(b.description || '').trim(),
+                        String(b.status || 'Active').trim(),
+                        now
+                    ]
                 );
+                const newId = ins.lastInsertRowid;
+                const created = await db.get('SELECT * FROM projects WHERE id = ?', [newId]);
+
+                const extraHeaders = {};
+                if (b.activate !== false) {
+                    if (authUser.session_token) {
+                        await db.run('UPDATE sessions SET active_project_id = ? WHERE token = ?', [newId, authUser.session_token]);
+                    }
+                    extraHeaders['Set-Cookie'] = `gke_project_id=${newId}; Path=/; SameSite=Lax; Max-Age=604800`;
+                }
+
+                return sendJson(res, { ok: true, project: { ...created, school_count: 0, region_count: 0, done_count: 0 } }, 201, extraHeaders);
+            } catch (err) {
+                return sendJson(res, { error: err.message }, 400);
+            }
+        }
+
+        if (pathname === '/api/v1/projects/switch' && method === 'POST') {
+            const b = await readJsonBody(req);
+            const targetId = Number(b.project_id);
+            const target = projectCtx.projects.find(p => Number(p.id) === targetId);
+            if (!target) return sendJson(res, { error: 'Project workspace not found or access denied.' }, 404);
+            if (authUser.session_token) {
+                await db.run('UPDATE sessions SET active_project_id = ? WHERE token = ?', [targetId, authUser.session_token]);
+            }
+            return sendJson(
+                res,
+                { ok: true, active_project_id: targetId, active_project: target },
+                200,
+                { 'Set-Cookie': `gke_project_id=${targetId}; Path=/; SameSite=Lax; Max-Age=604800` }
+            );
+        }
+
+        // 0B. Dynamic Regions & Divisions for Active Project (NO hardcoded regions)
+        if (pathname === '/api/v1/regions' && method === 'GET') {
+            const rows = await db.query(
+                `SELECT DISTINCT region, division
+                 FROM schools
+                 WHERE project_id = ? AND region IS NOT NULL AND region != ''
+                 ORDER BY region ASC, division ASC`,
+                [activeProjectId]
+            );
+            const regions = sortRegionNames(rows.map(r => r.region));
+            const divisionsByRegion = {};
+            const allDivisions = new Set();
+            for (const r of rows) {
+                if (!divisionsByRegion[r.region]) divisionsByRegion[r.region] = [];
+                if (r.division) {
+                    divisionsByRegion[r.region].push(r.division);
+                    allDivisions.add(r.division);
+                }
+            }
+            return sendJson(res, {
+                project_id: activeProjectId,
+                project: activeProject,
+                regions,
+                divisions: [...allDivisions].sort(),
+                divisions_by_region: divisionsByRegion
+            });
+        }
+
+        // 1. Multi-Region & Division Dashboard Analytics (100% Dynamic Regions scoped by project_id)
+        if (pathname === '/api/v1/dashboard/analytics' && method === 'GET') {
+            const rawRegParam = url.searchParams.get('region');
+            let reqReg = getEffectiveRegion(rawRegParam);
+
+            // Dynamically query all distinct regions present in this project
+            const distRows = await db.query(
+                `SELECT DISTINCT region, division
+                 FROM schools
+                 WHERE project_id = ? AND region IS NOT NULL AND region != ''`,
+                [activeProjectId]
+            );
+            const projectRegions = sortRegionNames(distRows.map(r => r.region));
+
+            // If Region Coordinator's locked region doesn't exist in this project, still respect filter safely
+            const filterBySingleRegion = Boolean(reqReg && reqReg !== 'All Regions' && reqReg !== 'NATIONWIDE' && projectRegions.includes(reqReg));
+            if (reqReg && reqReg !== 'All Regions' && reqReg !== 'NATIONWIDE' && !projectRegions.includes(reqReg) && authUser.role !== 'Region Coordinator') {
+                reqReg = 'All Regions';
+            }
+
+            const regAggRows = await db.query(
+                `SELECT region,
+                    COUNT(*) as total,
+                    SUM(CASE WHEN delivery_status IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END) as done,
+                    SUM(CASE WHEN delivery_status NOT IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END) as pending,
+                    COUNT(DISTINCT division) as divisions,
+                    SUM(total_cartons) as cartons
+                 FROM schools
+                 WHERE project_id = ? AND region IS NOT NULL AND region != ''
+                 GROUP BY region`,
+                [activeProjectId]
+            );
+            const regAggMap = new Map(regAggRows.map(r => [r.region, r]));
+            const regionalCards = projectRegions.map(reg => {
+                const agg = regAggMap.get(reg);
                 const total = Number(agg?.total || 0);
                 const done = Number(agg?.done || 0);
                 const pending = Number(agg?.pending || 0);
-                regionalCards.push({
+                return {
                     region: reg,
                     total,
                     done,
@@ -479,12 +736,11 @@ async function handleRequest(req, res) {
                     divisions: Number(agg?.divisions || 0),
                     cartons: Number(agg?.cartons || 0),
                     pct: total > 0 ? Math.round((done / total) * 10000) / 100 : 0
-                });
-            }
+                };
+            });
 
-            const filterBySingleRegion = reqReg && reqReg !== 'All Regions' && TARGET_REGIONS.includes(reqReg);
-            const whereClause = filterBySingleRegion ? 'WHERE region = ?' : 'WHERE in_target_region = 1';
-            const whereParams = filterBySingleRegion ? [reqReg] : [];
+            const whereClause = filterBySingleRegion ? 'WHERE project_id = ? AND region = ?' : 'WHERE project_id = ?';
+            const whereParams = filterBySingleRegion ? [activeProjectId, reqReg] : [activeProjectId];
 
             const divRows = await db.query(
                 `SELECT region, division,
@@ -525,16 +781,25 @@ async function handleRequest(req, res) {
                 whereParams
             );
 
-            const nw = await db.get('SELECT COUNT(*) as c FROM schools');
-            const podCnt = await db.get('SELECT COUNT(*) as c FROM pod_photos');
-            const chkCnt = await db.get('SELECT COUNT(*) as c FROM item_checklists');
+            const nw = await db.get('SELECT COUNT(*) as c FROM schools WHERE project_id = ?', [activeProjectId]);
+            const podCnt = await db.get(
+                `SELECT COUNT(*) as c FROM pod_photos p
+                 LEFT JOIN deliveries d ON d.id = p.delivery_id
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 WHERE COALESCE(s.project_id, p.project_id, 1) = ?`,
+                [activeProjectId]
+            );
+            const chkCnt = await db.get('SELECT COUNT(*) as c FROM item_checklists WHERE project_id = ?', [activeProjectId]);
 
             const actTotal = Number(lotRow?.total || 0);
             const actDone = Number(lotRow?.done || 0);
             return sendJson(res, {
+                project: activeProject,
+                regions: projectRegions,
                 selectedRegion: reqReg,
                 summary: {
                     nationwideTotal: Number(nw?.c || 0),
+                    regionCount: projectRegions.length,
                     podPhotoCount: Number(podCnt?.c || 0),
                     checklistCount: Number(chkCnt?.c || 0)
                 },
@@ -555,13 +820,16 @@ async function handleRequest(req, res) {
             });
         }
 
-        // 2. Item Checklists
+        // 2. Item Checklists (Scoped to Active Project)
         if (pathname === '/api/v1/item-checklists' && method === 'GET') {
-            const items = await db.query('SELECT * FROM item_checklists ORDER BY lot_no, source_sheet, id');
-            return sendJson(res, { items });
+            const items = await db.query(
+                'SELECT * FROM item_checklists WHERE project_id = ? ORDER BY lot_no, source_sheet, id',
+                [activeProjectId]
+            );
+            return sendJson(res, { items, project_id: activeProjectId });
         }
 
-        // 3. Schools Search / List (Paginated across 9,734 schools with Remarks, Authorization & Photo Counts)
+        // 3. Schools Search / List (Scoped to Active Project + Dynamic Regions & Divisions)
         if (pathname === '/api/v1/schools' && method === 'GET') {
             const q = (url.searchParams.get('q') || '').trim();
             const rawReg = url.searchParams.get('region') || 'All Regions';
@@ -574,16 +842,14 @@ async function handleRequest(req, res) {
             const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 30)));
             const offset = (page - 1) * limit;
 
-            const conditions = [];
-            const params = [];
+            const conditions = ['project_id = ?'];
+            const params = [activeProjectId];
 
             const effectiveReg = authUser.role === 'Region Coordinator' && authUser.assigned_region && authUser.assigned_region !== 'All Regions'
                 ? authUser.assigned_region
                 : rawReg;
 
-            if (effectiveReg === 'All Regions') {
-                conditions.push('in_target_region = 1');
-            } else if (effectiveReg !== 'NATIONWIDE') {
+            if (effectiveReg && effectiveReg !== 'All Regions' && effectiveReg !== 'NATIONWIDE') {
                 conditions.push('region = ?');
                 params.push(effectiveReg);
             }
@@ -624,12 +890,12 @@ async function handleRequest(req, res) {
                 params.push(like, like, like, like, like, like, like);
             }
 
-            const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+            const where = 'WHERE ' + conditions.join(' AND ');
             const countRow = await db.get(`SELECT COUNT(*) as c FROM schools ${where}`, params);
 
             const orderSql = sortMode === 'photos_first'
-                ? `ORDER BY (CASE WHEN EXISTS (SELECT 1 FROM deliveries d JOIN pod_photos p ON p.delivery_id = d.id WHERE d.school_id = schools.id) THEN 1 ELSE 0 END) DESC, in_target_region DESC, CASE WHEN delivery_status IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END DESC, pin_verified DESC, id ASC`
-                : `ORDER BY in_target_region DESC, pin_verified DESC, CASE WHEN COALESCE("authorization",'') != '' THEN 1 ELSE 0 END DESC, id ASC`;
+                ? `ORDER BY (CASE WHEN EXISTS (SELECT 1 FROM deliveries d JOIN pod_photos p ON p.delivery_id = d.id WHERE d.school_id = schools.id) THEN 1 ELSE 0 END) DESC, CASE WHEN delivery_status IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END DESC, pin_verified DESC, id ASC`
+                : `ORDER BY pin_verified DESC, CASE WHEN COALESCE("authorization",'') != '' THEN 1 ELSE 0 END DESC, id ASC`;
 
             const rawSchools = await db.query(
                 `SELECT * FROM schools ${where} ${orderSql} LIMIT ? OFFSET ?`,
@@ -663,6 +929,8 @@ async function handleRequest(req, res) {
                 const pm = photoMap.get(Number(s.id));
                 return {
                     ...s,
+                    project_code: activeProject.code,
+                    project_name: activeProject.name,
                     remarks: s.remarks || '',
                     authorization: s.authorization || '',
                     latest_delivery_id: pm ? Number(pm.latest_delivery_id || 0) : null,
@@ -674,19 +942,31 @@ async function handleRequest(req, res) {
                 };
             });
 
-            // Fetch distinct divisions for active region filter
-            let divWhere = '';
-            const divParams = [];
-            if (effectiveReg === 'All Regions') {
-                divWhere = 'WHERE in_target_region = 1';
-            } else if (effectiveReg !== 'NATIONWIDE') {
-                divWhere = 'WHERE region = ?';
+            // Fetch dynamic distinct regions & divisions for active project
+            const regRows = await db.query(
+                `SELECT DISTINCT region FROM schools WHERE project_id = ? AND region IS NOT NULL AND region != ''`,
+                [activeProjectId]
+            );
+            const regions = sortRegionNames(regRows.map(r => r.region));
+
+            let divWhere = 'WHERE project_id = ?';
+            const divParams = [activeProjectId];
+            if (effectiveReg && effectiveReg !== 'All Regions' && effectiveReg !== 'NATIONWIDE') {
+                divWhere = 'WHERE project_id = ? AND region = ?';
                 divParams.push(effectiveReg);
             }
             const divRows = await db.query(`SELECT DISTINCT division FROM schools ${divWhere} ORDER BY division ASC`, divParams);
             const divisions = divRows.map(d => d.division).filter(Boolean);
 
-            return sendJson(res, { schools, total: Number(countRow?.c || 0), page, limit, divisions });
+            return sendJson(res, {
+                project: activeProject,
+                schools,
+                total: Number(countRow?.c || 0),
+                page,
+                limit,
+                regions,
+                divisions
+            });
         }
 
         // 4. Pin-Drop Editor: Save Updated School Coordinates
@@ -741,26 +1021,47 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true, school: updated });
         }
 
-        // 6. Active Route & Stops (for Route Planner & Driver PWA — supports ?driver_id=)
+        // 6. Active Route & Stops (for Route Planner & Driver PWA — joins Project badges on every stop!)
         if (pathname === '/api/v1/routes/active' && method === 'GET') {
             const reqDriverId = url.searchParams.get('driver_id');
+            const isDriverCaller = isDriverRole(authUser.role) || Boolean(reqDriverId);
+            const targetDrvId = reqDriverId ? Number(reqDriverId) : (isDriverRole(authUser.role) ? authUser.id : null);
+
             let route = null;
-            if (reqDriverId) {
-                route = await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [Number(reqDriverId)]);
-            }
-            if (!route) {
-                route = await db.get('SELECT * FROM routes ORDER BY id DESC LIMIT 1');
-            }
             let stops = [];
-            if (route) {
-                stops = await db.query(
-                    `SELECT s.*, s.id as school_db_id, rs.stop_order, rs.status as stop_status
-                     FROM route_stops rs
-                     JOIN schools s ON s.id = rs.school_id
-                     WHERE rs.route_id = ?
-                     ORDER BY rs.stop_order ASC`,
-                    [route.id]
-                );
+
+            if (isDriverCaller && targetDrvId) {
+                // Driver PWA: show all stops from driver's active routes (supports mixed-contract routes!)
+                route = await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [targetDrvId]);
+                if (route) {
+                    stops = await db.query(
+                        `SELECT s.*, s.id as school_db_id, rs.stop_order, rs.status as stop_status,
+                                p.code as project_code, p.name as project_name, p.contract_no as project_contract_no,
+                                p.cargo_type as project_cargo_type, p.client_name as project_client
+                         FROM route_stops rs
+                         JOIN schools s ON s.id = rs.school_id
+                         LEFT JOIN projects p ON p.id = s.project_id
+                         WHERE rs.route_id = ?
+                         ORDER BY rs.stop_order ASC`,
+                        [route.id]
+                    );
+                }
+            } else {
+                // Admin / Route Planner: scoped to activeProjectId
+                route = await db.get('SELECT * FROM routes WHERE project_id = ? ORDER BY id DESC LIMIT 1', [activeProjectId]);
+                if (route) {
+                    stops = await db.query(
+                        `SELECT s.*, s.id as school_db_id, rs.stop_order, rs.status as stop_status,
+                                p.code as project_code, p.name as project_name, p.contract_no as project_contract_no,
+                                p.cargo_type as project_cargo_type, p.client_name as project_client
+                         FROM route_stops rs
+                         JOIN schools s ON s.id = rs.school_id
+                         LEFT JOIN projects p ON p.id = s.project_id
+                         WHERE rs.route_id = ? AND s.project_id = ?
+                         ORDER BY rs.stop_order ASC`,
+                        [route.id, activeProjectId]
+                    );
+                }
             }
             const coord = await db.get(
                 "SELECT name, email, phone, assigned_region FROM users WHERE role = 'Region Coordinator' AND assigned_region = ? LIMIT 1",
@@ -770,13 +1071,14 @@ async function handleRequest(req, res) {
             return sendJson(res, {
                 route,
                 stops,
+                project: activeProject,
                 coordinator: coord || { name: 'Steph (Region XII Coordinator)', phone: '0917-339-1108', assigned_region: 'Region XII' }
             });
         }
 
         if (pathname === '/api/v1/routes' && method === 'GET') {
-            const routes = await db.query('SELECT * FROM routes ORDER BY id DESC');
-            return sendJson(res, { routes });
+            const routes = await db.query('SELECT * FROM routes WHERE project_id = ? ORDER BY id DESC', [activeProjectId]);
+            return sendJson(res, { routes, project_id: activeProjectId });
         }
 
         if (pathname === '/api/v1/routes/dispatch' && method === 'POST') {
@@ -788,16 +1090,16 @@ async function handleRequest(req, res) {
             const targetDriverId = Number(body.driver_id) || authUser.id;
             const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
             const r = await db.run(
-                `INSERT INTO routes (name, region, driver_id, truck_plate, status, total_distance_km, estimated_hours, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [body.name || 'Dispatched Multi-Stop Route', body.region || 'Region XII', targetDriverId, body.truck_plate || 'LAU 3764', 'Active', Number(body.total_distance_km || 0), 2.0, now]
+                `INSERT INTO routes (project_id, name, region, driver_id, truck_plate, status, total_distance_km, estimated_hours, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [activeProjectId, body.name || `${activeProject.code} Multi-Stop Route`, body.region || 'All Regions', targetDriverId, body.truck_plate || 'LAU 3764', 'Active', Number(body.total_distance_km || 0), 2.0, now]
             );
             const routeId = r.lastInsertRowid;
             for (let i = 0; i < stopIds.length; i++) {
                 const st = stopStatuses[i] || (i === 0 ? 'In-Transit' : 'Pending');
                 await db.run('INSERT INTO route_stops (route_id, school_id, stop_order, status) VALUES (?, ?, ?, ?)', [routeId, Number(stopIds[i]), i + 1, st]);
             }
-            return sendJson(res, { ok: true, route_id: routeId });
+            return sendJson(res, { ok: true, route_id: routeId, project_id: activeProjectId });
         }
 
         // 6B. Fleet Vehicles CRUD (/api/v1/vehicles)
@@ -983,15 +1285,15 @@ async function handleRequest(req, res) {
             }
         }
 
-        // Helper: get or create driver's active route
+        // Helper: get or create driver's active route (preserving mixed-contract or project-specific routes)
         const getOrCreateDriverRoute = async (driver) => {
             let route = await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [driver.id]);
             if (!route) {
                 const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
                 const r = await db.run(
-                    `INSERT INTO routes (name, region, driver_id, truck_plate, status, total_distance_km, estimated_hours, created_at)
-                     VALUES (?, ?, ?, ?, 'Active', 0, 0, ?)`,
-                    [`${driver.name} — ${driver.assigned_region || 'DepEd'} Route`, driver.assigned_region || 'Region XII', driver.id, driver.truck_plate || 'Unassigned', now]
+                    `INSERT INTO routes (project_id, name, region, driver_id, truck_plate, status, total_distance_km, estimated_hours, created_at)
+                     VALUES (?, ?, ?, ?, ?, 'Active', 0, 0, ?)`,
+                    [activeProjectId, `${driver.name} — ${activeProject.code} Route`, driver.assigned_region || 'All Regions', driver.id, driver.truck_plate || 'Unassigned', now]
                 );
                 route = await db.get('SELECT * FROM routes WHERE id = ?', [r.lastInsertRowid]);
             }
@@ -1001,22 +1303,35 @@ async function handleRequest(req, res) {
         const drvShipMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/shipments$/);
         if (drvShipMatch && method === 'GET') {
             const drvId = Number(drvShipMatch[1]);
+            const scopeProject = url.searchParams.get('project_scope') === '1';
             const drv = sanitizeUser(await db.get('SELECT * FROM users WHERE id = ?', [drvId]));
             if (!drv) return sendJson(res, { error: 'Driver not found.' }, 404);
-            const route = await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId]);
+            const route = scopeProject
+                ? await db.get('SELECT * FROM routes WHERE driver_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [drvId, activeProjectId])
+                : await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId]);
             let stops = [];
             if (route) {
                 stops = await db.query(
-                    `SELECT s.*, s.id as school_db_id, rs.id as route_stop_id, rs.stop_order, rs.status as stop_status
+                    `SELECT s.*, s.id as school_db_id, rs.id as route_stop_id, rs.stop_order, rs.status as stop_status,
+                            p.code as project_code, p.name as project_name, p.contract_no as project_contract_no,
+                            p.cargo_type as project_cargo_type, p.client_name as project_client
                      FROM route_stops rs
                      JOIN schools s ON s.id = rs.school_id
-                     WHERE rs.route_id = ?
+                     LEFT JOIN projects p ON p.id = s.project_id
+                     WHERE rs.route_id = ? ${scopeProject ? 'AND s.project_id = ?' : ''}
                      ORDER BY rs.stop_order ASC`,
-                    [route.id]
+                    scopeProject ? [route.id, activeProjectId] : [route.id]
                 );
             }
-            const shipments = await db.query('SELECT * FROM shipments WHERE driver_id = ? OR LOWER(driver_name) = LOWER(?) ORDER BY id DESC', [drvId, drv.name]);
-            return sendJson(res, { driver: drv, route, stops, shipments });
+            const shipments = await db.query(
+                `SELECT sh.*, p.code as project_code, p.name as project_name
+                 FROM shipments sh
+                 LEFT JOIN projects p ON p.id = sh.project_id
+                 WHERE (sh.driver_id = ? OR LOWER(sh.driver_name) = LOWER(?))
+                 ORDER BY sh.id DESC`,
+                [drvId, drv.name]
+            );
+            return sendJson(res, { driver: drv, route, stops, shipments, project: activeProject });
         }
 
         const drvAssignMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/assign-schools$/);
@@ -1075,18 +1390,29 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true });
         }
 
-        // 6E. Shipments CRUD (/api/v1/shipments)
+        // 6E. Shipments CRUD (/api/v1/shipments — Scoped to Active Project)
         if (pathname === '/api/v1/shipments' && method === 'GET') {
             const driverIdParam = url.searchParams.get('driver_id');
             let rows;
             if (driverIdParam) {
                 const drv = await db.get('SELECT id, name FROM users WHERE id = ?', [Number(driverIdParam)]);
                 rows = await db.query(
-                    'SELECT * FROM shipments WHERE driver_id = ? OR LOWER(driver_name) = LOWER(?) ORDER BY id DESC',
-                    [Number(driverIdParam), drv?.name || '']
+                    `SELECT sh.*, p.code as project_code, p.name as project_name
+                     FROM shipments sh
+                     LEFT JOIN projects p ON p.id = sh.project_id
+                     WHERE sh.project_id = ? AND (sh.driver_id = ? OR LOWER(sh.driver_name) = LOWER(?))
+                     ORDER BY sh.id DESC`,
+                    [activeProjectId, Number(driverIdParam), drv?.name || '']
                 );
             } else {
-                rows = await db.query('SELECT * FROM shipments ORDER BY id DESC');
+                rows = await db.query(
+                    `SELECT sh.*, p.code as project_code, p.name as project_name
+                     FROM shipments sh
+                     LEFT JOIN projects p ON p.id = sh.project_id
+                     WHERE sh.project_id = ?
+                     ORDER BY sh.id DESC`,
+                    [activeProjectId]
+                );
             }
             const shipments = [];
             for (const s of rows) {
@@ -1097,7 +1423,7 @@ async function handleRequest(req, res) {
                     total_cartons: Number(cnt?.ctns || s.total_cartons || 0)
                 });
             }
-            return sendJson(res, { shipments });
+            return sendJson(res, { shipments, project: activeProject });
         }
 
         if (pathname === '/api/v1/shipments' && method === 'POST') {
@@ -1122,24 +1448,25 @@ async function handleRequest(req, res) {
 
             try {
                 const ins = await db.run(
-                    `INSERT INTO shipments (tracking_number, batch_number, contract_no, lot_no, supplier_consignor, driver_id, driver_name, vehicle_id, vehicle_plate, region, origin_hub, status, dispatch_date, estimated_completion, total_cartons, remarks)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'In-Transit', ?, ?, ?, ?)`,
+                    `INSERT INTO shipments (project_id, tracking_number, batch_number, contract_no, lot_no, supplier_consignor, driver_id, driver_name, vehicle_id, vehicle_plate, region, origin_hub, status, dispatch_date, estimated_completion, total_cartons, remarks)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'In-Transit', ?, ?, ?, ?)`,
                     [
+                        activeProjectId,
                         String(b.tracking_number).trim(),
-                        String(b.batch_number || 'DEPED-BATCH-NEW').trim(),
-                        b.contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
-                        b.lot_no || 'LOT NO. 2, 9 & 11',
-                        "METRO MOBILIA CORPORATION'S",
+                        String(b.batch_number || `${activeProject.code}-BATCH-NEW`).trim(),
+                        b.contract_no || activeProject.contract_no || 'GKE-CONTRACT',
+                        b.lot_no || activeProject.cargo_type || 'LOT NO. 2, 9 & 11',
+                        b.supplier_consignor || activeProject.client_name || "METRO MOBILIA CORPORATION'S",
                         drv.id,
                         drv.name,
                         veh.id,
                         `${veh.plate_number} (${veh.truck_code})`,
-                        b.region || drv.assigned_region || 'Region XII',
+                        b.region || drv.assigned_region || 'All Regions',
                         b.origin_hub || 'GKE Cebu Central Logistics Hub',
                         b.dispatch_date || new Date().toISOString().slice(0, 10),
                         b.estimated_completion || new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
                         totalCtns,
-                        b.remarks || `${schoolsList.length} DepEd schools assigned`
+                        b.remarks || `${schoolsList.length} ${activeProject.code} school(s) assigned`
                     ]
                 );
                 const shipId = ins.lastInsertRowid;
@@ -1154,9 +1481,9 @@ async function handleRequest(req, res) {
                     for (let i = 0; i < schoolsList.length; i++) {
                         const sc = schoolsList[i];
                         await db.run(
-                            `INSERT INTO deliveries (shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details)
-                             VALUES (?, ?, ?, ?, ?, 'In-Transit', ?, ?, ?, ?, 'Assigned via New Shipment')`,
-                            [shipId, drv.id, sc.id, i + 1, `${sc.lot_no || 'Lot 2, 9 & 11'} (${sc.total_cartons || 27} ctns)`, sc.contact_person || 'Property Custodian', sc.contact_position || 'Property Custodian', sc.contact_number || '', Number(sc.total_cartons || 27)]
+                            `INSERT INTO deliveries (project_id, shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details)
+                             VALUES (?, ?, ?, ?, ?, ?, 'In-Transit', ?, ?, ?, ?, 'Assigned via New Shipment')`,
+                            [sc.project_id || activeProjectId, shipId, drv.id, sc.id, i + 1, `${sc.lot_no || activeProject.cargo_type || 'Cargo'} (${sc.total_cartons || 27} ctns)`, sc.contact_person || 'Property Custodian', sc.contact_position || 'Property Custodian', sc.contact_number || '', Number(sc.total_cartons || 27)]
                         );
                         if (!existingSet.has(sc.id)) {
                             await db.run('INSERT INTO route_stops (route_id, school_id, stop_order, status) VALUES (?, ?, ?, ?)', [route.id, sc.id, nextOrder++, i === 0 ? 'In-Transit' : 'Pending']);
@@ -1194,10 +1521,12 @@ async function handleRequest(req, res) {
         // 8. Driver PWA Stop Completion & Receiver Info + Photo Upload Sync
         if (pathname === '/api/v1/driver/sync' && method === 'POST') {
             const body = await readJsonBody(req);
-            const school = await db.get('SELECT * FROM schools WHERE school_id = ?', [String(body.school_id || '')])
-                || (body.school_db_id ? await db.get('SELECT * FROM schools WHERE id = ?', [Number(body.school_db_id)]) : null);
+            const school = (body.school_db_id ? await db.get('SELECT * FROM schools WHERE id = ?', [Number(body.school_db_id)]) : null)
+                || await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, String(body.school_id || '')])
+                || await db.get('SELECT * FROM schools WHERE school_id = ?', [String(body.school_id || '')]);
             if (!school) return sendJson(res, { error: 'School not found' }, 404);
 
+            const schoolProjectId = Number(school.project_id || activeProjectId || 1);
             const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
             const dateReceived = String(body.date_received || school.date_received || now.slice(0, 10));
             const recName = String(body.recipient_name || school.received_by || school.contact_person || 'Property Custodian').trim();
@@ -1222,16 +1551,16 @@ async function handleRequest(req, res) {
             let deliveryId;
             if (!del) {
                 const ins = await db.run(
-                    `INSERT INTO deliveries (shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, arrived_at, delivered_at, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details)
-                     VALUES (1, ?, ?, 1, ?, 'Delivered', ?, ?, ?, ?, ?, ?, 'Synced from Driver PWA')`,
-                    [authUser.id, school.id, `${school.lot_no || 'Lot 2, 9 & 11'} (${school.total_cartons || 27} cartons)`, now, now, recName, recPos, recPhone, Number(body.total_cartons || school.total_cartons || 27)]
+                    `INSERT INTO deliveries (project_id, shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, arrived_at, delivered_at, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details)
+                     VALUES (?, 1, ?, ?, 1, ?, 'Delivered', ?, ?, ?, ?, ?, ?, 'Synced from Driver PWA')`,
+                    [schoolProjectId, authUser.id, school.id, `${school.lot_no || 'Cargo'} (${school.total_cartons || 27} cartons)`, now, now, recName, recPos, recPhone, Number(body.total_cartons || school.total_cartons || 27)]
                 );
                 deliveryId = ins.lastInsertRowid;
             } else {
                 deliveryId = del.id;
                 await db.run(
-                    `UPDATE deliveries SET delivery_status = 'Delivered', delivered_at = ?, recipient_name = ?, recipient_designation = ?, recipient_contact = ? WHERE id = ?`,
-                    [now, recName, recPos, recPhone, deliveryId]
+                    `UPDATE deliveries SET project_id = ?, delivery_status = 'Delivered', delivered_at = ?, recipient_name = ?, recipient_designation = ?, recipient_contact = ? WHERE id = ?`,
+                    [schoolProjectId, now, recName, recPos, recPhone, deliveryId]
                 );
             }
 
@@ -1249,12 +1578,12 @@ async function handleRequest(req, res) {
 
                     const existingPhoto = await db.get('SELECT id FROM pod_photos WHERE delivery_id = ? AND slot_code = ?', [deliveryId, p.code]);
                     if (existingPhoto) {
-                        await db.run("UPDATE pod_photos SET watermarked_path = ?, captured_at = ?, audit_status = 'Pending', rejection_reason = NULL WHERE id = ?", [webPath, now, existingPhoto.id]);
+                        await db.run("UPDATE pod_photos SET project_id = ?, watermarked_path = ?, captured_at = ?, audit_status = 'Pending', rejection_reason = NULL WHERE id = ?", [schoolProjectId, webPath, now, existingPhoto.id]);
                     } else {
                         await db.run(
-                            `INSERT INTO pod_photos (delivery_id, section, slot_code, slot_label, watermarked_path, capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Pending')`,
-                            [deliveryId, section, p.code, p.label || p.code, webPath, school.latitude, school.longitude, school.altitude_m || 0, now]
+                            `INSERT INTO pod_photos (project_id, delivery_id, section, slot_code, slot_label, watermarked_path, capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Pending')`,
+                            [schoolProjectId, deliveryId, section, p.code, p.label || p.code, webPath, school.latitude, school.longitude, school.altitude_m || 0, now]
                         );
                     }
                 }
@@ -1263,21 +1592,31 @@ async function handleRequest(req, res) {
             await savePhotos(body.delivery_photos, 'delivery');
             await savePhotos(body.id_photos, 'signatory_id');
 
-            return sendJson(res, { ok: true, delivery_id: deliveryId, receiver: { name: recName, position: recPos, contact: recPhone, date_received: dateReceived } });
+            return sendJson(res, { ok: true, delivery_id: deliveryId, project_id: schoolProjectId, receiver: { name: recName, position: recPos, contact: recPhone, date_received: dateReceived } });
         }
 
-        // 9. POD Audit Desk Data (List + Single-School Inspection + Approve/Reject)
+        // 9. POD Audit Desk Data (Scoped to Active Project)
         if (pathname === '/api/v1/pod-audit' && method === 'GET') {
             const delRows = await db.query(
                 `SELECT d.*, s.school_id as school_code, s.school_name, s.region, s.division, s.municipality, s.contract_no, s.lot_no,
                         s.latitude, s.longitude, s.altitude_m, s.lot2_carton, s.lot9_carton, s.lot11_carton, s.total_cartons as school_total_cartons,
-                        s.received_by, s.received_position, s.received_contact, s.date_received, s.remarks, s."authorization"
+                        s.received_by, s.received_position, s.received_contact, s.date_received, s.remarks, s."authorization",
+                        pr.code as project_code, pr.name as project_name
                  FROM deliveries d
                  JOIN schools s ON s.id = d.school_id
-                 WHERE EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = d.id)
-                 ORDER BY d.id DESC LIMIT 50`
+                 LEFT JOIN projects pr ON pr.id = s.project_id
+                 WHERE s.project_id = ? AND EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = d.id)
+                 ORDER BY d.id DESC LIMIT 50`,
+                [activeProjectId]
             );
-            const allPhotos = await db.query('SELECT * FROM pod_photos ORDER BY slot_code ASC');
+            const allPhotos = await db.query(
+                `SELECT p.* FROM pod_photos p
+                 LEFT JOIN deliveries d ON d.id = p.delivery_id
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 WHERE COALESCE(s.project_id, p.project_id, 1) = ?
+                 ORDER BY p.slot_code ASC`,
+                [activeProjectId]
+            );
             const deliveries = delRows.map(d => {
                 const schoolCtx = { ...d, school_id: d.school_code, total_cartons: d.total_cartons || d.school_total_cartons };
                 return {
@@ -1297,16 +1636,18 @@ async function handleRequest(req, res) {
                 rejected: allPhotos.filter(p => p.audit_status === 'Rejected').length,
                 schools_with_photos: deliveries.length
             };
-            return sendJson(res, { deliveries, stats });
+            return sendJson(res, { deliveries, stats, project: activeProject });
         }
 
         const podSchoolMatch = pathname.match(/^\/api\/v1\/pod-audit\/school\/([^/]+)$/);
         if (podSchoolMatch && method === 'GET') {
             const key = decodeURIComponent(podSchoolMatch[1]);
-            const school = await db.get('SELECT * FROM schools WHERE school_id = ?', [key])
-                || (/^\d+$/.test(key) ? await db.get('SELECT * FROM schools WHERE id = ?', [Number(key)]) : null);
+            const school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, key])
+                || (/^\d+$/.test(key) ? await db.get('SELECT * FROM schools WHERE id = ?', [Number(key)]) : null)
+                || await db.get('SELECT * FROM schools WHERE school_id = ?', [key]);
             if (!school) return sendJson(res, { error: 'School not found.' }, 404);
 
+            const schoolProject = await db.get('SELECT * FROM projects WHERE id = ?', [school.project_id || activeProjectId]);
             let del = await db.get('SELECT * FROM deliveries WHERE school_id = ? ORDER BY id DESC LIMIT 1', [school.id]);
             let photos = del
                 ? await db.query('SELECT * FROM pod_photos WHERE delivery_id = ? ORDER BY slot_code ASC', [del.id])
@@ -1314,7 +1655,8 @@ async function handleRequest(req, res) {
             const resolvedPhotos = photos.map(p => resolvePodPhoto(p, school, del));
 
             return sendJson(res, {
-                school,
+                project: schoolProject || activeProject,
+                school: { ...school, project_code: schoolProject?.code || activeProject.code, project_name: schoolProject?.name || activeProject.name },
                 delivery: del || {
                     id: null,
                     school_id: school.id,
@@ -1323,7 +1665,7 @@ async function handleRequest(req, res) {
                     region: school.region,
                     division: school.division,
                     municipality: school.municipality,
-                    contract_no: school.contract_no,
+                    contract_no: school.contract_no || schoolProject?.contract_no || '',
                     lot_no: school.lot_no,
                     delivery_status: school.delivery_status,
                     recipient_name: school.received_by || school.contact_person || '',
@@ -1379,13 +1721,15 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true, audit_status: newAuditStatus, rejection_reason: reason });
         }
 
-        // 10. Excel (.xlsx) Import & Export
+        // 10. Excel (.xlsx) Import & Export (Scoped to Active Project)
         if (pathname === '/api/v1/excel/import' && method === 'POST') {
             try {
                 const rawBuf = await readRawBody(req, 35 * 1024 * 1024);
                 if (!rawBuf.length) return sendJson(res, { error: 'Empty file uploaded.' }, 400);
-                const result = await importWorkbookBuffer(rawBuf);
-                return sendJson(res, { ok: true, ...result });
+                const targetPid = Number(url.searchParams.get('project_id') || activeProjectId);
+                const targetProj = await db.get('SELECT * FROM projects WHERE id = ?', [targetPid]) || activeProject;
+                const result = await importWorkbookBuffer(rawBuf, targetProj.id, targetProj);
+                return sendJson(res, { ok: true, project: targetProj, ...result });
             } catch (err) {
                 return sendJson(res, { error: 'Excel parsing failed: ' + err.message }, 400);
             }
@@ -1394,11 +1738,12 @@ async function handleRequest(req, res) {
         if (pathname === '/api/v1/excel/export' && method === 'GET') {
             try {
                 const reqReg = getEffectiveRegion(url.searchParams.get('region'));
-                const regionArg = reqReg && reqReg !== 'All Regions' ? reqReg : null;
-                const xlsxBuf = await exportUpdatedWorkbookBuffer(regionArg);
+                const regionArg = reqReg && reqReg !== 'All Regions' && reqReg !== 'NATIONWIDE' ? reqReg : null;
+                const xlsxBuf = await exportUpdatedWorkbookBuffer(activeProjectId, regionArg);
                 const stamp = new Date().toISOString().slice(0, 10);
+                const projSlug = String(activeProject.code || 'PROJECT').replace(/[^A-Za-z0-9_-]+/g, '_');
                 const suffix = regionArg ? '_' + regionArg.replace(/\s+/g, '_') : '_All_Regions';
-                const filename = `GKE_DepEd_Updated_Status${suffix}_${stamp}.xlsx`;
+                const filename = `GKE_${projSlug}_Updated_Status${suffix}_${stamp}.xlsx`;
                 res.writeHead(200, {
                     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                     'Content-Disposition': `attachment; filename="${filename}"`,
@@ -1420,7 +1765,13 @@ async function handleRequest(req, res) {
 
             // Users CRUD
             if (pathname === '/api/v1/admin/users' && method === 'GET') {
-                const rows = await db.query('SELECT id, name, email, role, assigned_region, phone, license_no, truck_plate, status, last_login_at, created_at FROM users ORDER BY id ASC');
+                const rows = await db.query(
+                    `SELECT u.id, u.name, u.email, u.role, u.project_id, u.allowed_projects, u.assigned_region, u.phone, u.license_no, u.truck_plate, u.status, u.last_login_at, u.created_at,
+                            p.code as project_code, p.name as project_name
+                     FROM users u
+                     LEFT JOIN projects p ON p.id = u.project_id
+                     ORDER BY u.id ASC`
+                );
                 return sendJson(res, { users: rows });
             }
 
@@ -1429,9 +1780,22 @@ async function handleRequest(req, res) {
                 if (!b.name || !b.email || !b.password) return sendJson(res, { error: 'Name, email, and password are required.' }, 400);
                 try {
                     const r = await db.run(
-                        `INSERT INTO users (name, email, password_hash, role, assigned_region, phone, license_no, truck_plate, status, created_at)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                        [b.name, b.email.trim().toLowerCase(), hashPassword(b.password), b.role || 'Field Driver', b.assigned_region || 'All Regions', b.phone || '', b.license_no || '', b.truck_plate || '', b.status || 'Active', new Date().toISOString()]
+                        `INSERT INTO users (name, email, password_hash, role, project_id, allowed_projects, assigned_region, phone, license_no, truck_plate, status, created_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [
+                            b.name,
+                            b.email.trim().toLowerCase(),
+                            hashPassword(b.password),
+                            b.role || 'Field Driver',
+                            Number(b.project_id || activeProjectId || 1),
+                            b.allowed_projects || 'ALL',
+                            b.assigned_region || 'All Regions',
+                            b.phone || '',
+                            b.license_no || '',
+                            b.truck_plate || '',
+                            b.status || 'Active',
+                            new Date().toISOString()
+                        ]
                     );
                     return sendJson(res, { ok: true, id: r.lastInsertRowid }, 201);
                 } catch (err) {
@@ -1453,8 +1817,19 @@ async function handleRequest(req, res) {
                 const uid = Number(userIdMatch[1]);
                 const b = await readJsonBody(req);
                 await db.run(
-                    `UPDATE users SET name = ?, email = ?, role = ?, assigned_region = ?, phone = ?, truck_plate = ?, status = ? WHERE id = ?`,
-                    [b.name, b.email, b.role, b.assigned_region || 'All Regions', b.phone || '', b.truck_plate || '', b.status || 'Active', uid]
+                    `UPDATE users SET name = ?, email = ?, role = ?, project_id = ?, allowed_projects = ?, assigned_region = ?, phone = ?, truck_plate = ?, status = ? WHERE id = ?`,
+                    [
+                        b.name,
+                        b.email,
+                        b.role,
+                        Number(b.project_id || 1),
+                        b.allowed_projects || 'ALL',
+                        b.assigned_region || 'All Regions',
+                        b.phone || '',
+                        b.truck_plate || '',
+                        b.status || 'Active',
+                        uid
+                    ]
                 );
                 return sendJson(res, { ok: true });
             }
@@ -1544,7 +1919,7 @@ async function handleRequest(req, res) {
     }
 
     // ---------------------------------------------------------------------
-    // Protected Web Pages (RBAC Enforcement)
+    // Protected Web Pages (RBAC Enforcement + Active Project Context)
     // ---------------------------------------------------------------------
     if (!authUser) {
         if (pathname === '/driver/pwa' || pathname.startsWith('/driver/')) {
@@ -1554,9 +1929,11 @@ async function handleRequest(req, res) {
         return redirect(res, `/login?next=${nextUrl}`);
     }
 
+    const pageProjectCtx = await resolveActiveProject(req, url, authUser);
+
     // Driver PWA Route
     if (pathname === '/driver/pwa') {
-        return sendHtml(res, renderView('driver/pwa.blade.php', {}, authUser));
+        return sendHtml(res, renderView('driver/pwa.blade.php', {}, authUser, pageProjectCtx));
     }
 
     // Auto-redirect Field Drivers away from Admin Web Portal to /driver/pwa
@@ -1566,7 +1943,7 @@ async function handleRequest(req, res) {
 
     // School-First PDF Collage Master List (/reports/pdf-collage)
     if (pathname === '/reports/pdf-collage' || pathname === '/reports/pdf-collage/') {
-        return sendHtml(res, renderView('reports/pdf-collage-list.blade.php', {}, authUser));
+        return sendHtml(res, renderView('reports/pdf-collage-list.blade.php', {}, authUser, pageProjectCtx));
     }
 
     // Super Admin Users & DB Screen
@@ -1574,43 +1951,43 @@ async function handleRequest(req, res) {
         if (authUser.role !== 'Super Admin') {
             return redirect(res, '/dashboard');
         }
-        return sendHtml(res, renderView('admin/users.blade.php', {}, authUser));
+        return sendHtml(res, renderView('admin/users.blade.php', {}, authUser, pageProjectCtx));
     }
 
     // Standard Admin Portal Views
     if (pathname === '/' || pathname === '/dashboard') {
-        return sendHtml(res, renderView('dashboard/index.blade.php', {}, authUser));
+        return sendHtml(res, renderView('dashboard/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/routes' || pathname.startsWith('/routes/')) {
-        return sendHtml(res, renderView('routes/index.blade.php', {}, authUser));
+        return sendHtml(res, renderView('routes/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/tracking' || pathname.startsWith('/tracking/')) {
-        return sendHtml(res, renderView('tracking/index.blade.php', {}, authUser));
+        return sendHtml(res, renderView('tracking/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/shipments' || pathname.startsWith('/shipments/')) {
-        return sendHtml(res, renderView('shipments/index.blade.php', {}, authUser));
+        return sendHtml(res, renderView('shipments/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/schools' || pathname.startsWith('/schools/')) {
-        return sendHtml(res, renderView('schools/index.blade.php', {}, authUser));
+        return sendHtml(res, renderView('schools/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/pod-audit' || pathname.startsWith('/pod-audit/')) {
-        return sendHtml(res, renderView('pod-audit/index.blade.php', {}, authUser));
+        return sendHtml(res, renderView('pod-audit/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/iar-custody' || pathname.startsWith('/iar-custody/')) {
-        return sendHtml(res, renderView('iar-custody/index.blade.php', {}, authUser));
+        return sendHtml(res, renderView('iar-custody/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/fleet' || pathname === '/vehicles' || pathname.startsWith('/vehicles/')) {
-        return sendHtml(res, renderView('fleet/index.blade.php', {}, authUser));
+        return sendHtml(res, renderView('fleet/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/maintenance' || pathname.startsWith('/maintenance/')) {
-        return sendHtml(res, renderView('fleet/maintenance.blade.php', {}, authUser));
+        return sendHtml(res, renderView('fleet/maintenance.blade.php', {}, authUser, pageProjectCtx));
     }
     const driverManifestMatch = pathname.match(/^\/drivers\/(\d+)\/shipments$/);
     if (driverManifestMatch) {
-        return sendHtml(res, renderView('fleet/driver-shipments.blade.php', { driverId: driverManifestMatch[1] }, authUser));
+        return sendHtml(res, renderView('fleet/driver-shipments.blade.php', { driverId: driverManifestMatch[1] }, authUser, pageProjectCtx));
     }
     if (pathname === '/drivers' || pathname.startsWith('/drivers/')) {
-        return sendHtml(res, renderView('fleet/drivers.blade.php', {}, authUser));
+        return sendHtml(res, renderView('fleet/drivers.blade.php', {}, authUser, pageProjectCtx));
     }
 
     sendHtml(res, '<h1>404 Not Found</h1><p><a href="/dashboard">Return to Dashboard</a></p>', 404);
@@ -1621,36 +1998,40 @@ async function handleRequest(req, res) {
 // =========================================================================
 async function bootstrap() {
     console.log('=================================================================');
-    console.log('🚀 Bootstrapping GKE Logistics Hub v2.5 (Cloud-DB & 9,734 Schools)');
+    console.log('🚀 Bootstrapping GKE Logistics Hub v3.0 (Multi-Project & Dynamic Regions)');
     await db.initSchema();
+    const smeProjectId = await db.seedDefaultProjects();
     ensureMockPodPhotos();
     await db.seedDefaultUsers();
 
-    // Auto-import deped_schools.xlsx (9,734 schools + checklists + 6 regional status sheets)
-    const schoolCount = Number((await db.get('SELECT COUNT(*) as c FROM schools'))?.c || 0);
-    const checklistCount = Number((await db.get('SELECT COUNT(*) as c FROM item_checklists'))?.c || 0);
-    if (schoolCount < 9000 || checklistCount === 0) {
+    // Auto-import deped_schools.xlsx into SME 2 workspace (project #1)
+    const smeSchoolCount = Number((await db.get('SELECT COUNT(*) as c FROM schools WHERE project_id = ?', [smeProjectId]))?.c || 0);
+    const smeChecklistCount = Number((await db.get('SELECT COUNT(*) as c FROM item_checklists WHERE project_id = ?', [smeProjectId]))?.c || 0);
+    if (smeSchoolCount < 9000 || smeChecklistCount === 0) {
         const excelPath = locateDefaultExcel();
         if (excelPath) {
-            console.log(`📊 Auto-importing DepEd Masterlist from: ${excelPath}`);
-            const stats = await importWorkbookBuffer(excelPath);
-            console.log(`✅ Imported ${stats.schoolsUpserted} schools, ${stats.regionalStatusesParsed} regional statuses, ${stats.checklistItemsImported} checklist items in ${stats.elapsedMs}ms!`);
+            console.log(`📊 Auto-importing DepEd SME 2 Masterlist into project #${smeProjectId} from: ${excelPath}`);
+            const stats = await importWorkbookBuffer(excelPath, smeProjectId);
+            console.log(`✅ Imported ${stats.schoolsUpserted} schools across ${stats.detectedRegions.length} regions, ${stats.regionalStatusesParsed} regional statuses, ${stats.checklistItemsImported} checklist items in ${stats.elapsedMs}ms!`);
         } else {
             console.warn('⚠️ deped_schools.xlsx not found locally; upload via Web Admin portal.');
         }
     } else {
-        console.log(`✅ Database already populated with ${schoolCount.toLocaleString()} DepEd schools & ${checklistCount} checklist items.`);
+        console.log(`✅ SME 2 Workspace (#${smeProjectId}) populated with ${smeSchoolCount.toLocaleString()} DepEd schools & ${smeChecklistCount} checklist items.`);
     }
 
-    // Sync updatedSME.pdf regional delivery statuses, remarks & authorization columns if not yet applied
-    const doneCount = Number((await db.get("SELECT COUNT(*) as c FROM schools WHERE delivery_status IN ('Done','Delivered','Completed')"))?.c || 0);
-    const authCount = Number((await db.get("SELECT COUNT(*) as c FROM schools WHERE COALESCE(\"authorization\",'') != ''"))?.c || 0);
+    // Sync updatedSME.pdf regional delivery statuses, remarks & authorization columns into SME 2 if not yet applied
+    const doneCount = Number((await db.get("SELECT COUNT(*) as c FROM schools WHERE project_id = ? AND delivery_status IN ('Done','Delivered','Completed')", [smeProjectId]))?.c || 0);
+    const authCount = Number((await db.get("SELECT COUNT(*) as c FROM schools WHERE project_id = ? AND COALESCE(\"authorization\",'') != ''", [smeProjectId]))?.c || 0);
     if (doneCount < 1000 || authCount < 20) {
-        const smeStats = await syncUpdatedSmeJson();
-        console.log(`✅ Synced updatedSME.pdf snapshot: ${smeStats.synced} updated, ${smeStats.inserted} inserted.`);
+        const smeStats = await syncUpdatedSmeJson(smeProjectId);
+        console.log(`✅ Synced updatedSME.pdf snapshot into SME 2: ${smeStats.synced} updated, ${smeStats.inserted} inserted.`);
     }
 
-    await db.seedOperationalDemoData();
+    await db.seedOperationalDemoData(smeProjectId);
+
+    const allProjects = await getProjectsWithStats(null);
+    console.log(`📁 Active Workspaces (${allProjects.length}): ${allProjects.map(p => `${p.code} (${p.school_count} schools)`).join(' | ')}`);
 
     const server = http.createServer((req, res) => {
         handleRequest(req, res).catch(err => {

@@ -16,6 +16,8 @@ class User extends Authenticatable
         'email',
         'password',
         'role', // 'Admin', 'Dispatcher', 'Warehouse Supervisor', 'Driver'
+        'project_id',
+        'allowed_projects',
         'phone',
         'license_no',
         'status', // 'Active', 'Inactive', 'On-Trip'
@@ -30,6 +32,11 @@ class User extends Authenticatable
         'email_verified_at' => 'datetime',
         'password' => 'hashed',
     ];
+
+    public function project()
+    {
+        return $this->belongsTo(Project::class);
+    }
 
     public function assignedShipments()
     {

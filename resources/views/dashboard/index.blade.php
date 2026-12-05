@@ -10,16 +10,20 @@
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-6 bg-gradient-to-r from-royal-950 via-royal-900 to-blue-700 text-white rounded-2xl shadow-lg border border-blue-900/50">
         <div>
             <div class="flex flex-wrap items-center gap-2">
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/25 text-emerald-200 border border-emerald-400/40">
-                    ● Live DepEd 2026 Masterlist
-                </span>
-                <span class="text-xs text-blue-200 font-semibold" x-text="(summary.nationwideTotal || 0).toLocaleString() + ' Total Schools Indexed'"></span>
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/25 text-emerald-200 border border-emerald-400/40"
+                      x-text="'● ' + (activeProject?.code || 'SME2') + ' Workspace'"></span>
+                <span class="text-xs text-blue-200 font-semibold"
+                      x-text="(summary.nationwideTotal || 0).toLocaleString() + ' Schools • ' + (summary.regionCount || regionalCards.length || 0) + ' Detected Regions'"></span>
             </div>
-            <h1 class="text-2xl font-black tracking-tight mt-1">
-                Welcome back, <span x-text="authUser?.name || 'Admin'"></span>!
-            </h1>
+            <h1 class="text-2xl font-black tracking-tight mt-1" x-text="activeProject?.name || 'SME 2 - Science & Math Equipment'"></h1>
             <p class="mt-0.5 text-xs text-blue-100/90 font-medium">
-                GKE Trucking Services &bull; Multi-Region Fulfillment Overview (Regions VI, VII, VIII, XI, XII &amp; CARAGA)
+                <span x-text="activeProject?.client_name || 'Department of Education (DepEd)'"></span>
+                <template x-if="activeProject?.contract_no">
+                    <span> &bull; Contract: <span class="font-mono font-bold text-white" x-text="activeProject.contract_no"></span></span>
+                </template>
+                <template x-if="activeProject?.cargo_type">
+                    <span> &bull; <span class="text-amber-300 font-bold" x-text="activeProject.cargo_type"></span></span>
+                </template>
             </p>
         </div>
 
@@ -55,7 +59,7 @@
         <button @click="toast = ''" class="text-emerald-700 hover:text-emerald-950 font-black">&times;</button>
     </div>
 
-    <!-- 2. REGION FILTER TABS (Matching deped_schools.xlsx) -->
+    <!-- 2. DYNAMIC REGION FILTER TABS (Auto-detected from active project's schools) -->
     <div class="bg-white rounded-xl border border-slate-200/90 p-2 shadow-xs flex flex-wrap items-center justify-between gap-2">
         <div class="flex flex-wrap items-center gap-1.5">
             <template x-for="reg in regionTabs" :key="reg">
@@ -77,6 +81,25 @@
                 Coordinator Scope Locked
             </span>
             <span x-text="'Showing: ' + selectedRegion"></span>
+        </div>
+    </div>
+
+    <!-- EMPTY WORKSPACE ONBOARDING CARD (e.g. MEXICO, Textbooks, or new contract before first Excel upload) -->
+    <div x-show="loaded && (summary.nationwideTotal || 0) === 0" x-cloak
+         class="bg-white rounded-2xl border-2 border-dashed border-royal-300 p-8 text-center space-y-3 shadow-xs">
+        <div class="w-12 h-12 mx-auto rounded-2xl bg-royal-50 text-royal-700 flex items-center justify-center">
+            <i data-lucide="file-spreadsheet" class="w-6 h-6"></i>
+        </div>
+        <h2 class="text-base font-black text-slate-900" x-text="'Workspace Ready: ' + (activeProject?.name || 'New Contract')"></h2>
+        <p class="text-xs text-slate-500 max-w-lg mx-auto">
+            No schools have been imported into <strong x-text="activeProject?.name"></strong> yet. Upload this contract's master Excel (<code class="font-mono text-royal-700">.xlsx</code>) file below — all regions (e.g. CAR, NCR, Region III, IV-A, VI–XII, CARAGA), divisions, lots, and statuses will be detected automatically.
+        </p>
+        <div class="pt-1">
+            <label class="cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 bg-royal-700 hover:bg-royal-800 text-white rounded-xl text-xs font-bold shadow-md transition">
+                <i data-lucide="upload" class="w-4 h-4"></i>
+                <span x-text="uploadingExcel ? 'Importing Masterlist...' : ('Upload Master Excel (.xlsx) for ' + (activeProject?.code || 'Project'))"></span>
+                <input type="file" accept=".xlsx,.xls" class="hidden" @change="uploadExcel($event)" :disabled="uploadingExcel">
+            </label>
         </div>
     </div>
 
@@ -130,12 +153,12 @@
         </div>
     </div>
 
-    <!-- 4. REGIONAL COMPLETION CARDS (6 GKE TARGET REGIONS) -->
-    <div>
+    <!-- 4. DYNAMIC REGIONAL COMPLETION CARDS -->
+    <div x-show="regionalCards.length > 0">
         <div class="flex items-center justify-between mb-3">
             <h2 class="text-sm font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
                 <i data-lucide="map" class="w-4 h-4 text-royal-600"></i>
-                <span>Regional Completion Cards (Workbook Summary Sheet)</span>
+                <span>Regional Completion Cards (<span x-text="regionalCards.length"></span> Detected Regions)</span>
             </h2>
             <span class="text-xs text-slate-500 font-medium">Click any region card to drill down into its divisions</span>
         </div>
@@ -395,10 +418,12 @@
 function dashboardAnalytics() {
     return {
         authUser: window.__GKE_USER__ || null,
-        regionTabs: ['All Regions', 'Region VI', 'Region VII', 'Region VIII', 'Region XI', 'Region XII', 'CARAGA Region'],
+        activeProject: window.__GKE_PROJECT__ || null,
+        regionTabs: ['All Regions'],
         selectedRegion: 'All Regions',
         isRegionLocked: false,
         lockedRegion: '',
+        loaded: false,
         summary: {},
         regionalCards: [],
         divisions: [],
@@ -448,11 +473,18 @@ function dashboardAnalytics() {
             const res = await fetch('/api/v1/dashboard/analytics?' + params.toString());
             if (!res.ok) return;
             const data = await res.json();
+            if (data.project) this.activeProject = data.project;
+            const dynRegions = Array.isArray(data.regions) ? data.regions : [];
+            this.regionTabs = ['All Regions', ...dynRegions];
+            if (this.selectedRegion !== 'All Regions' && !dynRegions.includes(this.selectedRegion) && !this.isRegionLocked) {
+                this.selectedRegion = 'All Regions';
+            }
             this.summary = data.summary || {};
             this.regionalCards = data.regionalCards || [];
             this.divisions = data.divisions || [];
             this.lots = data.lots || this.lots;
             this.activeTotals = data.activeTotals || this.activeTotals;
+            this.loaded = true;
             this.$nextTick(() => lucide.createIcons());
         },
         async openChecklistModal() {
@@ -471,7 +503,8 @@ function dashboardAnalytics() {
             this.uploadingExcel = true;
             try {
                 const buf = await file.arrayBuffer();
-                const res = await fetch('/api/v1/excel/import', {
+                const pid = this.activeProject?.id ? `?project_id=${encodeURIComponent(this.activeProject.id)}` : '';
+                const res = await fetch('/api/v1/excel/import' + pid, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) },
                     body: buf
@@ -480,7 +513,10 @@ function dashboardAnalytics() {
                 if (!res.ok) {
                     alert(data.error || 'Excel import failed');
                 } else {
-                    this.toast = `Excel Imported (${file.name}): ${data.schoolsUpserted.toLocaleString()} schools, ${data.regionalStatusesParsed.toLocaleString()} regional statuses, ${data.checklistItemsImported} checklist items updated in ${data.elapsedMs}ms.`;
+                    const regText = Array.isArray(data.detectedRegions) && data.detectedRegions.length
+                        ? ` across ${data.detectedRegions.length} region(s)`
+                        : '';
+                    this.toast = `Imported into ${this.activeProject?.code || 'Project'} (${file.name}): ${data.schoolsUpserted.toLocaleString()} schools${regText}, ${data.regionalStatusesParsed.toLocaleString()} status rows, ${data.checklistItemsImported} checklist items in ${data.elapsedMs}ms.`;
                     await this.fetchAnalytics();
                 }
             } catch (err) {

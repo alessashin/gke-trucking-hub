@@ -139,8 +139,8 @@
         </div>
 
         <div class="flex items-center gap-2">
-            <span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
-                Exact 2-Page REGION 12-COLLAGE Layout
+            <span class="text-[11px] font-black text-indigo-800 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg uppercase">
+                {{ $projectCode ?? 'SME2' }} &bull; {{ $projectName ?? 'SME 2 - SCIENCE & MATH EQUIPMENT' }}
             </span>
             <button onclick="window.print()" class="flex items-center gap-1.5 px-4 py-2 bg-blue-800 hover:bg-blue-900 text-white rounded-lg text-xs font-bold shadow-md transition">
                 <i data-lucide="printer" class="w-4 h-4"></i>
@@ -170,7 +170,7 @@
         </div>
 
         <footer class="pt-3 mt-4 border-t border-slate-200 flex items-center justify-between text-[10px] font-mono text-slate-500">
-            <span>GKE TRUCKING SERVICES &bull; DEPED FULFILLMENT COLLAGE</span>
+            <span>GKE TRUCKING SERVICES &bull; {{ $projectName ?? 'DEPED FULFILLMENT COLLAGE' }}</span>
             <span>PAGE 1 OF 2 &bull; DELIVERY &amp; WET-INK SIGNING VERIFICATION</span>
         </footer>
     </section>
@@ -205,7 +205,7 @@
             </div>
 
             <footer class="pt-2.5 mt-2 border-t border-slate-200 flex items-center justify-between text-[10px] font-mono text-slate-500">
-                <span>GKE TRUCKING SERVICES &bull; SIGNATORY &amp; INSPECTOR IDENTIFICATION PHOTOS</span>
+                <span>GKE TRUCKING SERVICES &bull; {{ $projectCode ?? 'SME2' }} &bull; SIGNATORY &amp; INSPECTOR ID PHOTOS</span>
                 <span>PAGE 2 OF 2 &bull; OFFICIAL PHYSICAL IDS (PRC / UMID / DEPED ID)</span>
             </footer>
         </div>

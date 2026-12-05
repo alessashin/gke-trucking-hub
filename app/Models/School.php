@@ -10,6 +10,7 @@ class School extends Model
     use HasFactory;
 
     protected $fillable = [
+        'project_id',
         'school_id', // DepEd official 6-digit ID
         'school_name',
         'region',
@@ -27,6 +28,11 @@ class School extends Model
         'latitude' => 'decimal:7',
         'longitude' => 'decimal:7',
     ];
+
+    public function project()
+    {
+        return $this->belongsTo(Project::class);
+    }
 
     public function deliveries()
     {

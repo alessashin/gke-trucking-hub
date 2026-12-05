@@ -10,6 +10,7 @@ class Delivery extends Model
     use HasFactory;
 
     protected $fillable = [
+        'project_id',
         'shipment_id',
         'school_id',
         'stop_order',
@@ -29,6 +30,11 @@ class Delivery extends Model
         'delivered_at' => 'datetime',
         'total_weight_kg' => 'decimal:2',
     ];
+
+    public function project()
+    {
+        return $this->belongsTo(Project::class);
+    }
 
     public function shipment()
     {

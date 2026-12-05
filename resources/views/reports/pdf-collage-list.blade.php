@@ -38,14 +38,10 @@
         <div class="md:col-span-3">
             <select x-model="selectedRegion" :disabled="isRegionLocked" @change="selectedDivision = ''; page = 1; loadSchools()"
                     class="w-full py-2 px-2.5 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
-                <option value="All Regions">All Target GKE Regions (VI–XII, CARAGA)</option>
-                <option value="NATIONWIDE">All Nationwide (9,734 Schools)</option>
-                <option value="Region VI">Region VI</option>
-                <option value="Region VII">Region VII</option>
-                <option value="Region VIII">Region VIII</option>
-                <option value="Region XI">Region XI</option>
-                <option value="Region XII">Region XII</option>
-                <option value="CARAGA Region">CARAGA Region</option>
+                <option value="All Regions" x-text="'All Regions (' + regions.length + ')'">All Regions</option>
+                <template x-for="reg in regions" :key="reg">
+                    <option :value="reg" x-text="reg"></option>
+                </template>
             </select>
         </div>
 
@@ -194,6 +190,7 @@ function pdfCollageListApp() {
     return {
         authUser: window.__GKE_USER__ || null,
         schools: [],
+        regions: [],
         divisions: [],
         total: 0,
         page: 1,
@@ -240,6 +237,7 @@ function pdfCollageListApp() {
                     const data = await res.json();
                     this.schools = data.schools || [];
                     this.total = data.total || 0;
+                    this.regions = data.regions || [];
                     this.divisions = data.divisions || [];
                     this.$nextTick(() => lucide.createIcons());
                 }

@@ -15,12 +15,9 @@
         <div class="flex items-center gap-2">
             <select x-model="regionFilter" class="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-700">
                 <option value="">All Regions</option>
-                <option value="Region VI">Region VI</option>
-                <option value="Region VII">Region VII</option>
-                <option value="Region VIII">Region VIII</option>
-                <option value="Region XI">Region XI</option>
-                <option value="Region XII">Region XII</option>
-                <option value="CARAGA Region">CARAGA Region</option>
+                <template x-for="reg in regions" :key="reg">
+                    <option :value="reg" x-text="reg"></option>
+                </template>
             </select>
             <button @click="openAddModal()" class="flex items-center gap-1.5 px-4 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-xl text-xs font-bold shadow-sm transition">
                 <i data-lucide="user-plus" class="w-4 h-4"></i>
@@ -167,12 +164,10 @@
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Assigned Region *</label>
                         <select x-model="form.assigned_region" required class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
-                            <option value="Region VI">Region VI</option>
-                            <option value="Region VII">Region VII</option>
-                            <option value="Region VIII">Region VIII</option>
-                            <option value="Region XI">Region XI</option>
-                            <option value="Region XII">Region XII</option>
-                            <option value="CARAGA Region">CARAGA Region</option>
+                            <option value="All Regions">All Regions</option>
+                            <template x-for="reg in regions" :key="reg">
+                                <option :value="reg" x-text="reg"></option>
+                            </template>
                         </select>
                     </div>
                     <div>
@@ -250,6 +245,7 @@ function driversPageApp() {
     return {
         drivers: [],
         vehicles: [],
+        regions: [],
         regionFilter: '',
         addModalOpen: false,
         profileModalOpen: false,
@@ -274,8 +270,15 @@ function driversPageApp() {
         },
 
         async init() {
-            await Promise.all([this.loadDrivers(), this.loadVehicles()]);
+            await Promise.all([this.loadRegions(), this.loadDrivers(), this.loadVehicles()]);
             this.$nextTick(() => lucide.createIcons());
+        },
+        async loadRegions() {
+            const res = await fetch('/api/v1/regions');
+            if (res.ok) {
+                const data = await res.json();
+                this.regions = data.regions || [];
+            }
         },
         async loadDrivers() {
             const res = await fetch('/api/v1/drivers');

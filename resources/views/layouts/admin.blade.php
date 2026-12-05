@@ -42,6 +42,8 @@
     </style>
     <script>
         window.__GKE_USER__ = {{ $authUserJson ?? 'null' }};
+        window.__GKE_PROJECT__ = {{ $activeProjectJson ?? 'null' }};
+        window.__GKE_PROJECTS__ = {{ $projectsJson ?? '[]' }};
     </script>
 </head>
 <body class="h-full font-sans antialiased text-slate-800" x-data="adminShell()" x-init="initShell()">
@@ -50,18 +52,81 @@
         <!-- 1. LEFT SIDEBAR (Royal-blue aesthetic) -->
         <aside class="flex flex-col flex-shrink-0 w-64 text-white transition-all duration-300 bg-royal-sidebar shadow-xl">
             <!-- Brand Logo -->
-            <div class="flex items-center gap-3 px-5 py-5 border-b border-blue-900/60 bg-royal-950/40">
+            <div class="flex items-center gap-3 px-5 py-4 border-b border-blue-900/60 bg-royal-950/40">
                 <div class="flex items-center justify-center w-10 h-10 font-black tracking-wider text-white rounded-lg shadow-inner bg-gradient-to-br from-blue-500 to-indigo-700">
                     <i data-lucide="truck" class="w-6 h-6"></i>
                 </div>
-                <div>
+                <div class="min-w-0">
                     <h1 class="text-base font-bold tracking-tight text-white leading-tight">GKE Trucking</h1>
-                    <p class="text-xs font-medium text-blue-200/80">Logistics Hub &bull; DepEd</p>
+                    <p class="text-[11px] font-medium text-blue-200/80 truncate">Multi-Contract Logistics Hub</p>
+                </div>
+            </div>
+
+            <!-- ACTIVE CONTRACT / PROJECT WORKSPACE SWITCHER (Top of Sidebar, above MAIN MENU) -->
+            <div class="px-3 pt-3 pb-2.5 border-b border-blue-900/60 bg-royal-950/25 relative" @click.away="projectMenuOpen = false">
+                <div class="flex items-center justify-between px-1 mb-1.5">
+                    <span class="text-[9px] font-black tracking-wider text-blue-300/80 uppercase">Active Contract / Project</span>
+                    <button x-show="!authUser || authUser.role === 'Super Admin' || authUser.role === 'Region Coordinator'"
+                            @click="openNewProjectModal()"
+                            class="text-[10px] font-bold text-emerald-300 hover:text-emerald-200 flex items-center gap-0.5 transition"
+                            title="Create a new delivery contract workspace">
+                        <i data-lucide="plus" class="w-3 h-3"></i>
+                        <span>New</span>
+                    </button>
+                </div>
+
+                <button type="button" @click="projectMenuOpen = !projectMenuOpen"
+                        class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-blue-900/70 hover:bg-blue-800/80 border border-blue-700/70 text-left transition shadow-inner">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="px-1.5 py-0.5 rounded text-[10px] font-black tracking-wide uppercase flex-shrink-0"
+                              :class="projectBadgeClass(activeProject?.code)"
+                              x-text="activeProject?.code || 'SME2'"></span>
+                        <div class="min-w-0">
+                            <div class="text-xs font-bold text-white truncate" x-text="activeProject?.name || 'SME 2 - Science & Math Equipment'"></div>
+                            <div class="text-[10px] text-blue-200/80 truncate"
+                                 x-text="((activeProject?.school_count || 0).toLocaleString()) + ' schools • ' + (activeProject?.region_count || 0) + ' regions'"></div>
+                        </div>
+                    </div>
+                    <i data-lucide="chevrons-up-down" class="w-4 h-4 text-blue-300 flex-shrink-0"></i>
+                </button>
+
+                <!-- Workspace Switcher Dropdown Popover -->
+                <div x-show="projectMenuOpen" x-cloak x-transition
+                     class="absolute left-3 right-3 top-full mt-1.5 z-50 bg-slate-900 border border-blue-700/80 rounded-xl shadow-2xl overflow-hidden">
+                    <div class="px-3 py-2 bg-royal-950 border-b border-blue-900/70 text-[10px] font-black uppercase tracking-wider text-blue-300">
+                        Switch Delivery Workspace (<span x-text="projects.length"></span>)
+                    </div>
+                    <div class="max-h-60 overflow-y-auto divide-y divide-slate-800/80">
+                        <template x-for="proj in projects" :key="proj.id">
+                            <button type="button" @click="switchProject(proj.id)"
+                                    class="w-full px-3 py-2.5 text-left flex items-center justify-between gap-2 hover:bg-blue-800/50 transition"
+                                    :class="Number(proj.id) === Number(activeProject?.id) ? 'bg-blue-900/60' : ''">
+                                <div class="min-w-0">
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase"
+                                              :class="projectBadgeClass(proj.code)"
+                                              x-text="proj.code"></span>
+                                        <span class="text-xs font-bold text-white truncate" x-text="proj.name"></span>
+                                    </div>
+                                    <div class="text-[10px] text-blue-200/75 mt-0.5 truncate"
+                                         x-text="(proj.school_count || 0).toLocaleString() + ' schools • ' + (proj.region_count || 0) + ' regions' + (proj.contract_no ? ' • ' + proj.contract_no : '')"></div>
+                                </div>
+                                <i x-show="Number(proj.id) === Number(activeProject?.id)" data-lucide="check" class="w-4 h-4 text-emerald-400 flex-shrink-0"></i>
+                            </button>
+                        </template>
+                    </div>
+                    <div class="p-2 bg-royal-950/90 border-t border-blue-900/70">
+                        <button type="button" @click="projectMenuOpen = false; openNewProjectModal()"
+                                class="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-xs">
+                            <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i>
+                            <span>+ New Project / Contract</span>
+                        </button>
+                    </div>
                 </div>
             </div>
 
             <!-- Navigation Links -->
-            <div class="flex-1 px-3 py-4 space-y-1 overflow-y-auto custom-scrollbar">
+            <div class="flex-1 px-3 py-3.5 space-y-1 overflow-y-auto custom-scrollbar">
                 <div class="px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">Main Menu</div>
 
                 <a href="/dashboard" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
@@ -104,7 +169,8 @@
                         <i data-lucide="school" class="w-4 h-4"></i>
                         <span>School Directory</span>
                     </div>
-                    <span class="px-1.5 py-0.5 text-[9px] font-bold text-blue-100 bg-blue-500/30 rounded">9,734</span>
+                    <span class="px-1.5 py-0.5 text-[9px] font-bold text-blue-100 bg-blue-500/30 rounded"
+                          x-text="(activeProject?.school_count || 0).toLocaleString()"></span>
                 </a>
 
                 <a href="/pod-audit" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
@@ -203,10 +269,15 @@
         <div class="flex flex-col flex-1 min-w-0 overflow-hidden bg-slate-50">
             <!-- Top Header Navbar -->
             <header class="flex items-center justify-between h-16 px-6 bg-white border-b border-slate-200">
-                <div class="flex items-center gap-3">
-                    <h2 class="text-lg font-bold text-slate-800">@yield('page_title', 'Dashboard')</h2>
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <h2 class="text-lg font-bold text-slate-800 truncate">@yield('page_title', 'Dashboard')</h2>
+                    <span x-show="activeProject" x-cloak
+                          class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-bold text-royal-800 bg-royal-50 border border-royal-200 rounded-full flex-shrink-0">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                        <span x-text="(activeProject?.code || '') + ' • ' + (activeProject?.name || '')"></span>
+                    </span>
                     <span x-show="authUser?.assigned_region && authUser.assigned_region !== 'All Regions'" x-cloak
-                          class="px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 bg-indigo-100 border border-indigo-200 rounded-full"
+                          class="px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 bg-indigo-100 border border-indigo-200 rounded-full flex-shrink-0"
                           x-text="'Scoped: ' + authUser.assigned_region"></span>
                 </div>
 
@@ -214,7 +285,7 @@
                     <!-- Quick Global School Search -->
                     <form @submit.prevent="if (globalSearch.trim()) window.location.href = '/schools?q=' + encodeURIComponent(globalSearch.trim())" class="relative w-60 hidden md:block">
                         <i data-lucide="search" class="absolute w-4 h-4 -translate-y-1/2 left-3 top-1/2 text-slate-400"></i>
-                        <input type="text" x-model="globalSearch" placeholder="Search 9,734 schools or ID..."
+                        <input type="text" x-model="globalSearch" :placeholder="'Search ' + (activeProject?.code || 'project') + ' schools or ID...'"
                                class="w-full py-1.5 pl-9 pr-4 text-xs bg-slate-100 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500 focus:bg-white transition" />
                     </form>
 
@@ -404,10 +475,129 @@
         </div>
     </div>
 
+    <!-- MODAL: + NEW PROJECT / CONTRACT WORKSPACE (With Immediate Excel Upload) -->
+    <div x-show="newProjectModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <div class="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <div class="p-2 rounded-lg bg-emerald-500/20 border border-emerald-400/30 text-emerald-300">
+                        <i data-lucide="folder-plus" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-sm font-black">+ New Delivery Project / Contract</h3>
+                        <p class="text-[11px] text-blue-200">Create a separate workspace with its own schools, regions, shipments &amp; Excel masterlist.</p>
+                    </div>
+                </div>
+                <button @click="newProjectModalOpen = false" class="text-blue-200 hover:text-white text-xl leading-none">&times;</button>
+            </div>
+
+            <form @submit.prevent="submitNewProject()" class="p-6 space-y-4 text-xs">
+                <div x-show="newProjectError" x-cloak class="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-bold" x-text="newProjectError"></div>
+                <div x-show="newProjectStatus" x-cloak class="p-2.5 bg-blue-50 border border-blue-200 text-royal-800 rounded-lg font-bold" x-text="newProjectStatus"></div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="sm:col-span-2">
+                        <label class="block font-bold text-slate-700 mb-1">Project / Contract Name *</label>
+                        <input type="text" x-model="newProjForm.name" required placeholder="e.g. DepEd Textbooks Batch 2 or MEXICO"
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Short Code</label>
+                        <input type="text" x-model="newProjForm.code" placeholder="Auto (e.g. TXB2)"
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono uppercase focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Contract No. *</label>
+                        <input type="text" x-model="newProjForm.contract_no" required placeholder="e.g. 2026-DEPED-BLR-C205"
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Client Name *</label>
+                        <input type="text" x-model="newProjForm.client_name" required placeholder="Department of Education (DepEd)"
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Cargo Type *</label>
+                        <input type="text" x-model="newProjForm.cargo_type" required list="cargoTypePresets"
+                               placeholder="e.g. Textbooks, Science & Math Kits, ICT..."
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        <datalist id="cargoTypePresets">
+                            <option value="Science & Math Equipment"></option>
+                            <option value="Textbooks & Learning Modules"></option>
+                            <option value="ICT / Laptops & Smart TVs"></option>
+                            <option value="School Furniture & Chairs"></option>
+                            <option value="Regional Contract Cargo"></option>
+                        </datalist>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Description (Optional)</label>
+                        <input type="text" x-model="newProjForm.description" placeholder="Short notes about scope or lots..."
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                </div>
+
+                <!-- Immediate Master Excel (.xlsx) Upload Zone -->
+                <div class="p-4 rounded-xl bg-slate-50 border-2 border-dashed border-slate-300 hover:border-royal-400 transition">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <div class="font-black text-slate-800 flex items-center gap-1.5">
+                                <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600"></i>
+                                <span>Master Excel (.xlsx) Upload (Optional — Upload Now or Later)</span>
+                            </div>
+                            <p class="text-[11px] text-slate-500 mt-0.5">
+                                Regions (e.g. CAR, NCR, Region III, IV-A, VI–XII, CARAGA) &amp; divisions are detected automatically from your Excel file.
+                            </p>
+                        </div>
+                        <label class="cursor-pointer px-3 py-1.5 bg-royal-600 hover:bg-royal-700 text-white rounded-lg font-bold flex-shrink-0 transition">
+                            <span>Choose .xlsx</span>
+                            <input type="file" accept=".xlsx,.xls" class="hidden" @change="newProjExcelFile = $event.target.files?.[0] || null">
+                        </label>
+                    </div>
+                    <div x-show="newProjExcelFile" x-cloak class="mt-2.5 px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg flex items-center justify-between text-emerald-900 font-bold">
+                        <span class="truncate" x-text="'Selected: ' + (newProjExcelFile?.name || '')"></span>
+                        <button type="button" @click="newProjExcelFile = null" class="text-rose-600 hover:underline ml-2">Remove</button>
+                    </div>
+                </div>
+
+                <div class="pt-3 border-t flex items-center justify-end gap-2">
+                    <button type="button" @click="newProjectModalOpen = false" :disabled="creatingProject"
+                            class="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg font-bold text-slate-700">Cancel</button>
+                    <button type="submit" :disabled="creatingProject"
+                            class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-sm flex items-center gap-1.5 disabled:opacity-50">
+                        <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+                        <span x-text="creatingProject ? 'Creating Workspace...' : (newProjExcelFile ? 'Create Project & Import Excel' : 'Create Project Workspace')"></span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <script>
         function adminShell() {
             return {
                 authUser: window.__GKE_USER__ || null,
+                activeProject: window.__GKE_PROJECT__ || null,
+                projects: window.__GKE_PROJECTS__ || [],
+                projectMenuOpen: false,
+                newProjectModalOpen: false,
+                creatingProject: false,
+                newProjectError: '',
+                newProjectStatus: '',
+                newProjExcelFile: null,
+                newProjForm: {
+                    name: '',
+                    code: '',
+                    contract_no: '',
+                    client_name: 'Department of Education (DepEd)',
+                    cargo_type: 'Educational Equipment',
+                    description: ''
+                },
                 settingsOpen: false,
                 notificationsOpen: false,
                 messagesOpen: false,
@@ -418,9 +608,97 @@
                 newChatText: '',
                 chatTimer: null,
                 initShell() {
+                    this.loadProjects();
                     this.loadChatMessages();
                     this.chatTimer = setInterval(() => this.loadChatMessages(), 5000);
                     this.$nextTick(() => lucide.createIcons());
+                },
+                projectBadgeClass(code) {
+                    const c = String(code || '').toUpperCase();
+                    if (c.includes('MEXICO')) return 'bg-emerald-400/25 text-emerald-200 border border-emerald-400/40';
+                    if (c.includes('TEXTBOOK') || c.includes('TXB')) return 'bg-amber-400/25 text-amber-200 border border-amber-400/40';
+                    if (c.includes('SME')) return 'bg-sky-400/25 text-sky-200 border border-sky-400/40';
+                    return 'bg-purple-400/25 text-purple-200 border border-purple-400/40';
+                },
+                async loadProjects() {
+                    try {
+                        const res = await fetch('/api/v1/projects');
+                        if (res.ok) {
+                            const data = await res.json();
+                            this.projects = data.projects || this.projects;
+                            this.activeProject = data.active_project || this.activeProject;
+                            window.__GKE_PROJECT__ = this.activeProject;
+                            window.__GKE_PROJECTS__ = this.projects;
+                        }
+                    } catch (_) {}
+                },
+                async switchProject(projectId) {
+                    this.projectMenuOpen = false;
+                    if (Number(projectId) === Number(this.activeProject?.id)) return;
+                    const res = await fetch('/api/v1/projects/switch', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ project_id: Number(projectId) })
+                    });
+                    if (res.ok) {
+                        window.location.reload();
+                    }
+                },
+                openNewProjectModal() {
+                    this.newProjForm = {
+                        name: '',
+                        code: '',
+                        contract_no: '',
+                        client_name: 'Department of Education (DepEd)',
+                        cargo_type: 'Educational Equipment',
+                        description: ''
+                    };
+                    this.newProjExcelFile = null;
+                    this.newProjectError = '';
+                    this.newProjectStatus = '';
+                    this.newProjectModalOpen = true;
+                    this.$nextTick(() => lucide.createIcons());
+                },
+                async submitNewProject() {
+                    this.creatingProject = true;
+                    this.newProjectError = '';
+                    this.newProjectStatus = 'Creating contract workspace...';
+                    try {
+                        const res = await fetch('/api/v1/projects', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ ...this.newProjForm, activate: true })
+                        });
+                        const data = await res.json();
+                        if (!res.ok) {
+                            this.newProjectError = data.error || 'Failed to create project.';
+                            this.newProjectStatus = '';
+                            return;
+                        }
+                        const createdId = data.project?.id;
+                        if (this.newProjExcelFile && createdId) {
+                            this.newProjectStatus = `Importing ${this.newProjExcelFile.name} into ${data.project.name}...`;
+                            const buf = await this.newProjExcelFile.arrayBuffer();
+                            const upRes = await fetch('/api/v1/excel/import?project_id=' + encodeURIComponent(createdId), {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(this.newProjExcelFile.name) },
+                                body: buf
+                            });
+                            const upData = await upRes.json();
+                            if (!upRes.ok) {
+                                this.newProjectError = 'Project created, but Excel import failed: ' + (upData.error || 'Unknown error');
+                                this.newProjectStatus = '';
+                                return;
+                            }
+                        }
+                        this.newProjectModalOpen = false;
+                        window.location.href = '/dashboard';
+                    } catch (err) {
+                        this.newProjectError = err.message || 'Network error while creating project.';
+                        this.newProjectStatus = '';
+                    } finally {
+                        this.creatingProject = false;
+                    }
                 },
                 openMessages() {
                     this.messagesOpen = true;

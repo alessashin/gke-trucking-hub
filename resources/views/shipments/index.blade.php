@@ -178,12 +178,10 @@
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Region *</label>
                         <select x-model="form.region" @change="searchSchools()" required class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
-                            <option value="Region VI">Region VI</option>
-                            <option value="Region VII">Region VII</option>
-                            <option value="Region VIII">Region VIII</option>
-                            <option value="Region XI">Region XI</option>
-                            <option value="Region XII">Region XII</option>
-                            <option value="CARAGA Region">CARAGA Region</option>
+                            <option value="All Regions">All Regions</option>
+                            <template x-for="reg in regions" :key="reg">
+                                <option :value="reg" x-text="reg"></option>
+                            </template>
                         </select>
                     </div>
                 </div>
@@ -266,6 +264,8 @@
 <script>
 function shipmentsApp() {
     return {
+        activeProject: window.__GKE_PROJECT__ || null,
+        regions: [],
         shipments: [],
         drivers: [],
         vehicles: [],
@@ -282,9 +282,9 @@ function shipmentsApp() {
         form: {
             tracking_number: '',
             batch_number: '',
-            contract_no: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
-            lot_no: 'LOT NO. 2, 9 & 11',
-            region: 'Region XII',
+            contract_no: (window.__GKE_PROJECT__?.contract_no) || '',
+            lot_no: (window.__GKE_PROJECT__?.cargo_type) || 'LOT NO. 2, 9 & 11',
+            region: 'All Regions',
             driver_id: '',
             vehicle_id: '',
             origin_hub: 'GKE Cebu Central Logistics Hub',
@@ -321,7 +321,7 @@ function shipmentsApp() {
         async init() {
             const urlP = new URLSearchParams(window.location.search);
             this.driverFilterId = urlP.get('driver_id') || '';
-            await Promise.all([this.loadShipments(), this.loadDrivers(), this.loadVehicles()]);
+            await Promise.all([this.loadRegions(), this.loadShipments(), this.loadDrivers(), this.loadVehicles()]);
             if (this.driverFilterId) {
                 const match = this.drivers.find(d => String(d.id) === String(this.driverFilterId));
                 if (match) this.filteredDriverName = match.name;
@@ -330,6 +330,14 @@ function shipmentsApp() {
                 this.openNewShipmentModal();
             }
             this.$nextTick(() => lucide.createIcons());
+        },
+        async loadRegions() {
+            const res = await fetch('/api/v1/regions');
+            if (res.ok) {
+                const data = await res.json();
+                this.regions = data.regions || [];
+                if (data.project) this.activeProject = data.project;
+            }
         },
         async loadShipments() {
             const q = this.driverFilterId ? '?driver_id=' + encodeURIComponent(this.driverFilterId) : '';
@@ -349,12 +357,13 @@ function shipmentsApp() {
         },
         openNewShipmentModal() {
             const rand = Math.floor(1000 + Math.random() * 9000);
+            const code = this.activeProject?.code || 'GKE';
             this.form = {
-                tracking_number: `GKE-2026-${rand}`,
-                batch_number: `DEPED-BATCH-${rand}`,
-                contract_no: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
-                lot_no: 'LOT NO. 2, 9 & 11',
-                region: 'Region XII',
+                tracking_number: `GKE-${code}-${rand}`,
+                batch_number: `${code}-BATCH-${rand}`,
+                contract_no: this.activeProject?.contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
+                lot_no: this.activeProject?.cargo_type || 'LOT NO. 2, 9 & 11',
+                region: this.regions[0] || 'All Regions',
                 driver_id: this.drivers[0]?.id ? String(this.drivers[0].id) : '',
                 vehicle_id: this.vehicles[0]?.id ? String(this.vehicles[0].id) : '',
                 origin_hub: 'GKE Cebu Central Logistics Hub',

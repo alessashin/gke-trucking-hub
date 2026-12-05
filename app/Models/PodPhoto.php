@@ -10,6 +10,7 @@ class PodPhoto extends Model
     use HasFactory;
 
     protected $fillable = [
+        'project_id',
         'delivery_id',
         'slot_number', // 1, 2, 3, 4
         'slot_label',  // 'School Gate / Signage', 'Unloading & Cargo Seal', 'Equipment Staging & Count', 'Signed IAR Turnover'
@@ -39,6 +40,11 @@ class PodPhoto extends Model
         3 => 'Equipment Staging & Physical Count inside Custodian Room',
         4 => 'Signed Physical IAR Document with School Property Custodian',
     ];
+
+    public function project()
+    {
+        return $this->belongsTo(Project::class);
+    }
 
     public function delivery()
     {

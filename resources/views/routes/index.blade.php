@@ -77,18 +77,16 @@
                     <span class="text-xs font-bold text-royal-600" x-text="stops.length + ' Schools Assigned'"></span>
                 </div>
 
-                <!-- Region & Live Driver Dropdowns -->
+                <!-- Region & Live Driver Dropdowns (Dynamic Regions) -->
                 <div class="grid grid-cols-2 gap-3 text-xs">
                     <div>
                         <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px] mb-1">Region Scope</label>
                         <select x-model="selectedRegion" :disabled="isRegionLocked"
                                 class="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-800">
-                            <option value="Region XII">Region XII</option>
-                            <option value="Region VI">Region VI</option>
-                            <option value="Region VII">Region VII</option>
-                            <option value="Region VIII">Region VIII</option>
-                            <option value="Region XI">Region XI</option>
-                            <option value="CARAGA Region">CARAGA Region</option>
+                            <option value="All Regions">All Regions</option>
+                            <template x-for="reg in regions" :key="reg">
+                                <option :value="reg" x-text="reg"></option>
+                            </template>
                         </select>
                     </div>
                     <div>
@@ -256,12 +254,9 @@
                     <select x-model="modalRegion" :disabled="isRegionLocked" @change="modalDivision = ''; loadModalDivisions(); searchModalSchools()"
                             class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-semibold">
                         <option value="All Regions">All Regions</option>
-                        <option value="Region VI">Region VI</option>
-                        <option value="Region VII">Region VII</option>
-                        <option value="Region VIII">Region VIII</option>
-                        <option value="Region XI">Region XI</option>
-                        <option value="Region XII">Region XII</option>
-                        <option value="CARAGA Region">CARAGA Region</option>
+                        <template x-for="reg in regions" :key="reg">
+                            <option :value="reg" x-text="reg"></option>
+                        </template>
                     </select>
                 </div>
                 <div class="sm:col-span-4">
@@ -313,12 +308,14 @@
 function routePlannerApp() {
     return {
         authUser: window.__GKE_USER__ || null,
-        selectedRegion: 'Region XII',
+        activeProject: window.__GKE_PROJECT__ || null,
+        regions: [],
+        selectedRegion: 'All Regions',
         isRegionLocked: false,
         drivers: [],
         selectedDriverId: '',
-        contractNo: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
-        lotNo: 'LOT NO. 2, 9 & 11',
+        contractNo: (window.__GKE_PROJECT__?.contract_no) || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
+        lotNo: (window.__GKE_PROJECT__?.cargo_type) || 'LOT NO. 2, 9 & 11',
         stops: [],
         routingMode: 'osrm',
         routeDistanceKm: '0.0',
@@ -336,7 +333,7 @@ function routePlannerApp() {
         // Multi-select Assign Schools modal
         assignModalOpen: false,
         modalSearch: '',
-        modalRegion: 'Region XII',
+        modalRegion: 'All Regions',
         modalDivision: '',
         modalDivisions: [],
         modalSchools: [],
@@ -390,8 +387,17 @@ function routePlannerApp() {
                 this.placeDraftPin(e.latlng.lat, e.latlng.lng);
             });
 
-            // Load drivers
-            const dRes = await fetch('/api/v1/drivers');
+            // Load dynamic regions & drivers
+            const [rRes, dRes] = await Promise.all([fetch('/api/v1/regions'), fetch('/api/v1/drivers')]);
+            if (rRes.ok) {
+                const rData = await rRes.json();
+                this.regions = rData.regions || [];
+                if (rData.project) {
+                    this.activeProject = rData.project;
+                    this.contractNo = rData.project.contract_no || this.contractNo;
+                    this.lotNo = rData.project.cargo_type || this.lotNo;
+                }
+            }
             if (dRes.ok) {
                 this.drivers = (await dRes.json()).drivers || [];
                 if (this.drivers.length > 0) this.selectedDriverId = String(this.drivers[0].id);

@@ -192,18 +192,26 @@
 
                 <div id="driverRouteMap" class="w-full h-48 bg-slate-200 z-10"></div>
 
-                <!-- Color-Coded Stops Selector -->
+                <!-- Color-Coded Stops Selector with Project/Contract Badges -->
                 <div class="p-2.5 flex gap-2 overflow-x-auto text-xs">
                     <template x-for="(stop, idx) in stops" :key="stop.school_id + '-' + idx">
                         <button @click="setActiveStop(stop, idx)"
                                 class="px-2.5 py-1.5 rounded-lg border font-semibold flex-shrink-0 transition text-left flex items-center gap-2"
-                                :class="activeSchool.school_id === stop.school_id
+                                :class="activeSchool.school_id === stop.school_id && Number(activeSchool.id) === Number(stop.school_db_id || stop.id)
                                     ? 'bg-royal-600 text-white border-blue-500 shadow-xs'
                                     : (isDark ? 'bg-slate-900 text-slate-300 border-slate-800' : 'bg-white text-slate-700 border-slate-200')">
                             <span class="w-5 h-5 rounded-full text-white text-center font-black text-[10px] leading-5 flex-shrink-0"
                                   :style="'background:' + statusHex(stop.stop_status || stop.delivery_status)"
                                   x-text="idx + 1"></span>
-                            <span class="truncate max-w-[140px]" x-text="stop.school_name"></span>
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-1">
+                                    <span class="px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wide"
+                                          :class="projectBadgeClass(stop.project_code)"
+                                          x-text="stop.project_code || 'SME2'"></span>
+                                    <span class="font-mono text-[9px] opacity-80" x-text="stop.school_id"></span>
+                                </div>
+                                <div class="truncate max-w-[140px] text-[11px] font-bold leading-tight mt-0.5" x-text="stop.school_name"></div>
+                            </div>
                         </button>
                     </template>
                 </div>
@@ -214,9 +222,14 @@
                  :class="isDark ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'">
                 <div class="flex items-start justify-between gap-2">
                     <div>
-                        <span class="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-royal-700 bg-royal-100 rounded">
-                            DepEd ID: <span x-text="activeSchool.school_id"></span>
-                        </span>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider rounded border"
+                                  :class="projectBadgeClass(activeSchool.projectCode)"
+                                  x-text="activeSchool.projectCode + ' • ' + activeSchool.projectName"></span>
+                            <span class="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-royal-700 bg-royal-100 rounded">
+                                ID: <span x-text="activeSchool.school_id"></span>
+                            </span>
+                        </div>
                         <h2 class="text-sm font-bold mt-1.5 leading-snug" :class="isDark ? 'text-white' : 'text-slate-900'" x-text="activeSchool.name"></h2>
                         <p class="text-xs" :class="isDark ? 'text-slate-400' : 'text-slate-500'" x-text="activeSchool.address"></p>
                     </div>
@@ -227,16 +240,20 @@
 
                 <div class="p-2.5 rounded-lg border text-xs space-y-1"
                      :class="isDark ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'">
-                    <div class="flex justify-between">
-                        <span class="opacity-70">Contract No:</span>
-                        <span class="font-mono font-bold text-[11px]" x-text="activeSchool.contractNo"></span>
+                    <div class="flex justify-between gap-2">
+                        <span class="opacity-70 flex-shrink-0">Project / Cargo:</span>
+                        <span class="font-bold text-indigo-600 dark:text-indigo-300 text-right truncate" x-text="activeSchool.projectName + (activeSchool.cargoType ? ' (' + activeSchool.cargoType + ')' : '')"></span>
                     </div>
-                    <div class="flex justify-between">
-                        <span class="opacity-70">Assigned Lots:</span>
-                        <span class="font-bold text-royal-600" x-text="activeSchool.lotNo + ' (' + activeSchool.cartons + ' ctns)'"></span>
+                    <div class="flex justify-between gap-2">
+                        <span class="opacity-70 flex-shrink-0">Contract No:</span>
+                        <span class="font-mono font-bold text-[11px] text-right truncate" x-text="activeSchool.contractNo"></span>
                     </div>
-                    <div class="flex justify-between">
-                        <span class="opacity-70">GPS Coordinates:</span>
+                    <div class="flex justify-between gap-2">
+                        <span class="opacity-70 flex-shrink-0">Assigned Lots:</span>
+                        <span class="font-bold text-royal-600 text-right" x-text="activeSchool.lotNo + ' (' + activeSchool.cartons + ' ctns)'"></span>
+                    </div>
+                    <div class="flex justify-between gap-2">
+                        <span class="opacity-70 flex-shrink-0">GPS Coordinates:</span>
                         <span class="font-mono text-royal-700 font-bold" x-text="Number(activeSchool.lat).toFixed(5) + ', ' + Number(activeSchool.lng).toFixed(5)"></span>
                     </div>
                 </div>
@@ -401,6 +418,8 @@
                 activeStopIndex: 0,
                 activeSchool: {
                     id: 1, school_id: '130774', name: 'New Buenavista Elementary School',
+                    projectId: 1, projectCode: 'SME2', projectName: 'SME 2 - Science & Math Equipment',
+                    cargoType: 'Science & Math Equipment',
                     address: 'Barangay Buenavista, Surallah, South Cotabato',
                     municipality: 'Surallah', province: 'South Cotabato', region: 'Region XII',
                     altitude: '309.0msnm', contractNo: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
@@ -438,6 +457,13 @@
                     if (norm === 'In-Transit') return '#2563eb';
                     if (norm === 'Delayed' || norm === 'Rejected') return '#dc2626';
                     return '#d97706';
+                },
+                projectBadgeClass(code) {
+                    const c = String(code || '').toUpperCase();
+                    if (c.includes('MEXICO')) return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+                    if (c.includes('TEXTBOOK') || c.includes('TXB')) return 'bg-amber-100 text-amber-900 border-amber-300';
+                    if (c.includes('SME')) return 'bg-indigo-100 text-indigo-800 border-indigo-300';
+                    return 'bg-purple-100 text-purple-800 border-purple-300';
                 },
 
                 get completedStopsCount() {
@@ -491,15 +517,19 @@
                         id: stop.school_db_id || stop.id,
                         school_id: stop.school_id,
                         name: stop.school_name,
+                        projectId: stop.project_id || 1,
+                        projectCode: stop.project_code || 'SME2',
+                        projectName: stop.project_name || 'SME 2 - Science & Math Equipment',
+                        cargoType: stop.project_cargo_type || '',
                         address: stop.complete_address || `${stop.municipality}, ${stop.division}`,
                         municipality: stop.municipality || 'Surallah',
                         province: stop.division || 'South Cotabato',
                         region: stop.region || 'Region XII',
                         altitude: (stop.altitude_m || 309.0) + 'msnm',
-                        contractNo: stop.contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
+                        contractNo: stop.contract_no || stop.project_contract_no || '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
                         lotNo: stop.lot_no || 'LOT NO. 2, 9 & 11',
                         cartons: Number(stop.total_cartons || 27),
-                        consignor: "METRO MOBILIA CORPORATION'S",
+                        consignor: stop.project_client || "METRO MOBILIA CORPORATION'S",
                         truckPlate: this.authUser?.truck_plate || 'LAU 3764',
                         contact_person: stop.received_by || stop.contact_person || 'School Property Custodian',
                         contact_position: stop.received_position || stop.contact_position || 'Property Custodian',
@@ -533,7 +563,7 @@
                             iconAnchor: [13, 13]
                         });
                         L.marker([lat, lng], { icon }).addTo(this.routeLayer)
-                            .bindPopup(`<b>Stop ${i + 1}:</b> ${s.school_name}<br>Status: <strong style="color:${color}">${stLabel}</strong>`);
+                            .bindPopup(`<b>[${s.project_code || 'SME2'}] Stop ${i + 1}:</b> ${s.school_name}<br>ID: ${s.school_id} • ${s.contract_no || s.project_contract_no || ''}<br>Status: <strong style="color:${color}">${stLabel}</strong>`);
                     });
 
                     if (points.length < 2) { this.map.setView(points[0], 13); return; }
@@ -641,9 +671,16 @@
                                 ctx.save();
                                 ctx.textAlign = 'right';
                                 const nowStr = new Date().toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit', hour: 'numeric', minute: '2-digit' });
-                                const lines = [nowStr, `${this.activeSchool.municipality}, ${this.activeSchool.province}`, this.activeSchool.region, 'Altitude:' + this.activeSchool.altitude, this.activeSchool.truckPlate, this.activeSchool.consignor];
-                                ctx.font = 'bold 22px sans-serif';
-                                let y = canvas.height - 155;
+                                const lines = [
+                                    `[${this.activeSchool.projectCode || 'SME2'}] ${this.activeSchool.projectName || ''}`,
+                                    nowStr,
+                                    `${this.activeSchool.municipality}, ${this.activeSchool.province}`,
+                                    this.activeSchool.region,
+                                    'Altitude:' + this.activeSchool.altitude,
+                                    `${this.activeSchool.truckPlate} • ${this.activeSchool.contractNo}`
+                                ];
+                                ctx.font = 'bold 21px sans-serif';
+                                let y = canvas.height - 175;
                                 lines.forEach(line => {
                                     ctx.strokeStyle = 'rgba(0,0,0,0.88)'; ctx.lineWidth = 5; ctx.strokeText(line, canvas.width - 25, y);
                                     ctx.fillStyle = '#ffffff'; ctx.fillText(line, canvas.width - 25, y); y += 26;
@@ -766,7 +803,7 @@
             };
         }
         window.openDeviceMaps = function(lat, lng, schoolName) {
-            return driverPwaApp().openDeviceMaps(lat, lng, schoolName);
+            return driverApp().openDeviceMaps(lat, lng, schoolName);
         };
     </script>
 </body>

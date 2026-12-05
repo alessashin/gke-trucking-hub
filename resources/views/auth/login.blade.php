@@ -31,7 +31,7 @@
     <script src="https://unpkg.com/lucide@latest"></script>
     <style>[x-cloak] { display: none !important; }</style>
 </head>
-<body class="h-full bg-slate-950 font-sans antialiased selection:bg-blue-600 selection:text-white" x-data="loginPage()">
+<body class="h-full bg-slate-950 font-sans antialiased selection:bg-blue-600 selection:text-white" x-data="loginPage()" x-init="init()">
 
     <div class="min-h-screen flex flex-col lg:flex-row">
         <!-- Left Brand Panel (Royal-Blue GKE Aesthetic) -->
@@ -62,12 +62,12 @@
                 <!-- Coverage Summary Badges -->
                 <div class="mt-8 grid grid-cols-2 gap-3 max-w-md">
                     <div class="p-3.5 rounded-xl bg-white/10 border border-white/15 backdrop-blur-xs">
-                        <div class="text-xl font-black text-white">9,734</div>
-                        <div class="text-[11px] text-blue-200 font-medium">Indexed DepEd Schools</div>
+                        <div class="text-xl font-black text-white" x-text="totalSchoolsCount > 0 ? totalSchoolsCount.toLocaleString() : '9,734'">9,734</div>
+                        <div class="text-[11px] text-blue-200 font-medium">Indexed Beneficiary Schools</div>
                     </div>
                     <div class="p-3.5 rounded-xl bg-white/10 border border-white/15 backdrop-blur-xs">
-                        <div class="text-xl font-black text-emerald-300">6 Regions</div>
-                        <div class="text-[11px] text-blue-200 font-medium">VI, VII, VIII, XI, XII &amp; CARAGA</div>
+                        <div class="text-xl font-black text-emerald-300" x-text="(projects.length || 3) + ' Contracts'">3 Contracts</div>
+                        <div class="text-[11px] text-blue-200 font-medium">Multi-Project Dynamic Regions</div>
                     </div>
                 </div>
             </div>
@@ -127,6 +127,23 @@
                             </div>
                         </div>
 
+                        <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">
+                                Workspace / Contract <span class="text-slate-400 font-normal">(Optional)</span>
+                            </label>
+                            <div class="relative">
+                                <i data-lucide="briefcase" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                                <select x-model="selectedProjectId"
+                                        class="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-royal-600 focus:bg-white transition">
+                                    <option value="">Default Active Workspace</option>
+                                    <template x-for="p in projects" :key="p.id">
+                                        <option :value="String(p.id)"
+                                                x-text="p.code + ' — ' + p.name + ' (' + (p.school_count || 0).toLocaleString() + ' schools)'"></option>
+                                    </template>
+                                </select>
+                            </div>
+                        </div>
+
                         <div class="flex items-center justify-between text-xs pt-1">
                             <label class="flex items-center gap-2 cursor-pointer text-slate-600 font-medium">
                                 <input type="checkbox" x-model="remember" class="w-4 h-4 rounded text-royal-600 border-slate-300">
@@ -155,23 +172,42 @@
             return {
                 email: '',
                 password: '',
+                selectedProjectId: '',
+                projects: [],
                 remember: true,
                 showPassword: false,
                 loading: false,
                 errorMsg: '',
+                get totalSchoolsCount() {
+                    return this.projects.reduce((s, p) => s + Number(p.school_count || 0), 0);
+                },
+                async init() {
+                    try {
+                        const res = await fetch('/api/v1/projects/public');
+                        if (res.ok) {
+                            const data = await res.json();
+                            this.projects = data.projects || [];
+                        }
+                    } catch (_) {}
+                    this.$nextTick(() => lucide.createIcons());
+                },
                 async submitLogin() {
                     this.loading = true;
                     this.errorMsg = '';
                     try {
+                        const payload = {
+                            email: this.email.trim(),
+                            password: this.password,
+                            remember: this.remember,
+                            app_mode: 'admin'
+                        };
+                        if (this.selectedProjectId) {
+                            payload.project_id = Number(this.selectedProjectId);
+                        }
                         const res = await fetch('/api/v1/auth/login', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                                email: this.email.trim(),
-                                password: this.password,
-                                remember: this.remember,
-                                app_mode: 'admin'
-                            })
+                            body: JSON.stringify(payload)
                         });
                         const data = await res.json();
                         if (!res.ok) {

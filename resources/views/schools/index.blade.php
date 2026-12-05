@@ -1,7 +1,7 @@
 @extends('layouts.admin')
 
-@section('title', 'DepEd Master School Directory')
-@section('page_title', 'DepEd Beneficiary School Directory (9,734 Indexed Schools)')
+@section('title', 'Master School Directory')
+@section('page_title', 'Beneficiary School Directory & Delivery Status Ledger')
 
 @section('content')
 <div class="space-y-5" x-data="schoolsDirectory()" x-init="init()">
@@ -9,11 +9,13 @@
     <!-- Header Toolbar with Excel Import/Export -->
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 bg-white rounded-xl shadow-xs border border-slate-200/80">
         <div>
-            <h3 class="text-base font-black text-slate-900">DepEd Master School Directory &amp; Delivery Status Ledger</h3>
+            <h3 class="text-base font-black text-slate-900">
+                <span x-text="(activeProject?.name || 'DepEd') + ' — Master School Directory'"></span>
+            </h3>
             <p class="text-xs text-slate-500 mt-0.5">
-                Showing <strong x-text="schools.length"></strong> of <strong x-text="total.toLocaleString()"></strong> matching schools
+                Showing <strong x-text="schools.length"></strong> of <strong x-text="total.toLocaleString()"></strong> matching schools across <strong x-text="regions.length"></strong> detected region(s)
                 <span class="text-slate-400">&bull;</span>
-                Synced with <span class="font-semibold text-royal-700">updatedSME.pdf</span> &amp; <span class="font-semibold text-emerald-700">deped_schools.xlsx</span> (Remarks &amp; Authorization inline-editable)
+                Remarks &amp; Authorization inline-editable
             </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -47,14 +49,10 @@
         <div class="md:col-span-2">
             <select x-model="selectedRegion" :disabled="isRegionLocked" @change="selectedDivision = ''; page = 1; loadSchools()"
                     class="w-full py-2 px-2.5 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
-                <option value="NATIONWIDE">All Nationwide (9,734 Schools)</option>
-                <option value="All Regions">Target GKE Regions (VI–XII, CARAGA)</option>
-                <option value="Region VI">Region VI</option>
-                <option value="Region VII">Region VII</option>
-                <option value="Region VIII">Region VIII</option>
-                <option value="Region XI">Region XI</option>
-                <option value="Region XII">Region XII</option>
-                <option value="CARAGA Region">CARAGA Region</option>
+                <option value="All Regions" x-text="'All Regions (' + regions.length + ')'">All Regions</option>
+                <template x-for="reg in regions" :key="reg">
+                    <option :value="reg" x-text="reg"></option>
+                </template>
             </select>
         </div>
 
@@ -245,13 +243,15 @@
 function schoolsDirectory() {
     return {
         authUser: window.__GKE_USER__ || null,
+        activeProject: window.__GKE_PROJECT__ || null,
         schools: [],
+        regions: [],
         divisions: [],
         total: 0,
         page: 1,
         limit: 50,
         search: '',
-        selectedRegion: 'NATIONWIDE',
+        selectedRegion: 'All Regions',
         selectedDivision: '',
         selectedStatus: '',
         selectedAuthFilter: '',
@@ -296,8 +296,10 @@ function schoolsDirectory() {
                 const res = await fetch('/api/v1/schools?' + p.toString());
                 if (res.ok) {
                     const data = await res.json();
+                    if (data.project) this.activeProject = data.project;
                     this.schools = data.schools || [];
                     this.total = data.total || 0;
+                    this.regions = data.regions || [];
                     this.divisions = data.divisions || [];
                 }
             } finally {
