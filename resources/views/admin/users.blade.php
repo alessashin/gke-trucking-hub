@@ -257,12 +257,17 @@
                     </div>
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Assigned Region</label>
-                        <select x-model="editingUser.assigned_region" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
-                            <option value="All Regions">All Regions</option>
+                        <input type="text" list="userDynamicRegionsList" x-model="editingUser.assigned_region"
+                               placeholder="All Regions or type/select region..."
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
+                        <datalist id="userDynamicRegionsList">
+                            <option value="All Regions"></option>
                             <template x-for="reg in regions" :key="reg">
-                                <option :value="reg" x-text="reg"></option>
+                                <option :value="reg"></option>
                             </template>
-                        </select>
+                        </datalist>
+                        <p class="text-[10px] text-slate-400 mt-1"
+                           x-text="regions.length > 0 ? ('Select from ' + regions.length + ' detected region(s) or type a custom region.') : 'No regions loaded yet — you can type a custom region now or upload the Excel file later.'"></p>
                     </div>
                 </div>
                 <div class="grid grid-cols-2 gap-3">

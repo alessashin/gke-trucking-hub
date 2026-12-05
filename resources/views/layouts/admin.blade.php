@@ -485,6 +485,10 @@
                             </button>
                         </template>
                     </div>
+                    <p x-show="drawerListTab === 'groups' && chatGroupChannels.filter(c => c.type === 'region_gc').length === 0" x-cloak
+                       class="text-[10px] text-slate-500 px-1">
+                        No regions loaded yet &mdash; Upload this contract's Excel file to auto-create regional <span class="font-mono"># [Region] GC</span> channels.
+                    </p>
                 </div>
 
                 <!-- Messages Feed -->
@@ -641,7 +645,7 @@
                                 <span>Master Excel (.xlsx) Upload (Optional — Upload Now or Later)</span>
                             </div>
                             <p class="text-[11px] text-slate-500 mt-0.5">
-                                Regions (e.g. CAR, NCR, Region III, IV-A, VI–XII, CARAGA) &amp; divisions are detected automatically from your Excel file.
+                                All regions, divisions, dynamic lots, and school statuses are detected automatically from every worksheet in your Excel file.
                             </p>
                         </div>
                         <label class="cursor-pointer px-3 py-1.5 bg-royal-600 hover:bg-royal-700 text-white rounded-lg font-bold flex-shrink-0 transition">

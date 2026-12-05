@@ -462,7 +462,7 @@
                 routingMode: 'osrm',
                 routeDistanceKm: '0.0',
 
-                coordinator: { name: 'Steph (Region XII Coordinator)', phone: '0917-339-1108' },
+                coordinator: { name: 'GKE Dispatch HQ', phone: '' },
                 chatOpen: false,
                 driverChatTab: 'direct', // 'direct' | 'region_gc'
                 driverCoordChannel: null,
@@ -478,7 +478,7 @@
                     projectId: 1, projectCode: 'SME2', projectName: 'SME 2 - Science & Math Equipment',
                     cargoType: 'Science & Math Equipment',
                     address: 'Barangay Buenavista, Surallah, South Cotabato',
-                    municipality: 'Surallah', province: 'South Cotabato', region: 'Region XII',
+                    municipality: '', province: '', region: '',
                     altitude: '309.0msnm', contractNo: '2025-BLR4(001)-BVI-CB002-C171, C173 & C174',
                     lotNo: 'LOT NO. 2, 9 & 11', lotAllocations: {}, cartons: 27, consignor: "METRO MOBILIA CORPORATION'S",
                     truckPlate: 'LAU 3764', contact_person: 'Berlyn C. Malones',
@@ -593,7 +593,7 @@
                         address: stop.complete_address || `${stop.municipality}, ${stop.division}`,
                         municipality: stop.municipality || 'Surallah',
                         province: stop.division || 'South Cotabato',
-                        region: stop.region || 'Region XII',
+                        region: stop.region || '',
                         altitude: (stop.altitude_m || 309.0) + 'msnm',
                         contractNo: stop.contract_no || stop.project_contract_no || '',
                         lotNo: stop.assigned_lots_label || stop.lot_no || 'NO LOTS ASSIGNED',

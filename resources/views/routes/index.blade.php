@@ -83,11 +83,14 @@
                         <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px] mb-1">Region Scope</label>
                         <select x-model="selectedRegion" :disabled="isRegionLocked"
                                 class="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-800">
-                            <option value="All Regions">All Regions</option>
+                            <option value="All Regions" x-text="'All Regions (' + regions.length + ')'">All Regions</option>
                             <template x-for="reg in regions" :key="reg">
                                 <option :value="reg" x-text="reg"></option>
                             </template>
                         </select>
+                        <p x-show="regions.length === 0" x-cloak class="mt-1 text-[10px] text-amber-700 font-semibold">
+                            No regions loaded yet &mdash; Upload this contract's Excel file to populate its regions and schools.
+                        </p>
                     </div>
                     <div>
                         <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px] mb-1">Field Driver &amp; Truck</label>
@@ -425,7 +428,7 @@ function routePlannerApp() {
                     const data = await res.json();
                     if (data.stops && data.stops.length > 0) {
                         this.stops = data.stops.map(s => ({ ...s, id: s.school_db_id || s.id }));
-                        if (!this.isRegionLocked && data.driver?.assigned_region && data.driver.assigned_region !== 'All Regions') {
+                        if (!this.isRegionLocked && data.driver?.assigned_region && data.driver.assigned_region !== 'All Regions' && this.regions.includes(data.driver.assigned_region)) {
                             this.selectedRegion = data.driver.assigned_region;
                             this.modalRegion = data.driver.assigned_region;
                         }

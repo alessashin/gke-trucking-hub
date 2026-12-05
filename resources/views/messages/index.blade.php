@@ -139,6 +139,10 @@
                             </div>
                         </button>
                     </template>
+                    <div x-show="loaded && !isDriver && groupChannels.filter(c => c.type === 'region_gc').length === 0" x-cloak
+                         class="px-3 py-2.5 bg-blue-50/70 rounded-xl border border-dashed border-royal-200 text-[11px] text-royal-800">
+                        No regions loaded yet &mdash; Upload this contract's Excel file to populate its regions and regional group chats (<code class="font-mono"># [Region] GC</code>).
+                    </div>
                 </div>
             </div>
 

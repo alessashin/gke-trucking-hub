@@ -114,7 +114,7 @@
                                 <div class="text-[10px] text-slate-400 font-mono" x-text="s.batch_number"></div>
                             </td>
                             <td class="py-3 px-4">
-                                <span class="px-2 py-0.5 bg-royal-50 text-royal-800 rounded font-bold text-[10px]" x-text="s.region || 'Region XII'"></span>
+                                <span class="px-2 py-0.5 bg-royal-50 text-royal-800 rounded font-bold text-[10px]" x-text="s.region || 'All Regions'"></span>
                                 <div class="text-[11px] text-slate-600 mt-0.5" x-text="s.origin_hub"></div>
                             </td>
                             <td class="py-3 px-4">

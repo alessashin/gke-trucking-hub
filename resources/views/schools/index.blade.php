@@ -37,6 +37,13 @@
         <button @click="toast = ''" class="text-base leading-none">&times;</button>
     </div>
 
+    <!-- Empty Contract Notice (when no Excel uploaded yet) -->
+    <div x-show="!loading && regions.length === 0 && total === 0" x-cloak
+         class="p-5 bg-blue-50/70 border border-dashed border-royal-300 rounded-xl text-center space-y-1.5">
+        <div class="text-xs font-black text-royal-900">No regions loaded yet &mdash; Upload this contract's Excel file to populate its regions and schools</div>
+        <p class="text-[11px] text-slate-500">Click <strong>Upload Excel (.xlsx)</strong> above to automatically detect every worksheet's regions, divisions, lots, and schools for <strong x-text="activeProject?.name || 'this workspace'"></strong>.</p>
+    </div>
+
     <!-- Filters Bar (Search + Region + Division + Status + Remarks/Authorization) -->
     <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80 grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
         <div class="md:col-span-4 relative">
@@ -119,7 +126,8 @@
                     </template>
                     <template x-if="!loading && schools.length === 0">
                         <tr>
-                            <td colspan="7" class="py-10 text-center text-slate-400 font-semibold">No schools match your current search/filter.</td>
+                            <td colspan="7" class="py-10 text-center text-slate-400 font-semibold"
+                                x-text="regions.length === 0 ? 'No regions loaded yet — Upload this contract\'s Excel file to populate its regions and schools.' : 'No schools match your current search/filter.'"></td>
                         </tr>
                     </template>
                     <template x-for="s in schools" :key="s.id">

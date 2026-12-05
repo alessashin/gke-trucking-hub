@@ -163,12 +163,17 @@
                 <div class="grid grid-cols-2 gap-3">
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Assigned Region *</label>
-                        <select x-model="form.assigned_region" required class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
-                            <option value="All Regions">All Regions</option>
+                        <input type="text" list="driverDynamicRegionsList" x-model="form.assigned_region" required
+                               placeholder="All Regions or type/select region..."
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
+                        <datalist id="driverDynamicRegionsList">
+                            <option value="All Regions"></option>
                             <template x-for="reg in regions" :key="reg">
-                                <option :value="reg" x-text="reg"></option>
+                                <option :value="reg"></option>
                             </template>
-                        </select>
+                        </datalist>
+                        <p class="text-[10px] text-slate-400 mt-1"
+                           x-text="regions.length > 0 ? ('Pick from ' + regions.length + ' detected region(s) or type a custom region.') : 'No regions loaded yet — type a custom region or upload this contract\'s Excel file.'"></p>
                     </div>
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Assigned Vehicle</label>
@@ -258,7 +263,7 @@ function driversPageApp() {
             license_no: '',
             license_expiry: '2028-06-30',
             phone: '',
-            assigned_region: 'Region XII',
+            assigned_region: 'All Regions',
             assigned_vehicle_id: '',
             email: '',
             password: ''
@@ -301,7 +306,7 @@ function driversPageApp() {
                 license_no: '',
                 license_expiry: '2028-06-30',
                 phone: '',
-                assigned_region: 'Region XII',
+                assigned_region: this.regions[0] || 'All Regions',
                 assigned_vehicle_id: '',
                 email: '',
                 password: ''

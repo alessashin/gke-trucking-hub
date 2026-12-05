@@ -84,15 +84,15 @@
         </div>
     </div>
 
-    <!-- EMPTY WORKSPACE ONBOARDING CARD (e.g. MEXICO, Textbooks, or new contract before first Excel upload) -->
-    <div x-show="loaded && (summary.nationwideTotal || 0) === 0" x-cloak
+    <!-- EMPTY WORKSPACE ONBOARDING CARD (brand-new contract before first Excel upload) -->
+    <div x-show="loaded && ((summary.nationwideTotal || 0) === 0 || regionalCards.length === 0)" x-cloak
          class="bg-white rounded-2xl border-2 border-dashed border-royal-300 p-8 text-center space-y-3 shadow-xs">
         <div class="w-12 h-12 mx-auto rounded-2xl bg-royal-50 text-royal-700 flex items-center justify-center">
             <i data-lucide="file-spreadsheet" class="w-6 h-6"></i>
         </div>
-        <h2 class="text-base font-black text-slate-900" x-text="'Workspace Ready: ' + (activeProject?.name || 'New Contract')"></h2>
+        <h2 class="text-base font-black text-slate-900">No regions loaded yet</h2>
         <p class="text-xs text-slate-500 max-w-lg mx-auto">
-            No schools have been imported into <strong x-text="activeProject?.name"></strong> yet. Upload this contract's master Excel (<code class="font-mono text-royal-700">.xlsx</code>) file below — all regions (e.g. CAR, NCR, Region III, IV-A, VI–XII, CARAGA), divisions, lots, and statuses will be detected automatically.
+            No regions loaded yet &mdash; Upload this contract's Excel file (<code class="font-mono text-royal-700">.xlsx</code>) to populate its regions and schools for <strong x-text="activeProject?.name || 'this contract'"></strong>. All worksheets, regions, divisions, lots, and statuses are detected automatically.
         </p>
         <div class="pt-1">
             <label class="cursor-pointer inline-flex items-center gap-2 px-5 py-2.5 bg-royal-700 hover:bg-royal-800 text-white rounded-xl text-xs font-bold shadow-md transition">

@@ -223,6 +223,7 @@ async function getProjectsWithStats(authUser = null) {
         .map(p => ({
             ...p,
             lot_schema: parseJsonSafe(p.lot_schema, []),
+            regions_json: parseJsonSafe(p.regions_json, []),
             school_count: Number(p.school_count || 0),
             region_count: Number(p.region_count || 0),
             done_count: Number(p.done_count || 0)
@@ -789,28 +790,43 @@ async function handleRequest(req, res) {
             let groupChannels = [];
 
             if (userIsDriver) {
-                const driverRegion = (authUser.assigned_region && authUser.assigned_region !== 'All Regions')
-                    ? authUser.assigned_region
-                    : 'Region XII';
-
-                // Ensure regional GC exists for driver's region
-                let regGc = await db.get(
-                    "SELECT * FROM chat_channels WHERE project_id = ? AND type = 'region_gc' AND region = ? LIMIT 1",
-                    [activeProjectId, driverRegion]
-                );
-                if (!regGc) {
-                    const ins = await db.run(
-                        `INSERT INTO chat_channels (project_id, type, region, name, dm_key, created_at)
-                         VALUES (?, 'region_gc', ?, ?, '', ?)`,
-                        [activeProjectId, driverRegion, `# ${driverRegion} GC`, now]
-                    );
-                    regGc = await db.get('SELECT * FROM chat_channels WHERE id = ?', [ins.lastInsertRowid]);
+                let driverRegion = (authUser.assigned_region && authUser.assigned_region !== 'All Regions')
+                    ? String(authUser.assigned_region).trim()
+                    : '';
+                if (!driverRegion) {
+                    const activeRoute = await db.get('SELECT region FROM routes WHERE driver_id = ? AND region IS NOT NULL AND region != \'\' ORDER BY id DESC LIMIT 1', [authUser.id]);
+                    if (activeRoute?.region && activeRoute.region !== 'All Regions') {
+                        driverRegion = String(activeRoute.region).trim();
+                    }
                 }
-                driverRegionGc = await enrichChannel(regGc);
-                groupChannels = [driverRegionGc];
+                if (!driverRegion) {
+                    const firstProjReg = await db.get(
+                        `SELECT DISTINCT region FROM schools WHERE project_id = ? AND region IS NOT NULL AND region != '' ORDER BY region ASC LIMIT 1`,
+                        [activeProjectId]
+                    );
+                    if (firstProjReg?.region) driverRegion = String(firstProjReg.region).trim();
+                }
+
+                // Ensure regional GC exists if driver has a resolved region
+                if (driverRegion) {
+                    let regGc = await db.get(
+                        "SELECT * FROM chat_channels WHERE project_id = ? AND type = 'region_gc' AND region = ? LIMIT 1",
+                        [activeProjectId, driverRegion]
+                    );
+                    if (!regGc) {
+                        const ins = await db.run(
+                            `INSERT INTO chat_channels (project_id, type, region, name, dm_key, created_at)
+                             VALUES (?, 'region_gc', ?, ?, '', ?)`,
+                            [activeProjectId, driverRegion, `# ${driverRegion} GC`, now]
+                        );
+                        regGc = await db.get('SELECT * FROM chat_channels WHERE id = ?', [ins.lastInsertRowid]);
+                    }
+                    driverRegionGc = await enrichChannel(regGc);
+                    groupChannels = [driverRegionGc];
+                }
 
                 // Find assigned Region Coordinator (exact region -> All Regions coordinator -> Super Admin -> any Coordinator)
-                const coord = enrichedUsers.find(u => u.role === 'Region Coordinator' && u.assigned_region === driverRegion)
+                const coord = (driverRegion ? enrichedUsers.find(u => u.role === 'Region Coordinator' && u.assigned_region === driverRegion) : null)
                     || enrichedUsers.find(u => u.role === 'Region Coordinator' && (!u.assigned_region || u.assigned_region === 'All Regions'))
                     || enrichedUsers.find(u => u.role === 'Super Admin' && (String(u.email || '').includes('coord') || String(u.name || '').toLowerCase().includes('steph')))
                     || enrichedUsers.find(u => u.role === 'Super Admin')
@@ -1118,7 +1134,17 @@ async function handleRequest(req, res) {
                     extraHeaders['Set-Cookie'] = `gke_project_id=${newId}; Path=/; SameSite=Lax; Max-Age=604800`;
                 }
 
-                return sendJson(res, { ok: true, project: { ...created, school_count: 0, region_count: 0, done_count: 0 } }, 201, extraHeaders);
+                return sendJson(res, {
+                    ok: true,
+                    project: {
+                        ...created,
+                        lot_schema: parseJsonSafe(created?.lot_schema, []),
+                        regions_json: parseJsonSafe(created?.regions_json, []),
+                        school_count: 0,
+                        region_count: 0,
+                        done_count: 0
+                    }
+                }, 201, extraHeaders);
             } catch (err) {
                 return sendJson(res, { error: err.message }, 400);
             }
@@ -1607,16 +1633,21 @@ async function handleRequest(req, res) {
                     );
                 }
             }
-            const coord = await db.get(
-                "SELECT name, email, phone, assigned_region FROM users WHERE role = 'Region Coordinator' AND assigned_region = ? LIMIT 1",
-                [route?.region || 'Region XII']
-            ) || await db.get("SELECT name, email, phone, assigned_region FROM users WHERE role = 'Region Coordinator' LIMIT 1");
+            const routeReg = route?.region && route.region !== 'All Regions' ? route.region : '';
+            const coord = (routeReg
+                ? await db.get(
+                    "SELECT name, email, phone, assigned_region FROM users WHERE role = 'Region Coordinator' AND assigned_region = ? LIMIT 1",
+                    [routeReg]
+                )
+                : null)
+                || await db.get("SELECT name, email, phone, assigned_region FROM users WHERE role = 'Region Coordinator' LIMIT 1")
+                || await db.get("SELECT name, email, phone, assigned_region FROM users WHERE role = 'Super Admin' LIMIT 1");
 
             return sendJson(res, {
                 route,
                 stops: stops.map(enrichSchoolDynamicLots),
                 project: activeProject,
-                coordinator: coord || { name: 'Steph (Region XII Coordinator)', phone: '0917-339-1108', assigned_region: 'Region XII' }
+                coordinator: coord || { name: 'GKE Dispatch HQ', phone: '', assigned_region: routeReg || 'All Regions' }
             });
         }
 
@@ -1648,7 +1679,12 @@ async function handleRequest(req, res) {
 
         // 6B. Fleet Vehicles CRUD (/api/v1/vehicles)
         if (pathname === '/api/v1/vehicles' && method === 'GET') {
-            const vehicles = await db.query('SELECT * FROM vehicles ORDER BY id ASC');
+            const vehicles = await db.query(
+                `SELECT v.*, u.assigned_region as driver_region
+                 FROM vehicles v
+                 LEFT JOIN users u ON u.id = v.assigned_driver_id
+                 ORDER BY v.id ASC`
+            );
             return sendJson(res, { vehicles });
         }
 
@@ -1806,14 +1842,14 @@ async function handleRequest(req, res) {
                         String(b.name).trim(),
                         String(b.email).trim().toLowerCase(),
                         hashPassword(b.password),
-                        b.assigned_region || 'Region XII',
+                        String(b.assigned_region || '').trim() || 'All Regions',
                         b.phone || '',
                         b.license_no || '',
                         b.license_expiry || '',
                         Number(b.years_exp || 3),
                         4.8,
                         0,
-                        b.home_base || `${b.assigned_region || 'Region XII'} Hub`,
+                        b.home_base || (String(b.assigned_region || '').trim() ? `${String(b.assigned_region).trim()} Hub` : 'GKE Central Hub'),
                         vehicleId,
                         truckPlate,
                         new Date().toISOString()
@@ -2056,7 +2092,7 @@ async function handleRequest(req, res) {
             const r = await db.run(
                 `INSERT INTO messages (sender_type, sender_name, sender_role, driver_id, school_id, region, message, created_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [senderType, body.sender_name || authUser.name, body.sender_role || authUser.role, authUser.id, body.school_id || null, body.region || authUser.assigned_region || 'Region XII', text, now]
+                [senderType, body.sender_name || authUser.name, body.sender_role || authUser.role, authUser.id, body.school_id || null, body.region || authUser.assigned_region || 'All Regions', text, now]
             );
             const inserted = await db.get('SELECT * FROM messages WHERE id = ?', [r.lastInsertRowid]);
             return sendJson(res, { ok: true, message: inserted }, 201);
@@ -2254,7 +2290,7 @@ async function handleRequest(req, res) {
                         await db.run(
                             `INSERT INTO messages (sender_type, sender_name, sender_role, driver_id, school_id, region, message, created_at)
                              VALUES ('coordinator', ?, ?, ?, ?, ?, ?, ?)`,
-                            [authUser.name, authUser.role, del.driver_id || authUser.id, del.school_id, school?.region || 'Region XII', `POD Re-take Needed [${school?.school_name || 'School'} • ${photo.slot_code}]: ${reason}`, now]
+                            [authUser.name, authUser.role, del.driver_id || authUser.id, del.school_id, school?.region || 'All Regions', `POD Re-take Needed [${school?.school_name || 'School'} • ${photo.slot_code}]: ${reason}`, now]
                         );
                     }
                 } else if (allApproved) {
@@ -2582,6 +2618,7 @@ async function bootstrap() {
 
     const allProjects = await getProjectsWithStats(null);
     for (const proj of allProjects) {
+        await db.syncProjectRegionsJson(proj.id);
         await db.ensureProjectChatChannels(proj.id);
     }
     console.log(`📁 Active Workspaces (${allProjects.length}): ${allProjects.map(p => `${p.code} (${p.school_count} schools)`).join(' | ')}`);

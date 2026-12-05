@@ -17,10 +17,22 @@
             <button @click="focusMatching()" class="px-4 py-2 bg-royal-600 hover:bg-royal-700 text-white font-bold rounded-lg">Locate</button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+            <select x-model="selectedRegion" @change="renderVehicleMarkers(); fitAllVehicles()"
+                    class="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg font-semibold text-slate-700">
+                <option value="" x-text="'All Regions (' + regions.length + ')'">All Regions</option>
+                <template x-for="reg in regions" :key="reg">
+                    <option :value="reg" x-text="reg"></option>
+                </template>
+            </select>
             <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-[10px]">● GPS Telemetry Live</span>
-            <button @click="fitAllVehicles()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg">Show All Fleet</button>
+            <button @click="selectedRegion = ''; renderVehicleMarkers(); fitAllVehicles()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg">Show All Fleet</button>
             <a href="/vehicles" class="px-3 py-1.5 bg-royal-50 hover:bg-royal-100 text-royal-800 font-bold rounded-lg">Fleet Vehicles &rarr;</a>
         </div>
+    </div>
+
+    <div x-show="regionsLoaded && regions.length === 0" x-cloak
+         class="p-3.5 bg-blue-50/70 border border-dashed border-royal-300 rounded-xl text-xs font-semibold text-royal-900">
+        No regions loaded yet &mdash; Upload this contract's Excel file to populate its regions and schools.
     </div>
 
     <!-- Active Vehicles Map + Sidebar -->
@@ -47,13 +59,13 @@
             <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
                 <div class="flex items-center gap-2 font-bold text-xs text-slate-800">
                     <i data-lucide="truck" class="w-4 h-4 text-royal-600"></i>
-                    <span>Live Fleet Roster (<span x-text="vehicles.length"></span>)</span>
+                    <span>Live Fleet Roster (<span x-text="filteredVehicles.length"></span>)</span>
                 </div>
                 <span class="px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded">● Live</span>
             </div>
 
             <div class="space-y-2.5 text-xs max-h-[450px] overflow-y-auto pr-1">
-                <template x-for="v in vehicles" :key="v.id">
+                <template x-for="v in filteredVehicles" :key="v.id">
                     <div @click="focusVehicle(v)"
                          class="p-3 rounded-xl border-2 cursor-pointer transition"
                          :class="focusedVehicle && focusedVehicle.id === v.id
@@ -87,10 +99,23 @@
 function liveTrackingApp() {
     return {
         vehicles: [],
+        regions: [],
+        regionsLoaded: false,
+        selectedRegion: '',
         focusedVehicle: null,
         searchQuery: '',
         map: null,
         markersById: {},
+
+        get filteredVehicles() {
+            if (!this.selectedRegion) return this.vehicles;
+            const target = this.selectedRegion.toLowerCase();
+            return this.vehicles.filter(v => {
+                const drvReg = String(v.driver_region || '').toLowerCase();
+                const loc = String(v.current_location || '').toLowerCase();
+                return drvReg === target || loc.includes(target);
+            });
+        },
 
         vehicleHex(st) {
             if (st === 'Active') return '#16a34a';
@@ -105,7 +130,16 @@ function liveTrackingApp() {
                 maxZoom: 19
             }).addTo(this.map);
 
-            const res = await fetch('/api/v1/vehicles');
+            const [regRes, res] = await Promise.all([
+                fetch('/api/v1/regions'),
+                fetch('/api/v1/vehicles')
+            ]);
+            if (regRes.ok) {
+                const rData = await regRes.json();
+                this.regions = rData.regions || [];
+            }
+            this.regionsLoaded = true;
+
             if (res.ok) {
                 const data = await res.json();
                 this.vehicles = data.vehicles || [];
@@ -130,8 +164,9 @@ function liveTrackingApp() {
         },
 
         renderVehicleMarkers() {
+            Object.values(this.markersById).forEach(m => this.map.removeLayer(m));
             this.markersById = {};
-            this.vehicles.forEach(v => {
+            this.filteredVehicles.forEach(v => {
                 const lat = Number(v.current_lat || 10.3157);
                 const lng = Number(v.current_lng || 123.8854);
                 const bg = this.vehicleHex(v.status);
@@ -159,7 +194,7 @@ function liveTrackingApp() {
         focusMatching() {
             const q = this.searchQuery.toLowerCase().trim();
             if (!q) return this.fitAllVehicles();
-            const match = this.vehicles.find(v =>
+            const match = this.filteredVehicles.find(v =>
                 v.truck_code.toLowerCase().includes(q)
                 || v.plate_number.toLowerCase().includes(q)
                 || (v.assigned_driver_name || '').toLowerCase().includes(q)
@@ -169,7 +204,7 @@ function liveTrackingApp() {
 
         fitAllVehicles() {
             this.focusedVehicle = null;
-            const pts = this.vehicles.map(v => [Number(v.current_lat || 10.3157), Number(v.current_lng || 123.8854)]);
+            const pts = this.filteredVehicles.map(v => [Number(v.current_lat || 10.3157), Number(v.current_lng || 123.8854)]);
             if (pts.length > 0) this.map.fitBounds(L.latLngBounds(pts), { padding: [45, 45] });
         }
     };
