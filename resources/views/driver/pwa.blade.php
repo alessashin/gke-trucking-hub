@@ -135,7 +135,8 @@
                             class="px-2.5 py-1 bg-royal-600 hover:bg-royal-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1 shadow-xs transition">
                         <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
                         <span>Live Chat</span>
-                        <span class="px-1 bg-white/25 rounded-full text-[9px]" x-text="chatMessages.length"></span>
+                        <span x-show="chatTotalUnread > 0" class="px-1.5 bg-rose-500 text-white rounded-full text-[9px] font-black" x-text="chatTotalUnread"></span>
+                        <span x-show="chatTotalUnread === 0" class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span>
                     </button>
                 </div>
 
@@ -356,26 +357,70 @@
             </button>
         </main>
 
-        <!-- IN-APP LIVE CHAT DRAWER -->
+        <!-- IN-APP TWO-TAB OPERATIONS CHAT DRAWER (Direct to Coordinator + Regional Team GC) -->
         <div x-show="chatOpen" x-cloak class="absolute inset-0 z-50 flex flex-col justify-end bg-slate-950/60 backdrop-blur-xs">
-            <div class="bg-white dark:bg-slate-900 rounded-t-2xl shadow-2xl h-[78%] flex flex-col border-t border-slate-200 dark:border-slate-700">
-                <div class="px-4 py-3.5 bg-royal-950 text-white rounded-t-2xl flex items-center justify-between">
-                    <div class="flex items-center gap-2">
-                        <i data-lucide="message-circle" class="w-5 h-5 text-emerald-400"></i>
-                        <div>
-                            <h3 class="text-xs font-black">Live Dispatch Chat</h3>
-                            <p class="text-[10px] text-blue-200" x-text="'Connected to ' + coordinator.name"></p>
+            <div class="bg-white dark:bg-slate-900 rounded-t-2xl shadow-2xl h-[82%] flex flex-col border-t border-slate-200 dark:border-slate-700">
+                <div class="px-4 py-3 bg-royal-950 text-white rounded-t-2xl flex items-center justify-between">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <i data-lucide="messages-square" class="w-5 h-5 text-emerald-400 flex-shrink-0"></i>
+                        <div class="min-w-0">
+                            <h3 class="text-xs font-black truncate">Operations Chat</h3>
+                            <p class="text-[10px] text-blue-200 truncate"
+                               x-text="driverChatTab === 'direct'
+                                   ? ('Direct DM • ' + (driverCoordChannel?.name || coordinator.name) + (driverCoordChannel?.is_online ? ' (Online)' : ''))
+                                   : ((driverRegionGc?.region || authUser?.assigned_region || 'Region') + ' Team Group Chat')"></p>
                         </div>
                     </div>
                     <button @click="chatOpen = false" class="p-1 text-blue-200 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
                 </div>
 
+                <!-- Two Clean Driver Tabs: Direct to Coordinator | [Region] Team GC -->
+                <div class="p-2 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-1.5 text-[11px] font-bold">
+                    <button type="button" @click="switchDriverChatTab('direct')"
+                            class="py-2 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition"
+                            :class="driverChatTab === 'direct'
+                                ? 'bg-royal-700 text-white shadow-xs'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'">
+                        <span class="w-2 h-2 rounded-full flex-shrink-0"
+                              :class="driverCoordChannel?.is_online ? 'bg-emerald-400' : 'bg-slate-400'"></span>
+                        <span class="truncate">Direct to Coordinator</span>
+                        <span x-show="(driverCoordChannel?.unread_count || 0) > 0"
+                              class="px-1.5 rounded-full text-[9px] font-black bg-rose-500 text-white"
+                              x-text="driverCoordChannel.unread_count"></span>
+                    </button>
+
+                    <button type="button" @click="switchDriverChatTab('region_gc')"
+                            class="py-2 px-2.5 rounded-xl flex items-center justify-center gap-1.5 transition"
+                            :class="driverChatTab === 'region_gc'
+                                ? 'bg-royal-700 text-white shadow-xs'
+                                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'">
+                        <span class="font-black text-sky-400">#</span>
+                        <span class="truncate" x-text="(driverRegionGc?.region || authUser?.assigned_region || 'Regional') + ' Team GC'"></span>
+                        <span x-show="(driverRegionGc?.unread_count || 0) > 0"
+                              class="px-1.5 rounded-full text-[9px] font-black bg-rose-500 text-white"
+                              x-text="driverRegionGc.unread_count"></span>
+                    </button>
+                </div>
+
                 <div id="driverChatFeed" class="flex-1 p-3.5 overflow-y-auto space-y-2.5 bg-slate-50 dark:bg-slate-950">
+                    <template x-if="chatMessages.length === 0">
+                        <div class="text-center py-8 text-xs text-slate-400">
+                            <p class="font-bold" x-text="driverChatTab === 'direct' ? 'Direct 1-on-1 chat with your Region Coordinator' : 'Regional Team Group Chat (Drivers & Coordinator)'"></p>
+                            <p class="text-[10px] mt-1">Send an update or tap a quick status chip below.</p>
+                        </div>
+                    </template>
                     <template x-for="m in chatMessages" :key="m.id">
-                        <div class="flex flex-col" :class="m.sender_type === 'driver' ? 'items-end' : 'items-start'">
-                            <span class="text-[9px] font-bold text-slate-400 px-1 mb-0.5" x-text="m.sender_name + ' • ' + (m.created_at || '')"></span>
-                            <div class="max-w-[85%] px-3 py-2 rounded-2xl text-xs shadow-xs"
-                                 :class="m.sender_type === 'driver' ? 'bg-royal-600 text-white rounded-br-sm' : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-bl-sm'">
+                        <div class="flex flex-col" :class="Number(m.sender_id) === Number(authUser?.id) ? 'items-end' : 'items-start'">
+                            <div class="flex items-center gap-1 px-1 mb-0.5">
+                                <span class="text-[9px] font-bold text-slate-500 dark:text-slate-400" x-text="m.sender_name"></span>
+                                <span class="px-1 py-0.2 rounded text-[8px] font-black uppercase bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200"
+                                      x-text="m.role_badge || m.sender_role"></span>
+                                <span class="text-[9px] text-slate-400 font-mono" x-text="formatChatTime(m.created_at)"></span>
+                            </div>
+                            <div class="max-w-[85%] px-3 py-2 rounded-2xl text-xs shadow-xs break-words"
+                                 :class="Number(m.sender_id) === Number(authUser?.id)
+                                     ? 'bg-royal-600 text-white rounded-br-sm'
+                                     : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-bl-sm'">
                                 <p x-text="m.message"></p>
                             </div>
                         </div>
@@ -383,15 +428,16 @@
                 </div>
 
                 <div class="px-3 py-1.5 bg-slate-100 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex gap-1.5 overflow-x-auto text-[10px]">
-                    <button @click="sendQuickChat('Arrived at ' + activeSchool.name + ', unloading now.')" class="px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full font-bold whitespace-nowrap">📍 Arrived</button>
-                    <button @click="sendQuickChat('All 4 POD photos & 3 IDs uploaded. Receiver details synced!')" class="px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full font-bold whitespace-nowrap">📸 POD Done</button>
+                    <button @click="sendQuickChat('Arrived at [School #' + activeSchool.school_id + ': ' + activeSchool.name + '] (' + activeSchool.projectCode + '), unloading now.')" class="px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full font-bold whitespace-nowrap">📍 Arrived</button>
+                    <button @click="sendQuickChat('All 4 POD photos & 3 IDs uploaded for [School #' + activeSchool.school_id + ': ' + activeSchool.name + '].')" class="px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full font-bold whitespace-nowrap">📸 POD Done</button>
                     <button @click="sendQuickChat('En route to next school stop now.')" class="px-2 py-1 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-full font-bold whitespace-nowrap">🚚 En Route</button>
                 </div>
 
                 <form @submit.prevent="sendChatMessage()" class="p-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2">
-                    <input type="text" x-model="newChatText" placeholder="Message Region Coordinator..."
+                    <input type="text" x-model="newChatText"
+                           :placeholder="driverChatTab === 'direct' ? ('Message ' + (driverCoordChannel?.name || coordinator.name) + '...') : ('Message ' + (driverRegionGc?.region || 'Regional') + ' Team GC...')"
                            class="flex-1 px-3 py-2 text-xs bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-royal-500">
-                    <button type="submit" :disabled="!newChatText.trim()" class="px-3.5 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-xl text-xs font-bold disabled:opacity-40">Send</button>
+                    <button type="submit" :disabled="!newChatText.trim() || !activeDriverChannelId" class="px-3.5 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-xl text-xs font-bold disabled:opacity-40">Send</button>
                 </form>
             </div>
         </div>
@@ -411,6 +457,10 @@
 
                 coordinator: { name: 'Steph (Region XII Coordinator)', phone: '0917-339-1108' },
                 chatOpen: false,
+                driverChatTab: 'direct', // 'direct' | 'region_gc'
+                driverCoordChannel: null,
+                driverRegionGc: null,
+                chatTotalUnread: 0,
                 chatMessages: [],
                 newChatText: '',
 
@@ -480,6 +530,10 @@
                     const st = this.stops[this.activeStopIndex];
                     return st ? (st.stop_status || st.delivery_status || 'Pending') : 'Pending';
                 },
+                get activeDriverChannelId() {
+                    if (this.driverChatTab === 'direct') return this.driverCoordChannel?.channel_id || null;
+                    return this.driverRegionGc?.id || null;
+                },
 
                 async init() {
                     this.selectedSlot = this.deliverySlots[0];
@@ -487,8 +541,16 @@
                     window.addEventListener('offline', () => { this.isOnline = false; });
 
                     await this.loadActiveRoute();
-                    await this.loadChatMessages();
-                    setInterval(() => this.loadChatMessages(), 5000);
+                    await this.sendChatHeartbeat();
+                    await this.loadDriverChatBootstrap();
+
+                    // 20-second online presence heartbeat so driver shows "Active Now" in Admin Portal
+                    setInterval(() => this.sendChatHeartbeat(), 20000);
+                    // 3-second real-time poll for messages & unread badges
+                    setInterval(async () => {
+                        await this.loadDriverChatBootstrap();
+                        if (this.chatOpen) await this.loadChatMessages(false);
+                    }, 3000);
 
                     this.$nextTick(() => { this.initMap(); lucide.createIcons(); });
                 },
@@ -607,10 +669,49 @@
                 toggleOffline() { this.isOnline = !this.isOnline; if (this.isOnline) this.drawRouteMap(); },
                 selectSlot(slot) { this.selectedSlot = slot; },
 
-                openChat() { this.chatOpen = true; this.loadChatMessages(true); this.$nextTick(() => lucide.createIcons()); },
-                async loadChatMessages(scrollBottom = false) {
+                formatChatTime(iso) {
+                    if (!iso) return '';
+                    const d = new Date(iso);
+                    return Number.isNaN(d.getTime()) ? String(iso).slice(11, 16) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                },
+                async sendChatHeartbeat() {
+                    if (!this.isOnline) return;
+                    try { await fetch('/api/chat/heartbeat', { method: 'POST' }); } catch (_) {}
+                },
+                async loadDriverChatBootstrap() {
+                    if (!this.isOnline) return;
                     try {
-                        const res = await fetch('/api/v1/messages');
+                        const res = await fetch('/api/chat/channels');
+                        if (!res.ok) return;
+                        const data = await res.json();
+                        this.driverCoordChannel = data.driver_coordinator || null;
+                        this.driverRegionGc = data.driver_region_gc || null;
+                        this.chatTotalUnread = Number(data.total_unread || 0);
+                        if (this.driverCoordChannel) {
+                            this.coordinator = {
+                                name: this.driverCoordChannel.name,
+                                phone: this.driverCoordChannel.phone || this.coordinator.phone
+                            };
+                        }
+                    } catch (_) {}
+                },
+                async openChat() {
+                    this.chatOpen = true;
+                    await this.loadDriverChatBootstrap();
+                    await this.loadChatMessages(true);
+                    this.$nextTick(() => lucide.createIcons());
+                },
+                async switchDriverChatTab(tab) {
+                    this.driverChatTab = tab;
+                    this.chatMessages = [];
+                    await this.loadChatMessages(true);
+                    await this.loadDriverChatBootstrap();
+                },
+                async loadChatMessages(scrollBottom = false) {
+                    const chanId = this.activeDriverChannelId;
+                    if (!chanId) return;
+                    try {
+                        const res = await fetch(`/api/chat/channels/${chanId}/messages`);
                         if (res.ok) {
                             this.chatMessages = (await res.json()).messages || [];
                             if (scrollBottom) this.$nextTick(() => { const el = document.getElementById('driverChatFeed'); if (el) el.scrollTop = el.scrollHeight; });
@@ -620,21 +721,18 @@
                 async sendQuickChat(text) { this.newChatText = text; await this.sendChatMessage(); },
                 async sendChatMessage() {
                     const text = this.newChatText.trim();
-                    if (!text) return;
+                    const chanId = this.activeDriverChannelId;
+                    if (!text || !chanId) return;
                     this.newChatText = '';
-                    const res = await fetch('/api/v1/messages', {
+                    const res = await fetch(`/api/chat/channels/${chanId}/messages`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            sender_type: 'driver',
-                            sender_name: this.authUser?.name || 'Ramon Dela Cruz',
-                            sender_role: 'Field Driver',
-                            school_id: this.activeSchool.id,
-                            region: this.activeSchool.region,
-                            message: text
-                        })
+                        body: JSON.stringify({ message: text })
                     });
-                    if (res.ok) await this.loadChatMessages(true);
+                    if (res.ok) {
+                        await this.loadChatMessages(true);
+                        await this.loadDriverChatBootstrap();
+                    }
                 },
 
                 processCapturedPhoto(event) {

@@ -152,6 +152,20 @@
                     </div>
                 </a>
 
+                <a href="/messages" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath.startsWith('/messages') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <div class="flex items-center gap-3">
+                        <i data-lucide="messages-square" class="w-4 h-4 text-sky-300"></i>
+                        <span>Operations Chat</span>
+                    </div>
+                    <span x-show="chatTotalUnread > 0" x-cloak
+                          class="px-1.5 py-0.5 min-w-[18px] text-center text-[10px] font-black text-white bg-rose-500 rounded-full"
+                          x-text="chatTotalUnread"></span>
+                    <span x-show="chatTotalUnread === 0"
+                          class="px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 bg-emerald-500/25 rounded border border-emerald-400/30"
+                          x-text="chatOnlineCount + ' On'"></span>
+                </a>
+
                 <div class="pt-4 px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">DepEd Operations</div>
 
                 <a href="/routes" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
@@ -289,10 +303,11 @@
                                class="w-full py-1.5 pl-9 pr-4 text-xs bg-slate-100 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500 focus:bg-white transition" />
                     </form>
 
-                    <!-- Messages / Live Driver Chat Button -->
-                    <button @click="openMessages()" class="relative p-2 text-slate-500 transition rounded-lg hover:bg-slate-100 hover:text-slate-700" title="Live Driver Dispatch Chat">
+                    <!-- Messages / Operations Chat Drawer Button -->
+                    <button @click="openMessages()" class="relative p-2 text-slate-500 transition rounded-lg hover:bg-slate-100 hover:text-slate-700" title="Operations Chat & Live Dispatch Messenger">
                         <i data-lucide="message-square" class="w-4 h-4"></i>
-                        <span x-show="chatMessages.length > 0" class="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-royal-600 text-white text-[9px] font-bold rounded-full flex items-center justify-center" x-text="chatMessages.length"></span>
+                        <span x-show="chatTotalUnread > 0" x-cloak class="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-rose-600 text-white text-[9px] font-black rounded-full flex items-center justify-center" x-text="chatTotalUnread"></span>
+                        <span x-show="chatTotalUnread === 0" class="absolute top-1.5 right-1.5 w-2 h-2 bg-emerald-500 rounded-full ring-2 ring-white"></span>
                     </button>
 
                     <!-- Notifications Button -->
@@ -387,34 +402,108 @@
         </div>
     </div>
 
-    <!-- LIVE SYNCED MESSAGES & DRIVER CHAT SLIDE-OVER -->
+    <!-- MESSENGER-STYLE OPERATIONS CHAT SLIDE-OVER DRAWER -->
     <div x-show="messagesOpen" x-cloak class="relative z-50">
-        <div x-show="messagesOpen" x-transition.opacity class="fixed inset-0 bg-slate-900/35" @click="messagesOpen = false"></div>
-        <div class="fixed inset-y-0 right-0 flex max-w-full pl-10">
-            <div x-show="messagesOpen" x-transition class="w-screen max-w-md bg-white shadow-2xl flex flex-col">
-                <div class="flex items-center justify-between px-5 py-4 bg-royal-sidebar text-white">
-                    <div class="flex items-center gap-2">
-                        <i data-lucide="message-square" class="w-5 h-5 text-emerald-400"></i>
-                        <div>
-                            <h3 class="text-sm font-bold leading-tight">Live Driver Dispatch Chat</h3>
-                            <p class="text-[10px] text-blue-200">Synced in real-time with Field Driver PWA (/driver/pwa)</p>
+        <div x-show="messagesOpen" x-transition.opacity class="fixed inset-0 bg-slate-900/40" @click="messagesOpen = false"></div>
+        <div class="fixed inset-y-0 right-0 flex max-w-full pl-8">
+            <div x-show="messagesOpen" x-transition class="w-screen max-w-lg bg-white shadow-2xl flex flex-col">
+                <!-- Drawer Header -->
+                <div class="flex items-center justify-between px-4 py-3.5 bg-royal-sidebar text-white">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-lg bg-blue-600/70 border border-blue-400/40 flex items-center justify-center flex-shrink-0">
+                            <i data-lucide="messages-square" class="w-4 h-4 text-emerald-300"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h3 class="text-sm font-black leading-tight truncate">Operations Chat Messenger</h3>
+                            <p class="text-[10px] text-blue-200 truncate"
+                               x-text="chatOnlineCount + ' Active Now • ' + (activeProject?.code || 'SME2') + ' Workspace'"></p>
                         </div>
                     </div>
-                    <button @click="messagesOpen = false" class="text-blue-200 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+                    <div class="flex items-center gap-1.5 flex-shrink-0">
+                        <a :href="drawerActiveChannel ? ('/messages?channel=' + drawerActiveChannel.id) : '/messages'"
+                           class="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white flex items-center gap-1 transition">
+                            <i data-lucide="maximize-2" class="w-3 h-3"></i>
+                            <span>Full View</span>
+                        </a>
+                        <button @click="messagesOpen = false" class="p-1 text-blue-200 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
+                    </div>
+                </div>
+
+                <!-- Active Now Avatar Strip -->
+                <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+                    <div class="flex items-center justify-between mb-1.5">
+                        <span class="text-[9px] font-black uppercase tracking-wider text-slate-400">Active Now (Click to DM)</span>
+                        <span class="text-[10px] font-bold text-emerald-700" x-text="chatOnlineCount + ' Online'"></span>
+                    </div>
+                    <div class="flex items-center gap-2 overflow-x-auto pb-0.5">
+                        <template x-for="u in chatOnlineUsers" :key="'dr-u-' + u.id">
+                            <button type="button"
+                                    @click="if (Number(u.id) !== Number(authUser?.id)) startDrawerDm(u.id)"
+                                    class="flex flex-col items-center w-12 flex-shrink-0"
+                                    :title="u.name + ' (' + u.role_badge + ')'">
+                                <div class="relative">
+                                    <div class="w-8 h-8 rounded-full bg-royal-700 text-white text-[10px] font-black flex items-center justify-center"
+                                         x-text="(u.name || 'U').charAt(0).toUpperCase()"></div>
+                                    <span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-white"
+                                          :class="u.is_online ? 'bg-emerald-500' : 'bg-slate-300'"></span>
+                                </div>
+                                <span class="text-[9px] font-semibold text-slate-600 truncate w-full text-center mt-0.5"
+                                      x-text="(u.name || '').split(' ')[0]"></span>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Channel Tabs & Pill Switcher (Pinned GCs + DMs) -->
+                <div class="px-3 py-2 bg-white border-b border-slate-200 space-y-2">
+                    <div class="flex items-center gap-1.5 text-[11px] font-bold">
+                        <button type="button" @click="drawerListTab = 'groups'"
+                                class="flex-1 py-1.5 rounded-lg transition"
+                                :class="drawerListTab === 'groups' ? 'bg-royal-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'">
+                            Group Chats (<span x-text="chatGroupChannels.length"></span>)
+                        </button>
+                        <button type="button" @click="drawerListTab = 'direct'"
+                                class="flex-1 py-1.5 rounded-lg transition"
+                                :class="drawerListTab === 'direct' ? 'bg-royal-700 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'">
+                            Direct Messages (<span x-text="chatDirectChannels.length"></span>)
+                        </button>
+                    </div>
+
+                    <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                        <template x-for="ch in (drawerListTab === 'groups' ? chatGroupChannels : chatDirectChannels)" :key="'dr-ch-' + ch.id">
+                            <button type="button" @click="selectDrawerChannel(ch)"
+                                    class="px-2.5 py-1 rounded-full text-[11px] font-bold whitespace-nowrap flex items-center gap-1.5 border transition flex-shrink-0"
+                                    :class="Number(drawerActiveChannel?.id) === Number(ch.id)
+                                        ? 'bg-royal-600 text-white border-royal-600 shadow-xs'
+                                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50'">
+                                <span x-show="ch.type === 'direct'" class="w-1.5 h-1.5 rounded-full"
+                                      :class="ch.peer_online ? 'bg-emerald-400' : 'bg-slate-400'"></span>
+                                <span x-text="ch.type === 'direct' ? ch.peer_name : ch.name"></span>
+                                <span x-show="ch.unread_count > 0"
+                                      class="px-1.5 rounded-full text-[9px] font-black bg-rose-500 text-white"
+                                      x-text="ch.unread_count"></span>
+                            </button>
+                        </template>
+                    </div>
                 </div>
 
                 <!-- Messages Feed -->
                 <div id="adminChatFeed" class="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50">
                     <template x-if="chatMessages.length === 0">
-                        <p class="text-center text-xs text-slate-400 py-8">No messages yet. Send a message to field drivers below.</p>
+                        <p class="text-center text-xs text-slate-400 py-8"
+                           x-text="drawerActiveChannel ? ('No messages yet in ' + (drawerActiveChannel.type === 'direct' ? drawerActiveChannel.peer_name : drawerActiveChannel.name) + '.') : 'Select a channel above.'"></p>
                     </template>
                     <template x-for="m in chatMessages" :key="m.id">
-                        <div class="flex flex-col" :class="m.sender_type === 'coordinator' ? 'items-end' : 'items-start'">
-                            <div class="text-[10px] font-bold text-slate-500 mb-0.5 px-1"
-                                 x-text="m.sender_name + ' • ' + (m.created_at || '')"></div>
-                            <div class="max-w-[85%] px-3.5 py-2.5 rounded-2xl text-xs shadow-xs"
-                                 :class="m.sender_type === 'coordinator'
-                                     ? 'bg-royal-600 text-white rounded-br-sm'
+                        <div class="flex flex-col" :class="Number(m.sender_id) === Number(authUser?.id) ? 'items-end' : 'items-start'">
+                            <div class="flex items-center gap-1.5 mb-0.5 px-1">
+                                <span class="text-[10px] font-bold text-slate-600" x-text="m.sender_name"></span>
+                                <span class="px-1.5 py-0.2 rounded text-[9px] font-black uppercase bg-indigo-100 text-indigo-800"
+                                      x-text="m.role_badge || m.sender_role"></span>
+                                <span class="text-[9px] text-slate-400 font-mono" x-text="formatChatTime(m.created_at)"></span>
+                            </div>
+                            <div class="max-w-[85%] px-3.5 py-2 rounded-2xl text-xs shadow-xs break-words"
+                                 :class="Number(m.sender_id) === Number(authUser?.id)
+                                     ? 'bg-royal-700 text-white rounded-br-sm'
                                      : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'">
                                 <p x-text="m.message"></p>
                             </div>
@@ -424,10 +513,11 @@
 
                 <!-- Reply Input Bar -->
                 <form @submit.prevent="sendChatMessage" class="p-3 bg-white border-t border-slate-200 flex items-center gap-2">
-                    <input type="text" x-model="newChatText" placeholder="Reply to Driver Ramon (LAU 3764)..."
+                    <input type="text" x-model="newChatText" :disabled="!drawerActiveChannel"
+                           :placeholder="drawerActiveChannel ? ('Message ' + (drawerActiveChannel.type === 'direct' ? drawerActiveChannel.peer_name : drawerActiveChannel.name) + '...') : 'Select a channel...'"
                            class="flex-1 px-3 py-2 text-xs bg-slate-100 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-royal-500 focus:bg-white">
-                    <button type="submit" :disabled="!newChatText.trim()"
-                            class="px-3.5 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-xl text-xs font-bold flex items-center gap-1 disabled:opacity-40 transition">
+                    <button type="submit" :disabled="!newChatText.trim() || !drawerActiveChannel"
+                            class="px-3.5 py-2 bg-royal-700 hover:bg-royal-800 text-white rounded-xl text-xs font-bold flex items-center gap-1 disabled:opacity-40 transition">
                         <i data-lucide="send" class="w-3.5 h-3.5"></i>
                         <span>Send</span>
                     </button>
@@ -604,14 +694,53 @@
                 profileOpen: false,
                 currentPath: window.location.pathname,
                 globalSearch: '',
+                chatOnlineUsers: [],
+                chatGroupChannels: [],
+                chatDirectChannels: [],
+                chatTotalUnread: 0,
+                drawerListTab: 'groups',
+                drawerActiveChannel: null,
                 chatMessages: [],
                 newChatText: '',
                 chatTimer: null,
+                heartbeatTimer: null,
+                get chatOnlineCount() {
+                    return this.chatOnlineUsers.filter(u => u.is_online).length;
+                },
                 initShell() {
                     this.loadProjects();
-                    this.loadChatMessages();
-                    this.chatTimer = setInterval(() => this.loadChatMessages(), 5000);
+                    this.sendChatHeartbeat();
+                    this.loadChatOverview();
+                    this.heartbeatTimer = setInterval(() => this.sendChatHeartbeat(), 20000);
+                    this.chatTimer = setInterval(() => {
+                        this.loadChatOverview();
+                        if (this.messagesOpen && this.drawerActiveChannel) {
+                            this.loadChatMessages(false);
+                        }
+                    }, 3000);
                     this.$nextTick(() => lucide.createIcons());
+                },
+                formatChatTime(iso) {
+                    if (!iso) return '';
+                    const d = new Date(iso);
+                    return Number.isNaN(d.getTime()) ? String(iso).slice(11, 16) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                },
+                async sendChatHeartbeat() {
+                    try { await fetch('/api/chat/heartbeat', { method: 'POST' }); } catch (_) {}
+                },
+                async loadChatOverview() {
+                    try {
+                        const res = await fetch('/api/chat/channels');
+                        if (!res.ok) return;
+                        const data = await res.json();
+                        this.chatOnlineUsers = data.online_users || [];
+                        this.chatGroupChannels = data.group_channels || [];
+                        this.chatDirectChannels = data.direct_channels || [];
+                        this.chatTotalUnread = Number(data.total_unread || 0);
+                        if (!this.drawerActiveChannel && this.chatGroupChannels.length > 0) {
+                            this.drawerActiveChannel = this.chatGroupChannels[0];
+                        }
+                    } catch (_) {}
                 },
                 projectBadgeClass(code) {
                     const c = String(code || '').toUpperCase();
@@ -700,14 +829,39 @@
                         this.creatingProject = false;
                     }
                 },
-                openMessages() {
+                async openMessages() {
                     this.messagesOpen = true;
-                    this.loadChatMessages(true);
+                    await this.loadChatOverview();
+                    if (!this.drawerActiveChannel && this.chatGroupChannels.length > 0) {
+                        this.drawerActiveChannel = this.chatGroupChannels[0];
+                    }
+                    if (this.drawerActiveChannel) {
+                        await this.loadChatMessages(true);
+                    }
                     this.$nextTick(() => lucide.createIcons());
                 },
+                async selectDrawerChannel(ch) {
+                    this.drawerActiveChannel = ch;
+                    await this.loadChatMessages(true);
+                    await this.loadChatOverview();
+                },
+                async startDrawerDm(peerUserId) {
+                    const res = await fetch('/api/chat/direct', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ peer_user_id: Number(peerUserId) })
+                    });
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    this.drawerListTab = 'direct';
+                    await this.loadChatOverview();
+                    const found = this.chatDirectChannels.find(c => Number(c.id) === Number(data.channel.id)) || data.channel;
+                    await this.selectDrawerChannel(found);
+                },
                 async loadChatMessages(scrollBottom = false) {
+                    if (!this.drawerActiveChannel) return;
                     try {
-                        const res = await fetch('/api/v1/messages');
+                        const res = await fetch(`/api/chat/channels/${this.drawerActiveChannel.id}/messages`);
                         if (res.ok) {
                             const data = await res.json();
                             this.chatMessages = data.messages || [];
@@ -722,21 +876,16 @@
                 },
                 async sendChatMessage() {
                     const text = this.newChatText.trim();
-                    if (!text) return;
+                    if (!text || !this.drawerActiveChannel) return;
                     this.newChatText = '';
-                    const res = await fetch('/api/v1/messages', {
+                    const res = await fetch(`/api/chat/channels/${this.drawerActiveChannel.id}/messages`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            sender_type: 'coordinator',
-                            sender_name: this.authUser?.name || 'Coordinator',
-                            sender_role: this.authUser?.role || 'Region Coordinator',
-                            region: this.authUser?.assigned_region || 'Region XII',
-                            message: text
-                        })
+                        body: JSON.stringify({ message: text })
                     });
                     if (res.ok) {
                         await this.loadChatMessages(true);
+                        await this.loadChatOverview();
                     }
                 },
                 async logout() {

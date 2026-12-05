@@ -19,6 +19,7 @@ import {
     ALLOWED_TABLES,
     sortRegionNames,
     formatAssignedLots,
+    formatUserRoleBadge,
     hashPassword,
     verifyPassword
 } from './lib/db.js';
@@ -41,6 +42,72 @@ const PORT = Number(process.env.PORT || 8000);
 const HOST = process.env.HOST || '0.0.0.0';
 const UPLOADS_POD_DIR = path.join(__dirname, 'public', 'uploads', 'pod');
 if (!fs.existsSync(UPLOADS_POD_DIR)) fs.mkdirSync(UPLOADS_POD_DIR, { recursive: true });
+
+// Real-Time Operations Chat SSE Subscribers
+const chatSseClients = new Set();
+
+function broadcastChatEvent(eventName, payload) {
+    const dataStr = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of chatSseClients) {
+        try {
+            if (payload.channel_type === 'all_coordinators' && isDriverRole(client.role)) continue;
+            if (payload.channel_type === 'direct' && Array.isArray(payload.participant_ids) && !payload.participant_ids.includes(client.userId)) continue;
+            client.res.write(dataStr);
+        } catch (_) {
+            chatSseClients.delete(client);
+        }
+    }
+}
+
+function isUserOnline(lastSeenAt, userId, currentUserId) {
+    if (Number(userId) === Number(currentUserId)) return true;
+    if (!lastSeenAt) return false;
+    const ts = Date.parse(lastSeenAt);
+    if (!Number.isFinite(ts)) return false;
+    return (Date.now() - ts) <= 65000;
+}
+
+function getDmParticipants(dmKey) {
+    if (!dmKey || !String(dmKey).startsWith('dm:')) return [];
+    return String(dmKey).split(':').slice(1).map(Number).filter(n => Number.isFinite(n) && n > 0);
+}
+
+async function findOrCreateDirectChannel(projectId, userAId, userBId) {
+    const a = Math.min(Number(userAId), Number(userBId));
+    const b = Math.max(Number(userAId), Number(userBId));
+    const dmKey = `dm:${a}:${b}`;
+    let ch = await db.get("SELECT * FROM chat_channels WHERE type = 'direct' AND dm_key = ? ORDER BY id ASC LIMIT 1", [dmKey]);
+    if (!ch) {
+        const uA = await db.get('SELECT name FROM users WHERE id = ?', [a]);
+        const uB = await db.get('SELECT name FROM users WHERE id = ?', [b]);
+        const now = new Date().toISOString();
+        const ins = await db.run(
+            `INSERT INTO chat_channels (project_id, type, region, name, dm_key, created_at)
+             VALUES (?, 'direct', '', ?, ?, ?)`,
+            [Number(projectId || 1), `${uA?.name || 'User'} ↔ ${uB?.name || 'User'}`, dmKey, now]
+        );
+        ch = await db.get('SELECT * FROM chat_channels WHERE id = ?', [ins.lastInsertRowid]);
+    }
+    return ch;
+}
+
+async function markChannelRead(channelId, userId) {
+    const maxRow = await db.get('SELECT MAX(id) as max_id FROM chat_messages WHERE channel_id = ?', [channelId]);
+    const maxId = Number(maxRow?.max_id || 0);
+    const now = new Date().toISOString();
+    const existing = await db.get('SELECT id, last_read_message_id FROM chat_channel_reads WHERE channel_id = ? AND user_id = ?', [channelId, userId]);
+    if (existing) {
+        if (maxId >= Number(existing.last_read_message_id || 0)) {
+            await db.run('UPDATE chat_channel_reads SET last_read_message_id = ?, updated_at = ? WHERE id = ?', [maxId, now, existing.id]);
+        }
+    } else {
+        await db.run(
+            'INSERT INTO chat_channel_reads (channel_id, user_id, last_read_message_id, updated_at) VALUES (?, ?, ?, ?)',
+            [channelId, userId, maxId, now]
+        );
+    }
+    await db.run('UPDATE chat_messages SET is_read = 1 WHERE channel_id = ? AND recipient_id = ? AND is_read = 0', [channelId, userId]);
+}
 
 // =========================================================================
 // Helpers: Cookies, Body Parsing, JSON/HTML responses, HTML Escaping
@@ -511,7 +578,7 @@ async function handleRequest(req, res) {
                 'INSERT INTO sessions (token, user_id, active_project_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)',
                 [token, user.id, selectedProjectId, expiresAt, now]
             );
-            await db.run('UPDATE users SET last_login_at = ? WHERE id = ?', [now, user.id]);
+            await db.run('UPDATE users SET last_login_at = ?, last_seen_at = ? WHERE id = ?', [now, now, user.id]);
 
             const maxAge = Math.floor(ttlMs / 1000);
             const cookiesOut = [
@@ -568,6 +635,399 @@ async function handleRequest(req, res) {
         const idPart = decodeURIComponent(pathname.split('/')[3] || '');
         const viewData = await buildCollageViewData(idPart, projectCtx.activeProject.id);
         return sendHtml(res, renderView('reports/pdf-collage.blade.php', viewData, authUser, projectCtx));
+    }
+
+    // ---------------------------------------------------------------------
+    // Operations Chat API (/api/chat/* — Channels, DMs, Presence Heartbeat, SSE)
+    // ---------------------------------------------------------------------
+    if (pathname.startsWith('/api/chat/')) {
+        if (!authUser) {
+            return sendJson(res, { error: 'Authentication required' }, 401);
+        }
+
+        const projectCtx = await resolveActiveProject(req, url, authUser);
+        const activeProject = projectCtx.activeProject;
+        const activeProjectId = Number(activeProject.id || 1);
+        const userIsDriver = isDriverRole(authUser.role);
+
+        // 1. Online Presence Heartbeat (20s client ping)
+        if (pathname === '/api/chat/heartbeat' && method === 'POST') {
+            const now = new Date().toISOString();
+            await db.run('UPDATE users SET last_seen_at = ? WHERE id = ?', [now, authUser.id]);
+            return sendJson(res, { ok: true, user_id: authUser.id, last_seen_at: now });
+        }
+
+        // 2. Real-Time SSE Stream (/api/chat/stream)
+        if (pathname === '/api/chat/stream' && method === 'GET') {
+            res.writeHead(200, {
+                'Content-Type': 'text/event-stream',
+                'Cache-Control': 'no-cache, no-transform',
+                Connection: 'keep-alive',
+                'X-Accel-Buffering': 'no'
+            });
+            res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, user_id: authUser.id, project_id: activeProjectId })}\n\n`);
+            const clientObj = { res, userId: authUser.id, role: authUser.role, projectId: activeProjectId };
+            chatSseClients.add(clientObj);
+            const keepAlive = setInterval(() => {
+                try { res.write(': keepalive\n\n'); } catch (_) {}
+            }, 20000);
+            req.on('close', () => {
+                clearInterval(keepAlive);
+                chatSseClients.delete(clientObj);
+            });
+            return;
+        }
+
+        // 3. Quick School & Shipment Reference Picker (/api/chat/references?q=...)
+        if (pathname === '/api/chat/references' && method === 'GET') {
+            const q = (url.searchParams.get('q') || '').trim();
+            let schools = [];
+            let shipments = [];
+            if (q) {
+                const like = `%${q}%`;
+                schools = await db.query(
+                    `SELECT id, school_id, school_name, region, division, municipality, delivery_status
+                     FROM schools
+                     WHERE project_id = ? AND (LOWER(school_id) LIKE LOWER(?) OR LOWER(school_name) LIKE LOWER(?) OR LOWER(municipality) LIKE LOWER(?))
+                     ORDER BY id ASC LIMIT 8`,
+                    [activeProjectId, like, like, like]
+                );
+                shipments = await db.query(
+                    `SELECT id, tracking_number, batch_number, driver_name, vehicle_plate, region, status
+                     FROM shipments
+                     WHERE project_id = ? AND (LOWER(tracking_number) LIKE LOWER(?) OR LOWER(batch_number) LIKE LOWER(?) OR LOWER(driver_name) LIKE LOWER(?))
+                     ORDER BY id DESC LIMIT 5`,
+                    [activeProjectId, like, like, like]
+                );
+            } else {
+                schools = await db.query(
+                    `SELECT id, school_id, school_name, region, division, municipality, delivery_status
+                     FROM schools WHERE project_id = ? ORDER BY pin_verified DESC, id ASC LIMIT 6`,
+                    [activeProjectId]
+                );
+                shipments = await db.query(
+                    `SELECT id, tracking_number, batch_number, driver_name, vehicle_plate, region, status
+                     FROM shipments WHERE project_id = ? ORDER BY id DESC LIMIT 5`,
+                    [activeProjectId]
+                );
+            }
+            return sendJson(res, { schools, shipments, project: activeProject });
+        }
+
+        // 4. Bootstrap Channels, Presence & Unread Counts (/api/chat/channels or /api/chat/bootstrap)
+        if ((pathname === '/api/chat/channels' || pathname === '/api/chat/bootstrap') && method === 'GET') {
+            await db.ensureProjectChatChannels(activeProjectId);
+            const now = new Date().toISOString();
+            await db.run('UPDATE users SET last_seen_at = ? WHERE id = ?', [now, authUser.id]);
+
+            // Fetch all active users for presence strip & DM directory
+            const allUsersRaw = await db.query(
+                `SELECT id, name, email, role, assigned_region, truck_plate, phone, status, last_seen_at, last_login_at
+                 FROM users WHERE COALESCE(status, 'Active') != 'Inactive' ORDER BY id ASC`
+            );
+            const usersById = new Map();
+            const enrichedUsers = allUsersRaw.map(u => {
+                const online = isUserOnline(u.last_seen_at, u.id, authUser.id);
+                const obj = {
+                    ...u,
+                    is_online: online,
+                    role_badge: formatUserRoleBadge(u)
+                };
+                usersById.set(Number(u.id), obj);
+                return obj;
+            });
+
+            // Fetch read cursors for authUser
+            const readRows = await db.query('SELECT channel_id, last_read_message_id FROM chat_channel_reads WHERE user_id = ?', [authUser.id]);
+            const readMap = new Map(readRows.map(r => [Number(r.channel_id), Number(r.last_read_message_id || 0)]));
+
+            // Helper to enrich a channel with last message & unread count
+            const enrichChannel = async (ch) => {
+                const lastMsg = await db.get(
+                    `SELECT m.id, m.sender_id, m.message, m.created_at, u.name as sender_name
+                     FROM chat_messages m
+                     LEFT JOIN users u ON u.id = m.sender_id
+                     WHERE m.channel_id = ?
+                     ORDER BY m.id DESC LIMIT 1`,
+                    [ch.id]
+                );
+                const lastReadId = readMap.get(Number(ch.id)) || 0;
+                const unreadRow = await db.get(
+                    `SELECT COUNT(*) as c FROM chat_messages
+                     WHERE channel_id = ? AND id > ? AND sender_id != ?`,
+                    [ch.id, lastReadId, authUser.id]
+                );
+                return {
+                    ...ch,
+                    unread_count: Number(unreadRow?.c || 0),
+                    last_message: lastMsg?.message || '',
+                    last_message_at: lastMsg?.created_at || ch.created_at,
+                    last_sender_name: lastMsg?.sender_name || ''
+                };
+            };
+
+            // Determine driver's region & coordinator if driver
+            let driverCoordinator = null;
+            let driverRegionGc = null;
+            let groupChannels = [];
+
+            if (userIsDriver) {
+                const driverRegion = (authUser.assigned_region && authUser.assigned_region !== 'All Regions')
+                    ? authUser.assigned_region
+                    : 'Region XII';
+
+                // Ensure regional GC exists for driver's region
+                let regGc = await db.get(
+                    "SELECT * FROM chat_channels WHERE project_id = ? AND type = 'region_gc' AND region = ? LIMIT 1",
+                    [activeProjectId, driverRegion]
+                );
+                if (!regGc) {
+                    const ins = await db.run(
+                        `INSERT INTO chat_channels (project_id, type, region, name, dm_key, created_at)
+                         VALUES (?, 'region_gc', ?, ?, '', ?)`,
+                        [activeProjectId, driverRegion, `# ${driverRegion} GC`, now]
+                    );
+                    regGc = await db.get('SELECT * FROM chat_channels WHERE id = ?', [ins.lastInsertRowid]);
+                }
+                driverRegionGc = await enrichChannel(regGc);
+                groupChannels = [driverRegionGc];
+
+                // Find assigned Region Coordinator (exact region -> All Regions coordinator -> Super Admin -> any Coordinator)
+                const coord = enrichedUsers.find(u => u.role === 'Region Coordinator' && u.assigned_region === driverRegion)
+                    || enrichedUsers.find(u => u.role === 'Region Coordinator' && (!u.assigned_region || u.assigned_region === 'All Regions'))
+                    || enrichedUsers.find(u => u.role === 'Super Admin' && (String(u.email || '').includes('coord') || String(u.name || '').toLowerCase().includes('steph')))
+                    || enrichedUsers.find(u => u.role === 'Super Admin')
+                    || enrichedUsers.find(u => u.role === 'Region Coordinator');
+                if (coord) {
+                    const dmCh = await findOrCreateDirectChannel(activeProjectId, authUser.id, coord.id);
+                    const enrichedDm = await enrichChannel(dmCh);
+                    driverCoordinator = {
+                        ...coord,
+                        channel_id: enrichedDm.id,
+                        unread_count: enrichedDm.unread_count,
+                        last_message: enrichedDm.last_message,
+                        last_message_at: enrichedDm.last_message_at
+                    };
+                }
+            } else {
+                // Admin / Coordinator / Warehouse Supervisor: "# All Coordinators & HQ" + all dynamic Regional GCs for active project
+                const rawGroups = await db.query(
+                    `SELECT * FROM chat_channels
+                     WHERE project_id = ? AND type IN ('all_coordinators', 'region_gc')
+                     ORDER BY CASE WHEN type = 'all_coordinators' THEN 0 ELSE 1 END, id ASC`,
+                    [activeProjectId]
+                );
+                const hqChannels = rawGroups.filter(c => c.type === 'all_coordinators');
+                const regOrder = sortRegionNames(rawGroups.filter(c => c.type === 'region_gc').map(c => c.region));
+                const regMap = new Map(rawGroups.filter(c => c.type === 'region_gc').map(c => [c.region, c]));
+                const orderedGroups = [...hqChannels, ...regOrder.map(r => regMap.get(r)).filter(Boolean)];
+
+                for (const g of orderedGroups) {
+                    const enriched = await enrichChannel(g);
+                    // Count staff/drivers matching this region (or non-drivers for HQ)
+                    const memberCount = g.type === 'all_coordinators'
+                        ? enrichedUsers.filter(u => !isDriverRole(u.role)).length
+                        : enrichedUsers.filter(u => u.assigned_region === g.region || u.assigned_region === 'All Regions').length;
+                    groupChannels.push({ ...enriched, member_count: memberCount });
+                }
+            }
+
+            // Direct Messages involving authUser
+            const rawDms = await db.query("SELECT * FROM chat_channels WHERE type = 'direct' ORDER BY id DESC");
+            const directChannels = [];
+            for (const dm of rawDms) {
+                const participants = getDmParticipants(dm.dm_key);
+                if (!participants.includes(Number(authUser.id))) continue;
+                const peerId = participants.find(id => id !== Number(authUser.id)) || Number(authUser.id);
+                const peer = usersById.get(peerId);
+                if (!peer) continue;
+                const enriched = await enrichChannel(dm);
+                directChannels.push({
+                    ...enriched,
+                    peer_id: peer.id,
+                    peer_name: peer.name,
+                    peer_role: peer.role,
+                    peer_role_badge: peer.role_badge,
+                    peer_region: peer.assigned_region,
+                    peer_truck_plate: peer.truck_plate,
+                    peer_online: peer.is_online,
+                    display_name: peer.name
+                });
+            }
+            directChannels.sort((a, b) => String(b.last_message_at || '').localeCompare(String(a.last_message_at || '')));
+
+            const totalUnread = [...groupChannels, ...directChannels].reduce((sum, c) => sum + Number(c.unread_count || 0), 0);
+            const sortedPresence = [...enrichedUsers].sort((a, b) => {
+                if (a.is_online !== b.is_online) return a.is_online ? -1 : 1;
+                return a.name.localeCompare(b.name);
+            });
+
+            return sendJson(res, {
+                me: { ...authUser, role_badge: formatUserRoleBadge(authUser), is_online: true },
+                project: activeProject,
+                online_users: sortedPresence,
+                group_channels: groupChannels,
+                direct_channels: directChannels,
+                driver_coordinator: driverCoordinator,
+                driver_region_gc: driverRegionGc,
+                total_unread: totalUnread
+            });
+        }
+
+        // 5. Find or Create Direct Message Channel (/api/chat/direct)
+        if (pathname === '/api/chat/direct' && method === 'POST') {
+            const b = await readJsonBody(req);
+            const peerId = Number(b.peer_user_id);
+            if (!peerId || peerId === Number(authUser.id)) {
+                return sendJson(res, { error: 'Valid peer_user_id is required.' }, 400);
+            }
+            const peer = await db.get('SELECT id, name, role, assigned_region, truck_plate, last_seen_at FROM users WHERE id = ?', [peerId]);
+            if (!peer) return sendJson(res, { error: 'Recipient user not found.' }, 404);
+
+            const ch = await findOrCreateDirectChannel(activeProjectId, authUser.id, peer.id);
+            return sendJson(res, {
+                ok: true,
+                channel: {
+                    ...ch,
+                    peer_id: peer.id,
+                    peer_name: peer.name,
+                    peer_role: peer.role,
+                    peer_role_badge: formatUserRoleBadge(peer),
+                    peer_region: peer.assigned_region,
+                    peer_truck_plate: peer.truck_plate,
+                    peer_online: isUserOnline(peer.last_seen_at, peer.id, authUser.id),
+                    display_name: peer.name
+                }
+            });
+        }
+
+        // 6. Channel Messages GET / POST & Read Cursor (/api/chat/channels/:id/messages|read)
+        const chanReadMatch = pathname.match(/^\/api\/chat\/channels\/(\d+)\/read$/);
+        if (chanReadMatch && method === 'POST') {
+            const chanId = Number(chanReadMatch[1]);
+            const ch = await db.get('SELECT * FROM chat_channels WHERE id = ?', [chanId]);
+            if (!ch) return sendJson(res, { error: 'Channel not found.' }, 404);
+            if (ch.type === 'all_coordinators' && userIsDriver) {
+                return sendJson(res, { error: 'Access denied. HQ Coordinator channel is restricted to Admin/Coordinator staff.' }, 403);
+            }
+            await markChannelRead(chanId, authUser.id);
+            return sendJson(res, { ok: true });
+        }
+
+        const chanMsgMatch = pathname.match(/^\/api\/chat\/channels\/(\d+)\/messages$/);
+        if (chanMsgMatch) {
+            const chanId = Number(chanMsgMatch[1]);
+            const ch = await db.get('SELECT * FROM chat_channels WHERE id = ?', [chanId]);
+            if (!ch) return sendJson(res, { error: 'Channel not found.' }, 404);
+
+            // Strict RBAC: Field Drivers CANNOT read or post to "# All Coordinators & HQ"
+            if (ch.type === 'all_coordinators' && userIsDriver) {
+                return sendJson(res, { error: 'Access denied. # All Coordinators & HQ is restricted to Admins, Coordinators, and Warehouse Supervisors.' }, 403);
+            }
+            if (ch.type === 'direct') {
+                const parts = getDmParticipants(ch.dm_key);
+                if (parts.length > 0 && !parts.includes(Number(authUser.id)) && authUser.role !== 'Super Admin') {
+                    return sendJson(res, { error: 'Access denied to this direct conversation.' }, 403);
+                }
+            }
+
+            if (method === 'GET') {
+                const afterId = Number(url.searchParams.get('after_id') || 0);
+                const peek = url.searchParams.get('peek') === '1';
+                const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 100)));
+
+                const rows = afterId > 0
+                    ? await db.query(
+                        `SELECT m.*, u.name as sender_name, u.role as sender_role, u.assigned_region as sender_region, u.truck_plate as sender_truck_plate
+                         FROM chat_messages m
+                         LEFT JOIN users u ON u.id = m.sender_id
+                         WHERE m.channel_id = ? AND m.id > ?
+                         ORDER BY m.id ASC LIMIT ?`,
+                        [chanId, afterId, limit]
+                    )
+                    : await db.query(
+                        `SELECT * FROM (
+                            SELECT m.*, u.name as sender_name, u.role as sender_role, u.assigned_region as sender_region, u.truck_plate as sender_truck_plate
+                            FROM chat_messages m
+                            LEFT JOIN users u ON u.id = m.sender_id
+                            WHERE m.channel_id = ?
+                            ORDER BY m.id DESC LIMIT ?
+                         ) sub ORDER BY id ASC`,
+                        [chanId, limit]
+                    );
+
+                const messages = rows.map(m => ({
+                    ...m,
+                    sender_name: m.sender_name || 'GKE User',
+                    sender_role: m.sender_role || 'Staff',
+                    role_badge: formatUserRoleBadge({
+                        role: m.sender_role,
+                        assigned_region: m.sender_region,
+                        truck_plate: m.sender_truck_plate
+                    })
+                }));
+
+                if (!peek) {
+                    await markChannelRead(chanId, authUser.id);
+                }
+                return sendJson(res, { channel: ch, messages });
+            }
+
+            if (method === 'POST') {
+                const b = await readJsonBody(req);
+                const text = String(b.message || '').trim();
+                const attachmentUrl = String(b.attachment_url || '').trim();
+                if (!text && !attachmentUrl) {
+                    return sendJson(res, { error: 'Message text or attachment is required.' }, 400);
+                }
+
+                let recipientId = b.recipient_id ? Number(b.recipient_id) : null;
+                let participantIds = [];
+                if (ch.type === 'direct') {
+                    participantIds = getDmParticipants(ch.dm_key);
+                    if (!recipientId) {
+                        recipientId = participantIds.find(id => id !== Number(authUser.id)) || null;
+                    }
+                }
+
+                const now = new Date().toISOString();
+                const ins = await db.run(
+                    `INSERT INTO chat_messages (channel_id, sender_id, recipient_id, message, attachment_url, is_read, created_at)
+                     VALUES (?, ?, ?, ?, ?, 0, ?)`,
+                    [chanId, authUser.id, recipientId, text || '[Attachment]', attachmentUrl, now]
+                );
+                await db.run('UPDATE users SET last_seen_at = ? WHERE id = ?', [now, authUser.id]);
+                await markChannelRead(chanId, authUser.id);
+
+                const enrichedMsg = {
+                    id: ins.lastInsertRowid,
+                    channel_id: chanId,
+                    sender_id: authUser.id,
+                    recipient_id: recipientId,
+                    message: text || '[Attachment]',
+                    attachment_url: attachmentUrl,
+                    is_read: 0,
+                    created_at: now,
+                    sender_name: authUser.name,
+                    sender_role: authUser.role,
+                    sender_region: authUser.assigned_region,
+                    sender_truck_plate: authUser.truck_plate,
+                    role_badge: formatUserRoleBadge(authUser)
+                };
+
+                broadcastChatEvent('message', {
+                    channel_id: chanId,
+                    channel_type: ch.type,
+                    project_id: ch.project_id,
+                    participant_ids: participantIds,
+                    message: enrichedMsg
+                });
+
+                return sendJson(res, { ok: true, message: enrichedMsg }, 201);
+            }
+        }
+
+        return sendJson(res, { error: 'Chat API route not found' }, 404);
     }
 
     // ---------------------------------------------------------------------
@@ -630,6 +1090,7 @@ async function handleRequest(req, res) {
                     ]
                 );
                 const newId = ins.lastInsertRowid;
+                await db.ensureProjectChatChannels(newId);
                 const created = await db.get('SELECT * FROM projects WHERE id = ?', [newId]);
 
                 const extraHeaders = {};
@@ -1729,6 +2190,7 @@ async function handleRequest(req, res) {
                 const targetPid = Number(url.searchParams.get('project_id') || activeProjectId);
                 const targetProj = await db.get('SELECT * FROM projects WHERE id = ?', [targetPid]) || activeProject;
                 const result = await importWorkbookBuffer(rawBuf, targetProj.id, targetProj);
+                await db.ensureProjectChatChannels(targetProj.id);
                 return sendJson(res, { ok: true, project: targetProj, ...result });
             } catch (err) {
                 return sendJson(res, { error: 'Excel parsing failed: ' + err.message }, 400);
@@ -1958,6 +2420,9 @@ async function handleRequest(req, res) {
     if (pathname === '/' || pathname === '/dashboard') {
         return sendHtml(res, renderView('dashboard/index.blade.php', {}, authUser, pageProjectCtx));
     }
+    if (pathname === '/messages' || pathname.startsWith('/messages/')) {
+        return sendHtml(res, renderView('messages/index.blade.php', {}, authUser, pageProjectCtx));
+    }
     if (pathname === '/routes' || pathname.startsWith('/routes/')) {
         return sendHtml(res, renderView('routes/index.blade.php', {}, authUser, pageProjectCtx));
     }
@@ -2031,6 +2496,9 @@ async function bootstrap() {
     await db.seedOperationalDemoData(smeProjectId);
 
     const allProjects = await getProjectsWithStats(null);
+    for (const proj of allProjects) {
+        await db.ensureProjectChatChannels(proj.id);
+    }
     console.log(`📁 Active Workspaces (${allProjects.length}): ${allProjects.map(p => `${p.code} (${p.school_count} schools)`).join(' | ')}`);
 
     const server = http.createServer((req, res) => {
