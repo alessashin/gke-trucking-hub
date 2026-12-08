@@ -1,0 +1,11 @@
+{
+  "name": "GKE Field Driver PWA",
+  "short_name": "GKE Driver",
+  "description": "Offline-first DepEd school delivery, POD capture, weather forecast, and delay reporting PWA for GKE Trucking drivers.",
+  "start_url": "/driver/pwa",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e265c",
+  "theme_color": "#0e265c",
+  "orientation": "portrait"
+}

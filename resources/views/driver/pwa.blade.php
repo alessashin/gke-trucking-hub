@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#0e265c">
+    <link rel="manifest" href="/manifest.webmanifest">
     <title>GKE Field Driver PWA - DepEd Delivery, OSRM &amp; Live Dispatch</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -98,6 +100,20 @@
                          : 'bg-emerald-50 border-emerald-300 text-emerald-900')">
                 <span x-text="statusBanner"></span>
                 <button type="button" @click="statusBanner = ''" class="text-sm leading-none opacity-70 hover:opacity-100">&times;</button>
+            </div>
+
+            <!-- Session-Expired Re-Auth Banner (Preserves all unsynced IndexedDB items safely) -->
+            <div x-show="sessionExpired" x-cloak
+                 class="p-3 rounded-xl border border-rose-300 bg-rose-50 text-rose-900 text-[11px] font-bold flex items-center justify-between gap-2 shadow-xs">
+                <div class="min-w-0">
+                    <div>Session expired (401/403) &mdash; sync paused.</div>
+                    <div class="text-[10px] font-semibold text-rose-700"
+                         x-text="totalPendingSyncCount > 0 ? (totalPendingSyncCount + ' unsynced item(s) safely kept in offline storage.') : 'Sign in again to resume live updates.'"></div>
+                </div>
+                <a href="/driver/login?next=/driver/pwa"
+                   class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-black flex-shrink-0">
+                    Sign In
+                </a>
             </div>
 
             <!-- 1. MY SHIFT PROGRESS DASHBOARD CARD -->
@@ -655,35 +671,76 @@
         const GkeDriverStore = (() => {
             const DB_NAME = 'gke_driver_pwa_db';
             const DB_VERSION = 2;
+            const STORE_KEY_PATHS = {
+                offline_queue: 'queueId',
+                kv_cache: 'key',
+                pendingDelays: 'delayQueueId'
+            };
             let dbPromise = null;
 
-            function open() {
-                if (dbPromise) return dbPromise;
-                dbPromise = new Promise((resolve, reject) => {
+            function ensureObjectStores(idb) {
+                for (const [storeName, keyPath] of Object.entries(STORE_KEY_PATHS)) {
+                    if (!idb.objectStoreNames.contains(storeName)) {
+                        idb.createObjectStore(storeName, { keyPath });
+                    }
+                }
+            }
+
+            function open(minVersion = DB_VERSION) {
+                if (dbPromise && minVersion <= DB_VERSION) return dbPromise;
+                const targetVersion = Math.max(DB_VERSION, Number(minVersion || DB_VERSION));
+                const promise = new Promise((resolve, reject) => {
                     if (typeof indexedDB === 'undefined') {
                         return reject(new Error('IndexedDB unavailable'));
                     }
-                    const req = indexedDB.open(DB_NAME, DB_VERSION);
+                    let req;
+                    try {
+                        req = indexedDB.open(DB_NAME, targetVersion);
+                    } catch (err) {
+                        dbPromise = null;
+                        return reject(err);
+                    }
                     req.onupgradeneeded = () => {
-                        const idb = req.result;
-                        if (!idb.objectStoreNames.contains('offline_queue')) {
-                            idb.createObjectStore('offline_queue', { keyPath: 'queueId' });
-                        }
-                        if (!idb.objectStoreNames.contains('kv_cache')) {
-                            idb.createObjectStore('kv_cache', { keyPath: 'key' });
-                        }
-                        if (!idb.objectStoreNames.contains('pendingDelays')) {
-                            idb.createObjectStore('pendingDelays', { keyPath: 'delayQueueId' });
-                        }
+                        ensureObjectStores(req.result);
                     };
-                    req.onsuccess = () => resolve(req.result);
-                    req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
+                    req.onsuccess = () => {
+                        const idb = req.result;
+                        idb.onversionchange = () => {
+                            try { idb.close(); } catch (_) {}
+                            dbPromise = null;
+                        };
+                        idb.onclose = () => {
+                            dbPromise = null;
+                        };
+                        resolve(idb);
+                    };
+                    req.onerror = () => {
+                        dbPromise = null;
+                        reject(req.error || new Error('IndexedDB open failed'));
+                    };
+                    req.onblocked = () => {
+                        dbPromise = null;
+                        reject(new Error('IndexedDB upgrade blocked by another tab'));
+                    };
                 });
-                return dbPromise;
+                dbPromise = promise;
+                return promise;
+            }
+
+            async function ensureStoreReady(storeName) {
+                let idb = await open();
+                if (!idb.objectStoreNames.contains(storeName)) {
+                    // Self-heal missing object store instead of throwing NotFoundError
+                    const nextVer = Math.max(DB_VERSION, Number(idb.version || 1) + 1);
+                    try { idb.close(); } catch (_) {}
+                    dbPromise = null;
+                    idb = await open(nextVer);
+                }
+                return idb;
             }
 
             async function withStore(storeName, mode, fn) {
-                const idb = await open();
+                const idb = await ensureStoreReady(storeName);
                 return new Promise((resolve, reject) => {
                     const tx = idb.transaction(storeName, mode);
                     const store = tx.objectStore(storeName);
@@ -695,9 +752,11 @@
             }
 
             return {
+                DB_NAME,
+                DB_VERSION,
                 async getQueue() {
                     try {
-                        const idb = await open();
+                        const idb = await ensureStoreReady('offline_queue');
                         return await new Promise((resolve, reject) => {
                             const tx = idb.transaction('offline_queue', 'readonly');
                             const req = tx.objectStore('offline_queue').getAll();
@@ -727,7 +786,7 @@
                 },
                 async getPendingDelays() {
                     try {
-                        const idb = await open();
+                        const idb = await ensureStoreReady('pendingDelays');
                         return await new Promise((resolve, reject) => {
                             const tx = idb.transaction('pendingDelays', 'readonly');
                             const req = tx.objectStore('pendingDelays').getAll();
@@ -762,7 +821,7 @@
                 },
                 async getCache(key) {
                     try {
-                        const idb = await open();
+                        const idb = await ensureStoreReady('kv_cache');
                         return await new Promise((resolve) => {
                             const tx = idb.transaction('kv_cache', 'readonly');
                             const req = tx.objectStore('kv_cache').get(key);
@@ -775,6 +834,18 @@
                 }
             };
         })();
+
+        function safeCreateIcons() {
+            try {
+                if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+                    lucide.createIcons();
+                }
+            } catch (_) {}
+        }
+
+        function safeGetDarkPref() {
+            try { return localStorage.getItem('gke_driver_theme') === 'dark'; } catch (_) { return false; }
+        }
 
         const DELIVERY_SLOT_TEMPLATES = [
             { code: 'DEL-1', label: 'School Gate & Signage with Delivery Truck' },
@@ -807,8 +878,9 @@
         function driverApp() {
             return {
                 authUser: window.__GKE_USER__ || null,
-                isDark: localStorage.getItem('gke_driver_theme') === 'dark',
+                isDark: safeGetDarkPref(),
                 isOnline: navigator.onLine,
+                sessionExpired: false,
                 currentSection: 'A',
                 offlineQueue: [],
                 pendingDelays: [],
@@ -828,7 +900,10 @@
                     longitude: null,
                     gpsTag: 'SCHOOL PIN'
                 },
+                isSyncing: false,
                 syncing: false,
+                syncPendingFollowUp: false,
+                onlineDebounceTimer: null,
                 processingPhoto: false,
                 statusBanner: '',
                 statusBannerType: 'ok',
@@ -994,24 +1069,33 @@
 
                 async init() {
                     this.selectedSlot = this.deliverySlots[0];
+                    this.registerServiceWorker();
 
                     // 1. Load & migrate IndexedDB offline queue + per-stop draft photos + cached GPS
                     await this.initOfflineStorage();
                     this.startGeolocation();
 
-                    // 2. Auto-sync queued deliveries & pending delay reports whenever device reconnects
-                    window.addEventListener('online', async () => {
+                    // 2. Debounced reconnect handler (prevents duplicate sync bursts when signal flickers)
+                    window.addEventListener('online', () => {
                         this.isOnline = true;
-                        this.showBanner('Back online — syncing queued deliveries & delay reports...', 'ok', 3500);
-                        if (this.totalPendingSyncCount > 0 && !this.syncing) {
-                            await this.syncNow(true);
-                        }
-                        await this.loadActiveRoute();
-                        this.drawRouteMap();
-                        this.fetchWeatherForStops(true);
+                        if (this.onlineDebounceTimer) clearTimeout(this.onlineDebounceTimer);
+                        this.onlineDebounceTimer = setTimeout(async () => {
+                            if (!this.isOnline) return;
+                            this.showBanner('Back online — syncing queued deliveries & delay reports...', 'ok', 3500);
+                            if (this.totalPendingSyncCount > 0) {
+                                await this.syncNow(true);
+                            }
+                            await this.loadActiveRoute();
+                            this.drawRouteMap();
+                            this.fetchWeatherForStops(true);
+                        }, 400);
                     });
                     window.addEventListener('offline', () => {
                         this.isOnline = false;
+                        if (this.onlineDebounceTimer) {
+                            clearTimeout(this.onlineDebounceTimer);
+                            this.onlineDebounceTimer = null;
+                        }
                         // Mark cached weather entries as offline fallback so UI shows age label immediately
                         for (const k of Object.keys(this.weatherBySchoolId)) {
                             if (this.weatherBySchoolId[k]) {
@@ -1035,11 +1119,19 @@
                     setInterval(() => this.sendChatHeartbeat(), 20000);
                     // 3-second real-time poll for messages & unread badges
                     setInterval(async () => {
+                        if (!this.isOnline || this.sessionExpired) return;
                         await this.loadDriverChatBootstrap();
                         if (this.chatOpen) await this.loadChatMessages(false);
                     }, 3000);
 
-                    this.$nextTick(() => { this.initMap(); lucide.createIcons(); });
+                    this.$nextTick(() => { this.initMap(); safeCreateIcons(); });
+                },
+
+                registerServiceWorker() {
+                    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+                    try {
+                        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+                    } catch (_) {}
                 },
 
                 async initOfflineStorage() {
@@ -1354,15 +1446,40 @@
                         try {
                             const drvParam = this.authUser?.role === 'Field Driver' ? `?driver_id=${this.authUser.id}` : '';
                             const res = await fetch('/api/v1/routes/active' + drvParam);
-                            if (res.ok) {
+                            if (res.status === 401 || res.status === 403) {
+                                this.sessionExpired = true;
+                            } else if (res.ok) {
+                                this.sessionExpired = false;
                                 const data = await res.json();
                                 if (data.coordinator) this.coordinator = data.coordinator;
                                 if (data.stops && data.stops.length > 0) {
-                                    // Preserve locally completed offline statuses for stops still sitting in offlineQueue
+                                    // Preserve locally completed offline statuses & pending delays still sitting in IndexedDB
                                     const queuedIds = new Set(this.offlineQueue.map(q => String(q.school_db_id || q.school_id)));
+                                    const delayBySchool = new Map();
+                                    for (const d of this.pendingDelays) {
+                                        const dk = String(d.school_db_id || d.school_id || '');
+                                        if (dk) delayBySchool.set(dk, d);
+                                    }
                                     this.stops = data.stops.map(s => {
                                         const k = String(s.school_db_id || s.id || s.school_id);
-                                        return queuedIds.has(k) ? { ...s, stop_status: 'Done', delivery_status: 'Done' } : s;
+                                        const sidStr = String(s.school_id || '');
+                                        let next = s;
+                                        if (queuedIds.has(k) || queuedIds.has(sidStr)) {
+                                            next = { ...next, stop_status: 'Done', delivery_status: 'Done' };
+                                        }
+                                        const pendingD = delayBySchool.get(k) || delayBySchool.get(sidStr);
+                                        if (pendingD) {
+                                            next = {
+                                                ...next,
+                                                stop_status: this.normalizeStatus(next.stop_status || next.delivery_status) === 'Done' ? 'Done' : 'Delayed',
+                                                latest_delay: {
+                                                    category: pendingD.category,
+                                                    notes: pendingD.notes,
+                                                    reported_at: pendingD.reported_at
+                                                }
+                                            };
+                                        }
+                                        return next;
                                     });
                                     await this.persistOfflineRouteCache();
                                     const safeIdx = Math.min(this.activeStopIndex, this.stops.length - 1);
@@ -1443,6 +1560,9 @@
                 },
 
                 initMap() {
+                    if (typeof L === 'undefined') return;
+                    const el = document.getElementById('driverRouteMap');
+                    if (!el) return;
                     this.map = L.map('driverRouteMap', { zoomControl: false }).setView([this.activeSchool.lat, this.activeSchool.lng], 10);
                     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(this.map);
                     this.routeLayer = L.layerGroup().addTo(this.map);
@@ -1450,7 +1570,7 @@
                 },
 
                 async drawRouteMap() {
-                    if (!this.map || !this.routeLayer || this.stops.length === 0) return;
+                    if (typeof L === 'undefined' || !this.map || !this.routeLayer || this.stops.length === 0) return;
                     this.routeLayer.clearLayers();
                     const points = [];
                     this.stops.forEach((s, i) => {
@@ -1473,11 +1593,10 @@
                     const coordStr = this.stops.map(s => `${Number(s.longitude)},${Number(s.latitude)}`).join(';');
                     let osrmOk = false;
                     if (this.isOnline) {
+                        const ctrl = new AbortController();
+                        const t = setTimeout(() => ctrl.abort(), 7000);
                         try {
-                            const ctrl = new AbortController();
-                            const t = setTimeout(() => ctrl.abort(), 7000);
                             const resp = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`, { signal: ctrl.signal });
-                            clearTimeout(t);
                             if (resp.ok) {
                                 const data = await resp.json();
                                 if (data.code === 'Ok' && data.routes?.[0]?.geometry) {
@@ -1489,7 +1608,10 @@
                                     osrmOk = true;
                                 }
                             }
-                        } catch (_) {}
+                        } catch (_) {
+                        } finally {
+                            clearTimeout(t);
+                        }
                     }
                     if (!osrmOk) {
                         this.routingMode = 'fallback';
@@ -1503,17 +1625,25 @@
 
                 toggleTheme() {
                     this.isDark = !this.isDark;
-                    localStorage.setItem('gke_driver_theme', this.isDark ? 'dark' : 'light');
-                    this.$nextTick(() => lucide.createIcons());
+                    try { localStorage.setItem('gke_driver_theme', this.isDark ? 'dark' : 'light'); } catch (_) {}
+                    this.$nextTick(() => safeCreateIcons());
                 },
                 async toggleOffline() {
                     this.isOnline = !this.isOnline;
-                    if (this.isOnline) {
-                        this.drawRouteMap();
-                        if (this.offlineQueue.length > 0 && !this.syncing) {
-                            await this.syncNow(true);
+                    if (!this.isOnline) {
+                        for (const k of Object.keys(this.weatherBySchoolId)) {
+                            if (this.weatherBySchoolId[k]) {
+                                this.weatherBySchoolId[k] = { ...this.weatherBySchoolId[k], _offlineFallback: true };
+                            }
                         }
+                        this.showBanner('Offline test mode ON — deliveries & delays queue in IndexedDB.', 'warn', 3500);
+                        return;
                     }
+                    this.drawRouteMap();
+                    if (this.totalPendingSyncCount > 0 && !this.isSyncing) {
+                        await this.syncNow(true);
+                    }
+                    this.fetchWeatherForStops(false);
                 },
                 selectSlot(slot) { this.selectedSlot = slot; },
 
@@ -1523,13 +1653,20 @@
                     return Number.isNaN(d.getTime()) ? String(iso).slice(11, 16) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                 },
                 async sendChatHeartbeat() {
-                    if (!this.isOnline) return;
-                    try { await fetch('/api/chat/heartbeat', { method: 'POST' }); } catch (_) {}
+                    if (!this.isOnline || this.sessionExpired) return;
+                    try {
+                        const res = await fetch('/api/chat/heartbeat', { method: 'POST' });
+                        if (res.status === 401 || res.status === 403) this.sessionExpired = true;
+                    } catch (_) {}
                 },
                 async loadDriverChatBootstrap() {
-                    if (!this.isOnline) return;
+                    if (!this.isOnline || this.sessionExpired) return;
                     try {
                         const res = await fetch('/api/chat/channels');
+                        if (res.status === 401 || res.status === 403) {
+                            this.sessionExpired = true;
+                            return;
+                        }
                         if (!res.ok) return;
                         const data = await res.json();
                         this.driverCoordChannel = data.driver_coordinator || null;
@@ -1547,7 +1684,7 @@
                     this.chatOpen = true;
                     await this.loadDriverChatBootstrap();
                     await this.loadChatMessages(true);
-                    this.$nextTick(() => lucide.createIcons());
+                    this.$nextTick(() => safeCreateIcons());
                 },
                 async switchDriverChatTab(tab) {
                     this.driverChatTab = tab;
@@ -1557,9 +1694,13 @@
                 },
                 async loadChatMessages(scrollBottom = false) {
                     const chanId = this.activeDriverChannelId;
-                    if (!chanId) return;
+                    if (!chanId || !this.isOnline || this.sessionExpired) return;
                     try {
                         const res = await fetch(`/api/chat/channels/${chanId}/messages`);
+                        if (res.status === 401 || res.status === 403) {
+                            this.sessionExpired = true;
+                            return;
+                        }
                         if (res.ok) {
                             this.chatMessages = (await res.json()).messages || [];
                             if (scrollBottom) this.$nextTick(() => { const el = document.getElementById('driverChatFeed'); if (el) el.scrollTop = el.scrollHeight; });
@@ -1571,15 +1712,33 @@
                     const text = this.newChatText.trim();
                     const chanId = this.activeDriverChannelId;
                     if (!text || !chanId) return;
+                    if (!this.isOnline) {
+                        this.showBanner('Offline — chat messages require signal. Use SMS or Report Delay (queues offline).', 'warn', 4500);
+                        return;
+                    }
                     this.newChatText = '';
-                    const res = await fetch(`/api/chat/channels/${chanId}/messages`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ message: text })
-                    });
-                    if (res.ok) {
-                        await this.loadChatMessages(true);
-                        await this.loadDriverChatBootstrap();
+                    try {
+                        const res = await fetch(`/api/chat/channels/${chanId}/messages`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ message: text })
+                        });
+                        if (res.status === 401 || res.status === 403) {
+                            this.sessionExpired = true;
+                            this.newChatText = text;
+                            this.showBanner('Session expired — please sign in again to send chat messages.', 'error', 5000);
+                            return;
+                        }
+                        if (res.ok) {
+                            await this.loadChatMessages(true);
+                            await this.loadDriverChatBootstrap();
+                        } else {
+                            this.newChatText = text;
+                            this.showBanner('Unable to send message right now. Please retry.', 'warn', 4000);
+                        }
+                    } catch (_) {
+                        this.newChatText = text;
+                        this.showBanner('Connection lost — message not sent. Retry when signal returns.', 'warn', 4500);
                     }
                 },
 
@@ -1732,8 +1891,10 @@
                             'warn',
                             5000
                         );
+                        return true;
                     } catch (err) {
                         this.showBanner('Offline storage error: ' + (err?.message || 'Unable to queue delivery'), 'error', 6000);
+                        return false;
                     }
                 },
 
@@ -1779,12 +1940,20 @@
                         await this.persistOfflineRouteCache();
                     }
 
-                    if (!this.isOnline) {
-                        await this.enqueueOfflineDelivery(payload);
-                        await this.clearStopDraftPhotos(stopKey);
+                    // If offline, session expired, or a background sync mutex is already active: queue safely in IndexedDB
+                    if (!this.isOnline || this.sessionExpired || this.isSyncing) {
+                        const queued = await this.enqueueOfflineDelivery(
+                            payload,
+                            this.sessionExpired
+                                ? 'Session expired — delivery safely saved in IndexedDB Offline Queue. Sign in to sync.'
+                                : (this.isSyncing ? 'Sync already in progress — stop queued in IndexedDB for immediate upload.' : '')
+                        );
+                        if (queued) await this.clearStopDraftPhotos(stopKey);
+                        if (this.isSyncing && this.isOnline && !this.sessionExpired) this.syncPendingFollowUp = true;
                         return;
                     }
 
+                    this.isSyncing = true;
                     this.syncing = true;
                     try {
                         const res = await fetch('/api/v1/driver/sync', {
@@ -1792,7 +1961,15 @@
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(payload)
                         });
-                        if (res.ok) {
+                        if (res.status === 401 || res.status === 403) {
+                            this.sessionExpired = true;
+                            const queued = await this.enqueueOfflineDelivery(
+                                payload,
+                                'Session expired (401/403) — delivery & photos safely saved in IndexedDB. Sign in to finish sync.'
+                            );
+                            if (queued) await this.clearStopDraftPhotos(stopKey);
+                        } else if (res.ok) {
+                            this.sessionExpired = false;
                             await this.clearStopDraftPhotos(stopKey);
                             this.showBanner(
                                 `Stop ${this.activeStopIndex + 1} (${this.activeSchool.name}) synced: ${payload.delivery_photos.length} delivery + ${payload.id_photos.length} ID photos saved to PostgreSQL!`,
@@ -1800,12 +1977,19 @@
                                 5500
                             );
                         } else {
-                            await this.enqueueOfflineDelivery(payload, 'Server busy — saved to IndexedDB Offline Queue for auto-sync.');
+                            const queued = await this.enqueueOfflineDelivery(payload, 'Server busy — saved to IndexedDB Offline Queue for auto-sync.');
+                            if (queued) await this.clearStopDraftPhotos(stopKey);
                         }
                     } catch (_) {
-                        await this.enqueueOfflineDelivery(payload, 'Connection dropped — saved to IndexedDB Offline Queue for auto-sync.');
+                        const queued = await this.enqueueOfflineDelivery(payload, 'Connection dropped — saved to IndexedDB Offline Queue for auto-sync.');
+                        if (queued) await this.clearStopDraftPhotos(stopKey);
                     } finally {
+                        this.isSyncing = false;
                         this.syncing = false;
+                        if (this.syncPendingFollowUp && this.isOnline && !this.sessionExpired && this.totalPendingSyncCount > 0) {
+                            this.syncPendingFollowUp = false;
+                            this.syncNow(true);
+                        }
                     }
                 },
 
@@ -1830,8 +2014,10 @@
                             'warn',
                             5000
                         );
+                        return true;
                     } catch (err) {
                         this.showBanner('Unable to queue delay offline: ' + (err?.message || 'Storage error'), 'error', 5000);
+                        return false;
                     }
                 },
 
@@ -1865,8 +2051,13 @@
 
                     this.delaySheetOpen = false;
 
-                    if (!this.isOnline) {
-                        await this.enqueuePendingDelay(payload);
+                    if (!this.isOnline || this.sessionExpired) {
+                        await this.enqueuePendingDelay(
+                            payload,
+                            this.sessionExpired
+                                ? 'Session expired — delay report safely queued in IndexedDB pendingDelays. Sign in to sync.'
+                                : ''
+                        );
                         return;
                     }
 
@@ -1877,7 +2068,11 @@
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(payload)
                         });
-                        if (res.ok) {
+                        if (res.status === 401 || res.status === 403) {
+                            this.sessionExpired = true;
+                            await this.enqueuePendingDelay(payload, 'Session expired (401/403) — delay safely preserved in IndexedDB pendingDelays. Sign in to sync.');
+                        } else if (res.ok) {
+                            this.sessionExpired = false;
                             const data = await res.json();
                             const chNote = data.chat_channel_name ? ` Alert posted to ${data.chat_channel_name}.` : '';
                             this.showBanner(`Delay reported (${payload.category}).${chNote}`, 'warn', 5500);
@@ -1896,44 +2091,87 @@
                         if (!isAuto) this.showBanner('Device is OFFLINE. Will auto-sync when connection returns.', 'warn', 4000);
                         return;
                     }
-                    if (this.syncing) return;
+                    // Strict isSyncing mutex lock prevents duplicate uploads when signal flickers
+                    if (this.isSyncing) {
+                        this.syncPendingFollowUp = true;
+                        return;
+                    }
+
+                    this.isSyncing = true;
                     this.syncing = true;
                     let syncedDeliveries = 0;
                     let syncedDelays = 0;
+                    let authBlocked = false;
 
-                    const items = await GkeDriverStore.getQueue();
-                    for (const item of items) {
-                        try {
-                            const res = await fetch('/api/v1/driver/sync', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify(item)
-                            });
-                            if (res.ok) {
-                                await GkeDriverStore.deleteQueueItem(item.queueId);
-                                syncedDeliveries++;
+                    try {
+                        const items = await GkeDriverStore.getQueue();
+                        for (const item of items) {
+                            if (!this.isOnline) break;
+                            try {
+                                const res = await fetch('/api/v1/driver/sync', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify(item)
+                                });
+                                if (res.status === 401 || res.status === 403) {
+                                    // NEVER delete unsynced IndexedDB items on auth failure!
+                                    this.sessionExpired = true;
+                                    authBlocked = true;
+                                    break;
+                                }
+                                if (res.ok) {
+                                    this.sessionExpired = false;
+                                    await GkeDriverStore.deleteQueueItem(item.queueId);
+                                    syncedDeliveries++;
+                                }
+                            } catch (_) {
+                                // Network drop mid-sync: stop loop cleanly and keep remaining items intact
+                                break;
                             }
-                        } catch (_) {}
+                        }
+
+                        if (!authBlocked && this.isOnline) {
+                            const delayItems = await GkeDriverStore.getPendingDelays();
+                            for (const dItem of delayItems) {
+                                if (!this.isOnline) break;
+                                try {
+                                    const res = await fetch('/api/v1/driver/delay-report', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify(dItem)
+                                    });
+                                    if (res.status === 401 || res.status === 403) {
+                                        // NEVER delete unsynced delay reports on auth failure!
+                                        this.sessionExpired = true;
+                                        authBlocked = true;
+                                        break;
+                                    }
+                                    if (res.ok) {
+                                        this.sessionExpired = false;
+                                        await GkeDriverStore.deletePendingDelay(dItem.delayQueueId);
+                                        syncedDelays++;
+                                    }
+                                } catch (_) {
+                                    break;
+                                }
+                            }
+                        }
+
+                        this.offlineQueue = await GkeDriverStore.getQueue();
+                        this.pendingDelays = await GkeDriverStore.getPendingDelays();
+                    } finally {
+                        this.isSyncing = false;
+                        this.syncing = false;
                     }
 
-                    const delayItems = await GkeDriverStore.getPendingDelays();
-                    for (const dItem of delayItems) {
-                        try {
-                            const res = await fetch('/api/v1/driver/delay-report', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify(dItem)
-                            });
-                            if (res.ok) {
-                                await GkeDriverStore.deletePendingDelay(dItem.delayQueueId);
-                                syncedDelays++;
-                            }
-                        } catch (_) {}
+                    if (authBlocked) {
+                        this.showBanner(
+                            `Session expired (401/403). Your ${this.totalPendingSyncCount} unsynced item(s) remain safely saved in IndexedDB — please sign in again to finish syncing.`,
+                            'error',
+                            8000
+                        );
+                        return;
                     }
-
-                    this.offlineQueue = await GkeDriverStore.getQueue();
-                    this.pendingDelays = await GkeDriverStore.getPendingDelays();
-                    this.syncing = false;
 
                     const totalSynced = syncedDeliveries + syncedDelays;
                     if (this.totalPendingSyncCount === 0 && totalSynced > 0) {
@@ -1947,6 +2185,11 @@
                             this.totalPendingSyncCount === 0 ? 'ok' : 'warn',
                             4500
                         );
+                    }
+
+                    if (this.syncPendingFollowUp && this.isOnline && !this.sessionExpired && this.totalPendingSyncCount > 0) {
+                        this.syncPendingFollowUp = false;
+                        await this.syncNow(true);
                     }
                 },
 
@@ -1992,7 +2235,16 @@
                     if (this.gpsWatchId !== null && 'geolocation' in navigator) {
                         try { navigator.geolocation.clearWatch(this.gpsWatchId); } catch (_) {}
                     }
-                    await fetch('/api/v1/auth/logout', { method: 'POST' });
+                    if (this.isOnline) {
+                        const ctrl = new AbortController();
+                        const t = setTimeout(() => ctrl.abort(), 3000);
+                        try {
+                            await fetch('/api/v1/auth/logout', { method: 'POST', signal: ctrl.signal });
+                        } catch (_) {
+                        } finally {
+                            clearTimeout(t);
+                        }
+                    }
                     window.location.href = '/driver/login';
                 }
             };

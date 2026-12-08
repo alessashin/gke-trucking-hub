@@ -922,6 +922,36 @@ async function handleRequest(req, res) {
     }
 
     // ---------------------------------------------------------------------
+    // PWA Service Worker & Web Manifest (/sw.js, /manifest.webmanifest)
+    // ---------------------------------------------------------------------
+    if (pathname === '/sw.js' && method === 'GET') {
+        const swPath = path.join(__dirname, 'public', 'sw.js');
+        if (fs.existsSync(swPath)) {
+            res.writeHead(200, {
+                'Content-Type': 'application/javascript; charset=utf-8',
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                'Service-Worker-Allowed': '/'
+            });
+            return fs.createReadStream(swPath).pipe(res);
+        }
+        res.writeHead(404);
+        return res.end('Service Worker not found');
+    }
+
+    if (pathname === '/manifest.webmanifest' && method === 'GET') {
+        const manifestPath = path.join(__dirname, 'public', 'manifest.webmanifest');
+        if (fs.existsSync(manifestPath)) {
+            res.writeHead(200, {
+                'Content-Type': 'application/manifest+json; charset=utf-8',
+                'Cache-Control': 'public, max-age=3600'
+            });
+            return fs.createReadStream(manifestPath).pipe(res);
+        }
+        res.writeHead(404);
+        return res.end('Manifest not found');
+    }
+
+    // ---------------------------------------------------------------------
     // Static Assets (/assets/* and /uploads/*)
     // ---------------------------------------------------------------------
     if (pathname.startsWith('/assets/') || pathname.startsWith('/uploads/')) {
