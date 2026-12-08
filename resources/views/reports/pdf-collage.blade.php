@@ -82,10 +82,48 @@
             font-size: 12px;
             font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
             background: #f8fafc;
-            border: 1px solid #cbd5e1;
+            border: 1.5px solid #cbd5e1;
             border-radius: 8px;
-            width: 185px;
+            width: 195px;
             color: #0f172a;
+            outline: none;
+            transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .jump-input:focus {
+            border-color: #2563eb;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+        }
+        .jump-input.border-red-500 {
+            border-color: #ef4444 !important;
+            box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
+        }
+        .jump-input.bg-red-50 {
+            background: #fef2f2 !important;
+        }
+        .jump-input.text-red-900 {
+            color: #7f1d1d !important;
+        }
+        .jump-error-banner {
+            width: 100%;
+            margin-top: 2px;
+            padding: 8px 12px;
+            border-radius: 8px;
+            border: 1px solid #fca5a5;
+            background: #fef2f2;
+            color: #991b1b;
+            font-size: 12px;
+            font-weight: 700;
+            display: none;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .jump-error-banner.is-visible {
+            display: flex;
+        }
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
         }
         .project-pill {
             font-size: 11px;
@@ -303,20 +341,28 @@
                 <span>&larr;</span>
                 <span>Back to POD Audit</span>
             </a>
-            <form onsubmit="event.preventDefault(); const v = document.getElementById('jumpSchool').value.trim(); if (v) window.location.href = '/reports/pdf-collage/' + encodeURIComponent(v);" class="toolbar-group">
-                <input id="jumpSchool" type="text" placeholder="Jump School ID (e.g. 130774)" class="jump-input">
-                <button type="submit" class="btn btn-dark">Load</button>
+            <form id="jumpSchoolForm" class="toolbar-group" novalidate>
+                <input id="jumpSchool" type="text" placeholder="Jump School ID (e.g. 130774)" class="jump-input" autocomplete="off">
+                <button id="jumpSchoolBtn" type="submit" class="btn btn-dark">Load</button>
             </form>
         </div>
 
         <div class="toolbar-group">
-            <span class="project-pill">
+            <span id="activeContractPill" class="project-pill" data-project-code="{{ $projectCode ?? 'SME2' }}">
                 {{ $projectCode ?? 'SME2' }} &bull; {{ $projectName ?? 'SME 2 - SCIENCE & MATH EQUIPMENT' }}
             </span>
             <button onclick="window.print()" class="btn btn-primary">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
                 <span>Print / Save 2-Page PDF (Ctrl+P)</span>
             </button>
+        </div>
+
+        <!-- Inline Red Validation Warning (shown when entered School ID is not found in active contract) -->
+        <div id="jumpSchoolError" class="jump-error-banner" role="alert" aria-live="polite">
+            <span id="jumpSchoolErrorText"></span>
+            <button type="button" id="jumpSchoolErrorClose"
+                    style="background:transparent;border:none;color:#991b1b;font-weight:900;font-size:15px;line-height:1;cursor:pointer;padding:0 2px;"
+                    title="Dismiss">&times;</button>
         </div>
     </div>
 
@@ -383,6 +429,87 @@
             <span>PAGE 2 OF 2 &bull; OFFICIAL PHYSICAL IDS (PRC / UMID / DEPED ID)</span>
         </footer>
     </section>
+
+    <script>
+        (function () {
+            const form = document.getElementById('jumpSchoolForm');
+            const input = document.getElementById('jumpSchool');
+            const loadBtn = document.getElementById('jumpSchoolBtn');
+            const errBox = document.getElementById('jumpSchoolError');
+            const errText = document.getElementById('jumpSchoolErrorText');
+            const errClose = document.getElementById('jumpSchoolErrorClose');
+            const projectPill = document.getElementById('activeContractPill');
+            if (!form || !input || !loadBtn || !errBox || !errText) return;
+
+            const fallbackContractCode = (projectPill?.getAttribute('data-project-code') || 'ACTIVE CONTRACT').trim();
+            let checking = false;
+
+            function clearJumpError() {
+                input.classList.remove('border-red-500', 'bg-red-50', 'text-red-900');
+                input.removeAttribute('aria-invalid');
+                errText.textContent = '';
+                errBox.classList.remove('is-visible');
+            }
+
+            function showJumpError(msg) {
+                input.classList.add('border-red-500', 'bg-red-50', 'text-red-900');
+                input.setAttribute('aria-invalid', 'true');
+                errText.textContent = msg;
+                errBox.classList.add('is-visible');
+            }
+
+            // Clear red error state immediately as soon as the user edits the input
+            input.addEventListener('input', clearJumpError);
+            if (errClose) errClose.addEventListener('click', clearJumpError);
+
+            async function handleJumpSubmit(event) {
+                if (event) event.preventDefault();
+                if (checking) return;
+
+                const entered = input.value.trim();
+                if (!entered) {
+                    showJumpError(`⚠ Please enter a 6-digit School ID in ${fallbackContractCode}.`);
+                    input.focus();
+                    return;
+                }
+
+                checking = true;
+                loadBtn.disabled = true;
+                loadBtn.textContent = 'Checking...';
+                try {
+                    const res = await fetch('/api/v1/schools/check-id?school_id=' + encodeURIComponent(entered), {
+                        credentials: 'same-origin'
+                    });
+                    if (res.status === 401 || res.status === 403) {
+                        showJumpError('⚠ Session expired — please sign in again to validate and load this School ID.');
+                        return;
+                    }
+                    if (!res.ok) {
+                        showJumpError(`⚠ Unable to verify School ID ${entered} right now. Please try again.`);
+                        return;
+                    }
+                    const data = await res.json();
+                    const activeCode = (data.project_code || fallbackContractCode || 'Active Contract').trim();
+                    if (data.exists && data.school && data.school.school_id) {
+                        clearJumpError();
+                        window.location.href = '/reports/pdf-collage/' + encodeURIComponent(data.school.school_id);
+                        return;
+                    }
+                    // Invalid or missing in active contract: stay on current collage page and highlight red inline
+                    showJumpError(`⚠ School ID ${entered} is not found in ${activeCode}.`);
+                    input.focus();
+                } catch (_) {
+                    showJumpError(`⚠ Network error while checking School ID ${entered}. Please check your connection.`);
+                } finally {
+                    checking = false;
+                    loadBtn.disabled = false;
+                    loadBtn.textContent = 'Load';
+                }
+            }
+
+            form.addEventListener('submit', handleJumpSubmit);
+        })();
+    </script>
 
 </body>
 </html>

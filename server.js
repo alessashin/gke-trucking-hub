@@ -1164,11 +1164,43 @@ async function handleRequest(req, res) {
         if (!viewData) {
             return sendHtml(
                 res,
-                `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Collage Not Found</title></head><body style="font-family:sans-serif;max-width:560px;margin:64px auto;padding:24px;border:1px solid #cbd5e1;border-radius:12px;">
-                    <h2 style="margin:0 0 8px;color:#0f172a;">School / Delivery Not Found in ${escHtml(projectCtx.activeProject.code)}</h2>
-                    <p style="color:#475569;font-size:14px;line-height:1.5;">No school or delivery matching <code>${escHtml(idPart)}</code> exists in the active contract workspace (<strong>${escHtml(projectCtx.activeProject.name)}</strong>).</p>
-                    <p style="margin-top:16px;"><a href="/reports/pdf-collage" style="color:#1d4ed8;font-weight:700;">&larr; Return to 2-Page Collage Master List</a></p>
-                </body></html>`,
+                `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" href="/images/cleangkelogo.png">
+    <title>School ID Not Found - GKE Logistics Hub</title>
+</head>
+<body style="margin:0;padding:48px 16px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background:#f1f5f9;color:#0f172a;">
+    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1.5px solid #fca5a5;border-radius:16px;box-shadow:0 12px 30px rgba(15,23,42,0.10);overflow:hidden;">
+        <div style="background:#fef2f2;border-bottom:1px solid #fecaca;padding:18px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:9999px;background:#dc2626;color:#ffffff;font-size:11px;font-weight:800;letter-spacing:0.04em;text-transform:uppercase;">
+                &#9888; School ID Not Found
+            </span>
+            <span style="padding:4px 10px;border-radius:8px;background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;font-size:11px;font-weight:800;text-transform:uppercase;">
+                ${escHtml(projectCtx.activeProject.code)}
+            </span>
+        </div>
+        <div style="padding:24px;">
+            <h1 style="margin:0 0 10px;font-size:19px;font-weight:900;color:#7f1d1d;">
+                School ID ${escHtml(idPart)} is not found in ${escHtml(projectCtx.activeProject.code)}
+            </h1>
+            <p style="margin:0 0 18px;color:#475569;font-size:14px;line-height:1.55;">
+                No beneficiary school or delivery matching <code style="padding:2px 6px;border-radius:6px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-weight:700;">${escHtml(idPart)}</code> exists in the active contract workspace (<strong>${escHtml(projectCtx.activeProject.name)}</strong>).
+            </p>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding-top:4px;">
+                <a href="/reports/pdf-collage" style="display:inline-flex;align-items:center;gap:6px;padding:10px 16px;border-radius:10px;background:#1e40af;color:#ffffff;font-size:13px;font-weight:800;text-decoration:none;box-shadow:0 2px 6px rgba(30,64,175,0.25);">
+                    &larr; Return to 2-Page Collage Master List
+                </a>
+                <a href="/pod-audit" style="display:inline-flex;align-items:center;gap:6px;padding:10px 14px;border-radius:10px;background:#f1f5f9;border:1px solid #cbd5e1;color:#334155;font-size:13px;font-weight:700;text-decoration:none;">
+                    Back to POD Audit
+                </a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>`,
                 404
             );
         }
@@ -1748,6 +1780,8 @@ async function handleRequest(req, res) {
                 return sendJson(res, {
                     school_id: sid,
                     project_id: activeProjectId,
+                    project_code: activeProject.code,
+                    project_name: activeProject.name,
                     valid_format: false,
                     exists: false,
                     school: null,
@@ -1791,6 +1825,8 @@ async function handleRequest(req, res) {
             return sendJson(res, {
                 school_id: sid,
                 project_id: activeProjectId,
+                project_code: activeProject.code,
+                project_name: activeProject.name,
                 valid_format: true,
                 exists: Boolean(existing),
                 school: existing || null,
