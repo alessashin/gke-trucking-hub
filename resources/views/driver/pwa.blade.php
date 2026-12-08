@@ -121,16 +121,45 @@
                 </a>
             </div>
 
+            <!-- Persistent Green Delivery Sync Confirmation Banner (stays visible after sync until dismissed) -->
+            <div x-show="syncConfirmationBanner" x-cloak
+                 class="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md border border-emerald-400/50 flex items-start justify-between gap-2.5">
+                <div class="flex items-start gap-2.5 min-w-0">
+                    <span class="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center flex-shrink-0 text-sm font-black">✓</span>
+                    <div class="min-w-0">
+                        <div class="text-xs font-black leading-snug" x-text="syncConfirmationBanner?.headline || ''"></div>
+                        <div x-show="syncConfirmationBanner?.subtext"
+                             class="text-[10px] text-emerald-100 font-semibold mt-0.5"
+                             x-text="syncConfirmationBanner?.subtext || ''"></div>
+                    </div>
+                </div>
+                <button type="button" @click="syncConfirmationBanner = null"
+                        class="px-1.5 py-0.5 rounded-lg hover:bg-white/15 text-emerald-100 hover:text-white text-sm font-black leading-none flex-shrink-0"
+                        title="Dismiss confirmation">&times;</button>
+            </div>
+
             <!-- 1. MY SHIFT PROGRESS DASHBOARD CARD -->
             <div class="rounded-2xl p-4 bg-gradient-to-br from-royal-900 via-royal-800 to-blue-700 text-white shadow-lg border border-blue-600/40 space-y-3">
-                <div class="flex items-center justify-between">
-                    <div class="flex items-center gap-1.5">
-                        <i data-lucide="gauge" class="w-4 h-4 text-emerald-300"></i>
-                        <h2 class="text-xs font-black uppercase tracking-wider">My Shift Progress</h2>
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <i data-lucide="gauge" class="w-4 h-4 text-emerald-300 flex-shrink-0"></i>
+                        <h2 class="text-xs font-black uppercase tracking-wider truncate">My Shift Progress</h2>
                     </div>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black"
-                          :class="totalPendingSyncCount > 0 ? 'bg-amber-400 text-slate-950' : 'bg-emerald-400/25 text-emerald-200 border border-emerald-400/40'"
-                          x-text="totalPendingSyncCount > 0 ? (totalPendingSyncCount + ' Pending Sync') : '● Synced Live'"></span>
+                    <div class="flex items-center gap-1.5 flex-shrink-0">
+                        <button type="button" @click="checkSyncStatus()" :disabled="checkingSync"
+                                class="px-2 py-0.5 rounded-full text-[10px] font-black bg-white/15 hover:bg-white/25 border border-white/25 text-white flex items-center gap-1 transition disabled:opacity-60"
+                                title="Flush pending offline items and verify server sync status">
+                            <svg x-show="checkingSync" x-cloak class="w-3 h-3 animate-spin" viewBox="0 0 24 24" fill="none">
+                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                            </svg>
+                            <span x-show="!checkingSync" class="text-[11px] leading-none">↻</span>
+                            <span x-text="checkingSync ? 'Checking...' : 'Check Sync'"></span>
+                        </button>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-black"
+                              :class="totalPendingSyncCount > 0 ? 'bg-amber-400 text-slate-950' : 'bg-emerald-400/25 text-emerald-200 border border-emerald-400/40'"
+                              x-text="totalPendingSyncCount > 0 ? (totalPendingSyncCount + ' Pending Sync') : '● Synced Live'"></span>
+                    </div>
                 </div>
 
                 <div class="grid grid-cols-3 gap-2 text-center">
@@ -149,9 +178,26 @@
                     <div class="bg-white/10 rounded-xl p-2.5 border border-white/15 flex flex-col justify-between">
                         <div class="text-lg font-black leading-none" :class="totalPendingSyncCount > 0 ? 'text-amber-300' : 'text-emerald-300'" x-text="totalPendingSyncCount"></div>
                         <div class="text-[10px] text-blue-200 font-semibold mt-1">Sync Queue</div>
-                        <button x-show="totalPendingSyncCount > 0" @click="syncNow()" class="mt-0.5 px-1.5 py-0.5 bg-amber-400 text-slate-950 rounded text-[9px] font-black">Sync Now</button>
-                        <span x-show="totalPendingSyncCount === 0" class="text-[9px] text-emerald-300 font-bold">Up to date</span>
+                        <div class="mt-0.5 flex items-center justify-center gap-1">
+                            <button x-show="totalPendingSyncCount > 0" @click="syncNow()" :disabled="syncing"
+                                    class="px-1.5 py-0.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded text-[9px] font-black transition">
+                                Sync Now
+                            </button>
+                            <span x-show="totalPendingSyncCount === 0" class="text-[9px] text-emerald-300 font-bold">Up to date</span>
+                        </div>
                     </div>
+                </div>
+
+                <!-- Instant Feedback Strip from "Check Sync" Verification -->
+                <div x-show="lastSyncCheckMessage" x-cloak
+                     class="px-2.5 py-1.5 rounded-xl text-[10px] font-bold flex items-center justify-between gap-2 border"
+                     :class="lastSyncCheckType === 'error'
+                        ? 'bg-rose-500/25 border-rose-300/40 text-rose-100'
+                        : (lastSyncCheckType === 'warn'
+                            ? 'bg-amber-400/20 border-amber-300/40 text-amber-100'
+                            : 'bg-emerald-400/20 border-emerald-300/40 text-emerald-100')">
+                    <span x-text="lastSyncCheckMessage"></span>
+                    <button type="button" @click="lastSyncCheckMessage = ''" class="opacity-75 hover:opacity-100 text-xs leading-none">&times;</button>
                 </div>
 
                 <div>
@@ -291,9 +337,58 @@
                 </div>
             </div>
 
+            <!-- ALL ASSIGNED STOPS COMPLETED SUMMARY CARD (prevents empty/hanging screen after final stop syncs) -->
+            <div x-show="stops.length > 0 && remainingStopsCount === 0 && !viewingCompletedStop" x-cloak
+                 class="rounded-2xl p-5 border shadow-sm text-center space-y-3"
+                 :class="isDark ? 'bg-emerald-950/40 border-emerald-800 text-emerald-100' : 'bg-emerald-50 border-emerald-200 text-emerald-950'">
+                <div class="w-12 h-12 rounded-full bg-emerald-600 text-white mx-auto flex items-center justify-center text-xl font-black shadow-sm">
+                    ✓
+                </div>
+                <div>
+                    <h2 class="text-sm font-black tracking-tight">All Assigned Stops Completed &amp; Synced</h2>
+                    <p class="text-xs opacity-85 mt-1"
+                       x-text="completedStopsCount + ' of ' + stops.length + ' school stops delivered (' + cartonsDeliveredCount + ' cartons).'"></p>
+                    <p x-show="totalPendingSyncCount > 0" x-cloak
+                       class="text-[11px] font-bold text-amber-700 dark:text-amber-300 mt-1"
+                       x-text="totalPendingSyncCount + ' item(s) still queued offline on device — tap Check Sync when online.'"></p>
+                </div>
+                <div class="flex items-center justify-center gap-2 pt-1">
+                    <button type="button" @click="checkSyncStatus()" :disabled="checkingSync"
+                            class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-xs transition flex items-center gap-1.5">
+                        <span x-text="checkingSync ? 'Checking...' : '↻ Verify Sync with HQ'"></span>
+                    </button>
+                    <button type="button" @click="viewingCompletedStop = true"
+                            class="px-3.5 py-2 rounded-xl border text-xs font-bold transition"
+                            :class="isDark ? 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800' : 'bg-white border-emerald-300 text-emerald-800 hover:bg-emerald-100'">
+                        Review / Edit Stop POD
+                    </button>
+                </div>
+            </div>
+
+            <!-- EMPTY ROUTE FALLBACK (never leaves a broken/hanging card) -->
+            <div x-show="stops.length === 0" x-cloak
+                 class="rounded-2xl p-5 border shadow-sm text-center space-y-2.5"
+                 :class="isDark ? 'bg-slate-950 border-slate-800 text-slate-200' : 'bg-white border-slate-200 text-slate-700'">
+                <div class="text-sm font-black">No Active Stops Assigned Yet</div>
+                <p class="text-xs opacity-75">Tap Check Sync to refresh your assigned route manifest from GKE Dispatch HQ.</p>
+                <button type="button" @click="checkSyncStatus()" :disabled="checkingSync"
+                        class="px-4 py-2 rounded-xl bg-royal-600 hover:bg-royal-700 text-white text-xs font-black transition">
+                    <span x-text="checkingSync ? 'Checking...' : '↻ Check Sync & Refresh Route'"></span>
+                </button>
+            </div>
+
             <!-- 4. ACTIVE DESTINATION SCHOOL DETAILS & NAVIGATION -->
-            <div class="rounded-xl p-4 border shadow-sm transition-colors space-y-3"
+            <div x-show="stops.length > 0 && (remainingStopsCount > 0 || viewingCompletedStop)"
+                 class="rounded-xl p-4 border shadow-sm transition-colors space-y-3"
                  :class="isDark ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'">
+                <div x-show="remainingStopsCount === 0 && viewingCompletedStop" x-cloak
+                     class="flex items-center justify-between pb-2 border-b text-[11px]"
+                     :class="isDark ? 'border-slate-800 text-emerald-300' : 'border-slate-200 text-emerald-800'">
+                    <span class="font-bold">Viewing Completed Stop</span>
+                    <button type="button" @click="viewingCompletedStop = false" class="font-black underline">
+                        ← Back to All Completed Summary
+                    </button>
+                </div>
                 <div class="flex items-start justify-between gap-2">
                     <div>
                         <div class="flex flex-wrap items-center gap-1.5">
@@ -422,8 +517,16 @@
             </div>
 
             <!-- 5. TWO-SECTION CAPTURE (SECTION A: 4 DELIVERY PHOTOS + SECTION B: 3 SIGNATORY IDS) -->
-            <div class="rounded-xl p-4 border shadow-sm transition-colors space-y-4"
+            <div x-show="stops.length > 0 && (remainingStopsCount > 0 || viewingCompletedStop)"
+                 class="rounded-xl p-4 border shadow-sm transition-colors space-y-4"
                  :class="isDark ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'">
+                <!-- Live IndexedDB Draft Persistence Indicator -->
+                <div x-show="activeDraftPhotoCount > 0 || Boolean(signatureData)" x-cloak
+                     class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center justify-between gap-2"
+                     :class="isDark ? 'bg-blue-950/50 border-blue-800 text-blue-200' : 'bg-blue-50 border-blue-200 text-blue-900'">
+                    <span x-text="'💾 Draft protected in offline storage: ' + activeDraftPhotoCount + '/7 photos' + (signatureData ? ' + signature' : '')"></span>
+                    <span class="text-[9px] uppercase font-black px-1.5 py-0.5 rounded bg-blue-600 text-white">Auto-Saved</span>
+                </div>
                 <div class="flex border-b text-xs font-bold" :class="isDark ? 'border-slate-800' : 'border-slate-200'">
                     <button @click="currentSection = 'A'; if (!selectedSlot || !selectedSlot.code.startsWith('DEL-')) selectedSlot = deliverySlots[0]"
                             class="flex-1 py-2 text-center border-b-2 transition"
@@ -502,14 +605,122 @@
                         </label>
                     </div>
                 </div>
+
+                <!-- Receiver Sign-Off Details & Digital Signature (auto-saved into IndexedDB draft_pods) -->
+                <div class="rounded-xl p-3 border space-y-2.5"
+                     :class="isDark ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-[11px] font-black uppercase tracking-wider text-royal-600 dark:text-blue-300">
+                            Receiver Sign-Off &amp; Signature
+                        </span>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                              :class="signatureData ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'"
+                              x-text="signatureData ? '✓ Signature Saved' : 'Optional / Tap to sign'"></span>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase opacity-70 mb-0.5">Received By (Name)</label>
+                            <input type="text" x-model="receiverDraft.name" @input="persistActiveStopDraft()"
+                                   placeholder="School Custodian / Principal"
+                                   class="w-full px-2.5 py-1.5 rounded-lg border text-xs font-semibold outline-none focus:border-royal-500"
+                                   :class="isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'" />
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold uppercase opacity-70 mb-0.5">Position / Designation</label>
+                            <input type="text" x-model="receiverDraft.position" @input="persistActiveStopDraft()"
+                                   placeholder="Property Custodian / School Head"
+                                   class="w-full px-2.5 py-1.5 rounded-lg border text-xs font-semibold outline-none focus:border-royal-500"
+                                   :class="isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'" />
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block text-[10px] font-bold uppercase opacity-70 mb-0.5">Receiver Mobile Number</label>
+                            <input type="tel" x-model="receiverDraft.contact" @input="persistActiveStopDraft()"
+                                   placeholder="e.g. 0917-xxx-xxxx"
+                                   class="w-full px-2.5 py-1.5 rounded-lg border text-xs font-semibold outline-none focus:border-royal-500"
+                                   :class="isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'" />
+                        </div>
+                    </div>
+
+                    <div class="space-y-1">
+                        <div class="flex items-center justify-between text-[10px]">
+                            <span class="font-bold uppercase opacity-70">Receiver Digital Signature</span>
+                            <button type="button" @click="clearSignature()" x-show="signatureData" x-cloak
+                                    class="text-rose-600 hover:underline font-bold">
+                                Clear Signature
+                            </button>
+                        </div>
+                        <div class="rounded-lg border overflow-hidden bg-white relative"
+                             :class="isDark ? 'border-slate-700' : 'border-slate-300'">
+                            <canvas id="signatureCanvas" width="380" height="110"
+                                    @pointerdown="startSignature($event)"
+                                    @pointermove="moveSignature($event)"
+                                    @pointerup="endSignature()"
+                                    @pointerleave="endSignature()"
+                                    class="w-full h-24 touch-none cursor-crosshair block bg-white"></canvas>
+                            <div x-show="!signatureData"
+                                 class="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-slate-400">
+                                Sign here with finger or stylus (auto-saved offline)
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- 6. COMPLETE STOP & SYNC PHOTOS -->
-            <button @click="completeDelivery()" :disabled="syncing"
+            <button x-show="stops.length > 0 && (remainingStopsCount > 0 || viewingCompletedStop)"
+                    @click="completeDelivery()" :disabled="syncing"
                     class="w-full py-3.5 bg-gradient-to-r from-royal-700 to-indigo-600 hover:from-royal-600 hover:to-indigo-500 text-white font-black text-sm rounded-xl shadow-lg flex items-center justify-center gap-2 transition">
                 <i data-lucide="check-circle" class="w-5 h-5"></i>
                 <span x-text="syncing ? 'Syncing POD Photos to GKE Server...' : ('Complete Stop ' + (activeStopIndex + 1) + ' & Sync POD Photos')"></span>
             </button>
+
+            <!-- 7. COMPLETED TODAY / DELIVERED STOPS (✓) LIST -->
+            <div x-show="completedStops.length > 0" x-cloak
+                 class="rounded-xl p-3.5 border shadow-sm space-y-2.5"
+                 :class="isDark ? 'bg-slate-950 border-slate-800' : 'bg-white border-slate-200'">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5">
+                        <span class="w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-black flex items-center justify-center">✓</span>
+                        <h3 class="text-xs font-black uppercase tracking-wider" :class="isDark ? 'text-emerald-300' : 'text-emerald-800'">
+                            Completed Today / Delivered Stops (✓)
+                        </h3>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800"
+                          x-text="completedStops.length + ' Done'"></span>
+                </div>
+
+                <div class="space-y-2">
+                    <template x-for="cStop in completedStops" :key="'done-' + (cStop.project_id || 1) + '-' + (cStop.school_db_id || cStop.school_id)">
+                        <button type="button" @click="openCompletedStop(cStop)"
+                                class="w-full text-left p-2.5 rounded-xl border transition flex items-start justify-between gap-2"
+                                :class="isDark ? 'bg-slate-900/90 border-slate-800 hover:border-emerald-700' : 'bg-emerald-50/50 border-emerald-200 hover:bg-emerald-50'">
+                            <div class="min-w-0 space-y-0.5">
+                                <div class="flex flex-wrap items-center gap-1">
+                                    <span class="px-1.5 py-0.2 rounded text-[9px] font-black uppercase"
+                                          :class="projectBadgeClass(cStop.project_code)"
+                                          x-text="cStop.project_code || 'SME2'"></span>
+                                    <span class="font-mono text-[9px] opacity-70" x-text="'ID: ' + cStop.school_id"></span>
+                                    <span x-show="cStop.photos_count > 0"
+                                          class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-100 text-blue-800"
+                                          x-text="cStop.photos_count + '/7 photos'"></span>
+                                </div>
+                                <div class="text-xs font-bold leading-snug truncate" :class="isDark ? 'text-white' : 'text-slate-900'" x-text="cStop.school_name"></div>
+                                <div class="text-[10px] opacity-80 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <span x-text="'Receiver: ' + (cStop.delivery_recipient_name || cStop.received_by || cStop.contact_person || 'School Signatory')"></span>
+                                    <span x-show="cStop.delivered_at || cStop.date_received"
+                                          x-text="'• ' + formatDeliveredAt(cStop.delivered_at || cStop.date_received)"></span>
+                                </div>
+                            </div>
+                            <span class="px-2 py-0.5 rounded-full text-[9px] font-black whitespace-nowrap flex-shrink-0"
+                                  :class="isStopQueuedOffline(cStop)
+                                      ? 'bg-amber-200 text-amber-950'
+                                      : 'bg-emerald-600 text-white'"
+                                  x-text="isStopQueuedOffline(cStop) ? '⏳ Queued Offline' : '✓ Delivered & Synced'"></span>
+                        </button>
+                    </template>
+                </div>
+            </div>
         </main>
 
         <!-- IN-APP TWO-TAB OPERATIONS CHAT DRAWER (Direct to Coordinator + Regional Team GC) -->
@@ -696,11 +907,12 @@
         // =====================================================================
         const GkeDriverStore = (() => {
             const DB_NAME = 'gke_driver_pwa_db';
-            const DB_VERSION = 2;
+            const DB_VERSION = 3;
             const STORE_KEY_PATHS = {
                 offline_queue: 'queueId',
                 kv_cache: 'key',
-                pendingDelays: 'delayQueueId'
+                pendingDelays: 'delayQueueId',
+                draft_pods: 'draftKey'
             };
             let dbPromise = null;
 
@@ -857,6 +1069,51 @@
                     } catch (_) {
                         return null;
                     }
+                },
+                async putDraftPod(draft) {
+                    if (!draft || !draft.draftKey) return null;
+                    const record = {
+                        ...draft,
+                        draftKey: String(draft.draftKey),
+                        updatedAt: Date.now()
+                    };
+                    try {
+                        await withStore('draft_pods', 'readwrite', store => store.put(record));
+                    } catch (_) {}
+                    return record;
+                },
+                async getDraftPod(draftKey) {
+                    if (!draftKey) return null;
+                    try {
+                        const idb = await ensureStoreReady('draft_pods');
+                        return await new Promise((resolve) => {
+                            const tx = idb.transaction('draft_pods', 'readonly');
+                            const req = tx.objectStore('draft_pods').get(String(draftKey));
+                            req.onsuccess = () => resolve(req.result ?? null);
+                            req.onerror = () => resolve(null);
+                        });
+                    } catch (_) {
+                        return null;
+                    }
+                },
+                async getAllDraftPods() {
+                    try {
+                        const idb = await ensureStoreReady('draft_pods');
+                        return await new Promise((resolve) => {
+                            const tx = idb.transaction('draft_pods', 'readonly');
+                            const req = tx.objectStore('draft_pods').getAll();
+                            req.onsuccess = () => resolve(req.result || []);
+                            req.onerror = () => resolve([]);
+                        });
+                    } catch (_) {
+                        return [];
+                    }
+                },
+                async deleteDraftPod(draftKey) {
+                    if (!draftKey) return;
+                    try {
+                        await withStore('draft_pods', 'readwrite', store => store.delete(String(draftKey)));
+                    } catch (_) {}
                 }
             };
         })();
@@ -928,12 +1185,17 @@
                 },
                 isSyncing: false,
                 syncing: false,
+                checkingSync: false,
                 syncPendingFollowUp: false,
                 onlineDebounceTimer: null,
                 processingPhoto: false,
                 statusBanner: '',
                 statusBannerType: 'ok',
                 statusTimer: null,
+                syncConfirmationBanner: null,
+                lastSyncCheckMessage: '',
+                lastSyncCheckType: 'ok',
+                viewingCompletedStop: false,
                 routingMode: 'osrm',
                 routeDistanceKm: '0.0',
 
@@ -972,8 +1234,12 @@
                     lat: 10.3157, lng: 123.8854
                 },
 
-                // Per-stop photo storage keyed by school_db_id/school_id so Stop 1 photos NEVER bleed into Stop 2
+                // Per-stop draft POD storage (IndexedDB draft_pods keyed by `${projectId}_${schoolId}`)
+                draftPodsByKey: {},
                 stopPhotosMap: {},
+                receiverDraft: { name: '', position: '', contact: '' },
+                signatureData: null,
+                isDrawingSignature: false,
                 // Per-stop weather forecast keyed by school_id (cached in IndexedDB & localStorage with fetchedAt)
                 weatherBySchoolId: {},
                 weatherLoading: false,
@@ -1021,10 +1287,65 @@
                     if (hrs < 24) return `${hrs}h ago`;
                     return `${Math.floor(hrs / 24)}d ago`;
                 },
-                get activeStopKey() {
+                makeDraftKey(stopOrSchool) {
+                    const projectId = Number(stopOrSchool?.project_id || stopOrSchool?.projectId || 1);
+                    const schoolId = String(stopOrSchool?.school_id || stopOrSchool?.school_db_id || stopOrSchool?.id || 'default');
+                    return `${projectId}_${schoolId}`;
+                },
+                get activeDraftKey() {
                     const st = this.stops[this.activeStopIndex];
-                    if (st) return String(st.school_db_id || st.id || st.school_id);
-                    return String(this.activeSchool?.id || this.activeSchool?.school_id || 'default');
+                    if (st) return this.makeDraftKey(st);
+                    return this.makeDraftKey(this.activeSchool);
+                },
+                get activeStopKey() {
+                    return this.activeDraftKey;
+                },
+                get activeDraftPhotoCount() {
+                    return this.deliverySlots.filter(s => s.photoData).length + this.idSlots.filter(s => s.photoData).length;
+                },
+                get completedStops() {
+                    return this.stops.filter(s => this.normalizeStatus(s.stop_status || s.delivery_status) === 'Done');
+                },
+                isStopQueuedOffline(stop) {
+                    if (!stop) return false;
+                    const stopDbId = String(stop.school_db_id || stop.id || '');
+                    const stopSid = String(stop.school_id || '');
+                    const stopDk = this.makeDraftKey(stop);
+                    return (this.offlineQueue || []).some(q =>
+                        (q.draftKey && q.draftKey === stopDk)
+                        || (stopDbId && String(q.school_db_id || '') === stopDbId)
+                        || (stopSid && String(q.school_id || '') === stopSid && Number(q.project_id || 1) === Number(stop.project_id || 1))
+                    );
+                },
+                formatDeliveredAt(rawTs) {
+                    if (!rawTs) return '';
+                    const str = String(rawTs).trim();
+                    const parsed = new Date(str.includes('T') ? str : str.replace(' ', 'T'));
+                    if (Number.isNaN(parsed.getTime())) return str;
+                    return parsed.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+                },
+                openCompletedStop(stop) {
+                    if (!stop) return;
+                    const idx = this.stops.findIndex(s =>
+                        Number(s.school_db_id || s.id) === Number(stop.school_db_id || stop.id)
+                        && String(s.school_id || '') === String(stop.school_id || '')
+                    );
+                    if (idx >= 0) {
+                        this.viewingCompletedStop = true;
+                        this.setActiveStop(this.stops[idx], idx);
+                    }
+                },
+                setSyncConfirmation(schoolName, photoCount, hasSignature, extraCount = 0) {
+                    const safeName = String(schoolName || 'Assigned School').trim();
+                    const verifiedParts = [`${Number(photoCount || 0)}/7 Photos`];
+                    if (hasSignature) verifiedParts.push('Signature');
+                    const stamp = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                    this.syncConfirmationBanner = {
+                        headline: `✓ Delivery Synced to HQ — ${safeName} (${verifiedParts.join(' + ')} Verified)`,
+                        subtext: extraCount > 0
+                            ? `+ ${extraCount} additional stop${extraCount === 1 ? '' : 's'} synced in this batch • Confirmed at ${stamp}`
+                            : `Confirmed by GKE Server at ${stamp} • Draft cleared from local storage`
+                    };
                 },
 
                 get gpsStatusLabel() {
@@ -1332,10 +1653,13 @@
                     this.offlineQueue = await GkeDriverStore.getQueue();
                     this.pendingDelays = await GkeDriverStore.getPendingDelays();
 
-                    // Restore per-stop draft photos from IndexedDB
-                    const savedDrafts = await GkeDriverStore.getCache(this.draftPhotosCacheKey);
-                    if (savedDrafts && typeof savedDrafts === 'object') {
-                        this.stopPhotosMap = savedDrafts;
+                    // Restore per-stop in-progress drafts from IndexedDB `draft_pods` store (keyed by `${projectId}_${schoolId}`)
+                    await this.hydrateDraftPodsFromStore();
+
+                    // One-time legacy migration from old kv_cache stopPhotosMap into draft_pods if present
+                    const legacyDrafts = await GkeDriverStore.getCache(this.draftPhotosCacheKey);
+                    if (legacyDrafts && typeof legacyDrafts === 'object' && Object.keys(legacyDrafts).length > 0) {
+                        this.stopPhotosMap = { ...legacyDrafts, ...this.stopPhotosMap };
                     }
 
                     // Restore per-school cached weather forecasts from IndexedDB or localStorage
@@ -1489,7 +1813,78 @@
                     try { localStorage.setItem(this.routeCacheKey, JSON.stringify(snapshot)); } catch (_) {}
                 },
 
+                async hydrateDraftPodsFromStore() {
+                    const allDrafts = await GkeDriverStore.getAllDraftPods();
+                    const nextMap = { ...(this.draftPodsByKey || {}) };
+                    for (const rec of allDrafts) {
+                        if (!rec || !rec.draftKey) continue;
+                        nextMap[String(rec.draftKey)] = {
+                            draftKey: String(rec.draftKey),
+                            project_id: Number(rec.project_id || 1),
+                            school_id: String(rec.school_id || ''),
+                            school_db_id: rec.school_db_id || null,
+                            delivery: { ...(rec.delivery || {}) },
+                            id: { ...(rec.id || {}) },
+                            receiver: {
+                                name: String(rec.receiver?.name || ''),
+                                position: String(rec.receiver?.position || ''),
+                                contact: String(rec.receiver?.contact || '')
+                            },
+                            signatureData: rec.signatureData || null,
+                            updatedAt: Number(rec.updatedAt || Date.now())
+                        };
+                    }
+                    this.draftPodsByKey = nextMap;
+                    return nextMap;
+                },
+
+                resolveDraftForStop(stop) {
+                    const dk = this.makeDraftKey(stop);
+                    if (this.draftPodsByKey[dk]) return this.draftPodsByKey[dk];
+                    // Fallback: check legacy stopPhotosMap keyed by school_db_id or school_id
+                    const legacyKeys = [
+                        dk,
+                        String(stop?.school_db_id || ''),
+                        String(stop?.id || ''),
+                        String(stop?.school_id || '')
+                    ].filter(Boolean);
+                    for (const lk of legacyKeys) {
+                        if (this.stopPhotosMap && this.stopPhotosMap[lk]) {
+                            const legacy = this.stopPhotosMap[lk];
+                            return {
+                                draftKey: dk,
+                                project_id: Number(stop?.project_id || 1),
+                                school_id: String(stop?.school_id || ''),
+                                school_db_id: stop?.school_db_id || stop?.id || null,
+                                delivery: { ...(legacy.delivery || {}) },
+                                id: { ...(legacy.id || {}) },
+                                receiver: { name: '', position: '', contact: '' },
+                                signatureData: null
+                            };
+                        }
+                    }
+                    return null;
+                },
+
+                pickPreservedStopIndex(nextStops, prevDraftKey, prevSchoolDbId) {
+                    if (!Array.isArray(nextStops) || nextStops.length === 0) return -1;
+                    if (prevDraftKey) {
+                        const byDraft = nextStops.findIndex(s => this.makeDraftKey(s) === prevDraftKey);
+                        if (byDraft >= 0) return byDraft;
+                    }
+                    if (prevSchoolDbId) {
+                        const byDbId = nextStops.findIndex(s => Number(s.school_db_id || s.id) === Number(prevSchoolDbId));
+                        if (byDbId >= 0) return byDbId;
+                    }
+                    const firstRemaining = nextStops.findIndex(s => this.normalizeStatus(s.stop_status || s.delivery_status) !== 'Done');
+                    if (firstRemaining >= 0) return firstRemaining;
+                    return Math.min(Math.max(0, this.activeStopIndex), nextStops.length - 1);
+                },
+
                 async restoreOfflineRouteCache() {
+                    await this.hydrateDraftPodsFromStore();
+                    const prevDraftKey = this.stops[this.activeStopIndex] ? this.makeDraftKey(this.stops[this.activeStopIndex]) : '';
+                    const prevDbId = this.stops[this.activeStopIndex]?.school_db_id || this.stops[this.activeStopIndex]?.id || null;
                     let cached = await GkeDriverStore.getCache(this.routeCacheKey);
                     if (!cached) {
                         try {
@@ -1500,8 +1895,8 @@
                     if (cached && Array.isArray(cached.stops) && cached.stops.length > 0) {
                         if (cached.coordinator) this.coordinator = cached.coordinator;
                         this.stops = cached.stops;
-                        const safeIdx = Math.min(this.activeStopIndex, this.stops.length - 1);
-                        this.setActiveStop(this.stops[safeIdx], safeIdx);
+                        const safeIdx = this.pickPreservedStopIndex(this.stops, prevDraftKey, prevDbId);
+                        if (safeIdx >= 0) this.setActiveStop(this.stops[safeIdx], safeIdx);
                         return true;
                     }
                     return false;
@@ -1622,6 +2017,12 @@
                 },
 
                 async loadActiveRoute() {
+                    // Always merge persisted draft_pods from IndexedDB so online/offline toggles NEVER wipe in-progress photos or signature
+                    await this.hydrateDraftPodsFromStore();
+                    const prevStop = this.stops[this.activeStopIndex] || null;
+                    const prevDraftKey = prevStop ? this.makeDraftKey(prevStop) : '';
+                    const prevDbId = prevStop?.school_db_id || prevStop?.id || null;
+
                     if (this.isOnline) {
                         try {
                             const drvParam = this.authUser?.role === 'Field Driver' ? `?driver_id=${this.authUser.id}` : '';
@@ -1634,7 +2035,12 @@
                                 if (data.coordinator) this.coordinator = data.coordinator;
                                 if (data.stops && data.stops.length > 0) {
                                     // Preserve locally completed offline statuses & pending delays still sitting in IndexedDB
-                                    const queuedIds = new Set(this.offlineQueue.map(q => String(q.school_db_id || q.school_id)));
+                                    const queuedByKey = new Map();
+                                    for (const q of this.offlineQueue) {
+                                        if (q.draftKey) queuedByKey.set(String(q.draftKey), q);
+                                        if (q.school_db_id) queuedByKey.set(`db:${q.school_db_id}`, q);
+                                        if (q.school_id) queuedByKey.set(`sid:${q.school_id}`, q);
+                                    }
                                     const delayBySchool = new Map();
                                     for (const d of this.pendingDelays) {
                                         const dk = String(d.school_db_id || d.school_id || '');
@@ -1643,9 +2049,20 @@
                                     this.stops = data.stops.map(s => {
                                         const k = String(s.school_db_id || s.id || s.school_id);
                                         const sidStr = String(s.school_id || '');
+                                        const sDraftKey = this.makeDraftKey(s);
                                         let next = s;
-                                        if (queuedIds.has(k) || queuedIds.has(sidStr)) {
-                                            next = { ...next, stop_status: 'Done', delivery_status: 'Done' };
+                                        const queuedMatch = queuedByKey.get(sDraftKey) || queuedByKey.get(`db:${k}`) || queuedByKey.get(`sid:${sidStr}`);
+                                        if (queuedMatch) {
+                                            const qPhotos = (queuedMatch.delivery_photos?.length || 0) + (queuedMatch.id_photos?.length || 0);
+                                            next = {
+                                                ...next,
+                                                stop_status: 'Done',
+                                                delivery_status: 'Done',
+                                                delivered_at: queuedMatch.delivered_at || queuedMatch.date_received || next.delivered_at || '',
+                                                delivery_recipient_name: queuedMatch.recipient_name || next.delivery_recipient_name || next.received_by || '',
+                                                photos_count: Math.max(Number(next.photos_count || 0), qPhotos),
+                                                has_signature: Boolean(next.has_signature || queuedMatch.signature_data)
+                                            };
                                         }
                                         const pendingD = delayBySchool.get(k) || delayBySchool.get(sidStr);
                                         if (pendingD) {
@@ -1662,8 +2079,8 @@
                                         return next;
                                     });
                                     await this.persistOfflineRouteCache();
-                                    const safeIdx = Math.min(this.activeStopIndex, this.stops.length - 1);
-                                    this.setActiveStop(this.stops[safeIdx], safeIdx);
+                                    const safeIdx = this.pickPreservedStopIndex(this.stops, prevDraftKey, prevDbId);
+                                    if (safeIdx >= 0) this.setActiveStop(this.stops[safeIdx], safeIdx);
                                     this.fetchWeatherForStops(false);
                                     return;
                                 }
@@ -1680,28 +2097,174 @@
                     }
                 },
 
-                loadSlotsForStop(stopKey) {
-                    const entry = this.stopPhotosMap[stopKey] || { delivery: {}, id: {} };
+                loadSlotsForStop(stopOrKey) {
+                    const stop = (stopOrKey && typeof stopOrKey === 'object')
+                        ? stopOrKey
+                        : (this.stops[this.activeStopIndex] || this.activeSchool);
+                    const entry = this.resolveDraftForStop(stop) || { delivery: {}, id: {}, receiver: null, signatureData: null };
                     this.deliverySlots = buildSlotsFromSaved(DELIVERY_SLOT_TEMPLATES, entry.delivery || {});
                     this.idSlots = buildSlotsFromSaved(ID_SLOT_TEMPLATES, entry.id || {});
                     const activeList = this.currentSection === 'B' ? this.idSlots : this.deliverySlots;
                     const prevCode = this.selectedSlot?.code;
                     this.selectedSlot = activeList.find(s => s.code === prevCode) || activeList[0];
+
+                    // Merge saved draft receiver details & signature (or default to school contact info if no draft edit yet)
+                    this.receiverDraft = {
+                        name: String(entry.receiver?.name || stop?.delivery_recipient_name || stop?.received_by || stop?.contact_person || '').trim(),
+                        position: String(entry.receiver?.position || stop?.received_position || stop?.contact_position || '').trim(),
+                        contact: String(entry.receiver?.contact || stop?.received_contact || stop?.contact_number || '').trim()
+                    };
+                    this.signatureData = entry.signatureData || null;
+                    if (typeof this.$nextTick === 'function') {
+                        this.$nextTick(() => this.renderSignatureToCanvas());
+                    } else {
+                        this.renderSignatureToCanvas();
+                    }
+                },
+
+                async persistActiveStopDraft() {
+                    const stop = this.stops[this.activeStopIndex] || this.activeSchool;
+                    const draftKey = this.makeDraftKey(stop);
+                    const deliveryMap = {};
+                    for (const s of this.deliverySlots) {
+                        if (s.photoData) {
+                            deliveryMap[s.code] = {
+                                photoData: s.photoData,
+                                capture_lat: s.capture_lat,
+                                capture_lng: s.capture_lng,
+                                altitude_msnm: s.altitude_msnm,
+                                gps_source: s.gps_source,
+                                captured_at: s.captured_at
+                            };
+                        }
+                    }
+                    const idMap = {};
+                    for (const s of this.idSlots) {
+                        if (s.photoData) {
+                            idMap[s.code] = {
+                                photoData: s.photoData,
+                                capture_lat: s.capture_lat,
+                                capture_lng: s.capture_lng,
+                                altitude_msnm: s.altitude_msnm,
+                                gps_source: s.gps_source,
+                                captured_at: s.captured_at
+                            };
+                        }
+                    }
+                    const record = {
+                        draftKey,
+                        project_id: Number(stop?.project_id || stop?.projectId || 1),
+                        school_id: String(stop?.school_id || ''),
+                        school_db_id: stop?.school_db_id || stop?.id || null,
+                        delivery: deliveryMap,
+                        id: idMap,
+                        receiver: {
+                            name: String(this.receiverDraft?.name || ''),
+                            position: String(this.receiverDraft?.position || ''),
+                            contact: String(this.receiverDraft?.contact || '')
+                        },
+                        signatureData: this.signatureData || null,
+                        updatedAt: Date.now()
+                    };
+                    this.draftPodsByKey = { ...this.draftPodsByKey, [draftKey]: record };
+                    await GkeDriverStore.putDraftPod(record);
+                    return record;
                 },
 
                 async saveCurrentSlotToStopMap(slotObj) {
-                    const key = this.activeStopKey;
-                    if (!this.stopPhotosMap[key]) this.stopPhotosMap[key] = { delivery: {}, id: {} };
-                    const bucket = slotObj.code.startsWith('ID-') ? 'id' : 'delivery';
-                    this.stopPhotosMap[key][bucket][slotObj.code] = {
-                        photoData: slotObj.photoData,
-                        capture_lat: slotObj.capture_lat,
-                        capture_lng: slotObj.capture_lng,
-                        altitude_msnm: slotObj.altitude_msnm,
-                        gps_source: slotObj.gps_source,
-                        captured_at: slotObj.captured_at
+                    // Ensure the captured slot is reflected in its slot list and immediately persisted to IndexedDB `draft_pods`
+                    const list = slotObj.code.startsWith('ID-') ? this.idSlots : this.deliverySlots;
+                    const target = list.find(s => s.code === slotObj.code);
+                    if (target && target !== slotObj) {
+                        target.photoData = slotObj.photoData;
+                        target.capture_lat = slotObj.capture_lat;
+                        target.capture_lng = slotObj.capture_lng;
+                        target.altitude_msnm = slotObj.altitude_msnm;
+                        target.gps_source = slotObj.gps_source;
+                        target.captured_at = slotObj.captured_at;
+                    }
+                    await this.persistActiveStopDraft();
+                },
+
+                getSignatureCanvasPoint(evt) {
+                    const canvas = typeof document !== 'undefined' ? document.getElementById('signatureCanvas') : null;
+                    if (!canvas) return null;
+                    const rect = canvas.getBoundingClientRect();
+                    if (!rect.width || !rect.height) return null;
+                    const scaleX = canvas.width / rect.width;
+                    const scaleY = canvas.height / rect.height;
+                    return {
+                        x: (evt.clientX - rect.left) * scaleX,
+                        y: (evt.clientY - rect.top) * scaleY
                     };
-                    await GkeDriverStore.putCache(this.draftPhotosCacheKey, this.stopPhotosMap);
+                },
+
+                startSignature(evt) {
+                    const canvas = typeof document !== 'undefined' ? document.getElementById('signatureCanvas') : null;
+                    if (!canvas) return;
+                    const pt = this.getSignatureCanvasPoint(evt);
+                    if (!pt) return;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) return;
+                    try { canvas.setPointerCapture?.(evt.pointerId); } catch (_) {}
+                    this.isDrawingSignature = true;
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.lineWidth = 2.4;
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(pt.x, pt.y);
+                },
+
+                moveSignature(evt) {
+                    if (!this.isDrawingSignature) return;
+                    const canvas = typeof document !== 'undefined' ? document.getElementById('signatureCanvas') : null;
+                    if (!canvas) return;
+                    const pt = this.getSignatureCanvasPoint(evt);
+                    if (!pt) return;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) return;
+                    ctx.lineTo(pt.x, pt.y);
+                    ctx.stroke();
+                },
+
+                async endSignature() {
+                    if (!this.isDrawingSignature) return;
+                    this.isDrawingSignature = false;
+                    const canvas = typeof document !== 'undefined' ? document.getElementById('signatureCanvas') : null;
+                    if (!canvas) return;
+                    try {
+                        this.signatureData = canvas.toDataURL('image/png');
+                        await this.persistActiveStopDraft();
+                    } catch (_) {}
+                },
+
+                async clearSignature() {
+                    this.signatureData = null;
+                    const canvas = typeof document !== 'undefined' ? document.getElementById('signatureCanvas') : null;
+                    if (canvas) {
+                        const ctx = canvas.getContext('2d');
+                        if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    }
+                    await this.persistActiveStopDraft();
+                },
+
+                renderSignatureToCanvas() {
+                    const canvas = typeof document !== 'undefined' ? document.getElementById('signatureCanvas') : null;
+                    if (!canvas) return;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) return;
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    if (this.signatureData && typeof Image !== 'undefined') {
+                        const img = new Image();
+                        img.onload = () => {
+                            try {
+                                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                            } catch (_) {}
+                        };
+                        img.src = this.signatureData;
+                    }
                 },
 
                 setActiveStop(stop, idx) {
@@ -1731,8 +2294,8 @@
                         lat: Number(stop.latitude || 10.3157),
                         lng: Number(stop.longitude || 123.8854)
                     };
-                    // Load ONLY this stop's isolated photo slots so previous stop's photos NEVER bleed over!
-                    this.loadSlotsForStop(String(stop.school_db_id || stop.id || stop.school_id));
+                    // Load ONLY this stop's isolated draft photos, receiver details & signature from IndexedDB `draft_pods`
+                    this.loadSlotsForStop(stop);
                     this.fetchWeatherForStop(stop, false);
                     if (this.map && Number.isFinite(this.activeSchool.lat) && Number.isFinite(this.activeSchool.lng)) {
                         this.map.panTo([this.activeSchool.lat, this.activeSchool.lng]);
@@ -1809,6 +2372,9 @@
                     this.$nextTick(() => safeCreateIcons());
                 },
                 async toggleOffline() {
+                    if (this.activeDraftPhotoCount > 0 || this.signatureData) {
+                        await this.persistActiveStopDraft();
+                    }
                     this.isOnline = !this.isOnline;
                     if (!this.isOnline) {
                         for (const k of Object.keys(this.weatherBySchoolId)) {
@@ -1816,13 +2382,14 @@
                                 this.weatherBySchoolId[k] = { ...this.weatherBySchoolId[k], _offlineFallback: true };
                             }
                         }
-                        this.showBanner('Offline test mode ON — deliveries & delays queue in IndexedDB.', 'warn', 3500);
+                        this.showBanner('Offline test mode ON — draft photos, deliveries & delays stay protected in IndexedDB.', 'warn', 3500);
                         return;
                     }
-                    this.drawRouteMap();
                     if (this.totalPendingSyncCount > 0 && !this.isSyncing) {
                         await this.syncNow(true);
                     }
+                    await this.loadActiveRoute();
+                    this.drawRouteMap();
                     this.fetchWeatherForStops(false);
                 },
                 selectSlot(slot) { this.selectedSlot = slot; },
@@ -2005,20 +2572,64 @@
                     }
                 },
 
-                async clearStopDraftPhotos(stopKey) {
-                    if (this.stopPhotosMap[stopKey]) {
-                        delete this.stopPhotosMap[stopKey];
+                async clearStopDraft(draftKey) {
+                    if (!draftKey) return;
+                    const keyStr = String(draftKey);
+                    if (this.draftPodsByKey && this.draftPodsByKey[keyStr]) {
+                        const next = { ...this.draftPodsByKey };
+                        delete next[keyStr];
+                        this.draftPodsByKey = next;
+                    }
+                    await GkeDriverStore.deleteDraftPod(keyStr);
+                    // Clean up legacy map entry if one existed
+                    if (this.stopPhotosMap && this.stopPhotosMap[keyStr]) {
+                        delete this.stopPhotosMap[keyStr];
                         await GkeDriverStore.putCache(this.draftPhotosCacheKey, this.stopPhotosMap);
                     }
                 },
 
+                async clearStopDraftPhotos(stopKey) {
+                    await this.clearStopDraft(stopKey);
+                },
+
+                advanceAfterStopCompleted() {
+                    const nextPendingIdx = this.stops.findIndex(s => this.normalizeStatus(s.stop_status || s.delivery_status) !== 'Done');
+                    if (nextPendingIdx >= 0) {
+                        this.viewingCompletedStop = false;
+                        this.setActiveStop(this.stops[nextPendingIdx], nextPendingIdx);
+                    } else {
+                        // All stops are done — show clear All Completed summary card instead of an empty or stale screen
+                        this.viewingCompletedStop = false;
+                    }
+                },
+
                 async completeDelivery() {
-                    const stopKey = this.activeStopKey;
+                    const activeStopObj = this.stops[this.activeStopIndex] || this.activeSchool;
+                    const draftKey = this.makeDraftKey(activeStopObj);
+                    const completedSchoolName = this.activeSchool.name || activeStopObj?.school_name || 'Assigned School';
                     const fallbackCoords = this.resolveCaptureCoords();
+                    const deliveredAtIso = new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+                    // Ensure latest receiver details & signature are saved into `draft_pods` BEFORE attempting upload
+                    await this.persistActiveStopDraft();
+
+                    const recipientName = String(this.receiverDraft?.name || this.activeSchool.contact_person || '').trim();
+                    const recipientDesignation = String(this.receiverDraft?.position || this.activeSchool.contact_position || '').trim();
+                    const recipientContact = String(this.receiverDraft?.contact || this.activeSchool.contact_number || '').trim();
+                    const sigData = this.signatureData || null;
+
                     const payload = {
+                        draftKey,
+                        project_id: Number(this.activeSchool.projectId || activeStopObj?.project_id || 1),
                         school_id: this.activeSchool.school_id,
                         school_db_id: this.activeSchool.id,
+                        school_name: completedSchoolName,
                         date_received: new Date().toISOString().slice(0, 10),
+                        delivered_at: deliveredAtIso,
+                        recipient_name: recipientName,
+                        recipient_designation: recipientDesignation,
+                        recipient_contact: recipientContact,
+                        signature_data: sigData,
                         total_cartons: this.activeSchool.cartons,
                         delivery_photos: this.deliverySlots.filter(s => s.photoData).map(s => ({
                             code: s.code,
@@ -2041,24 +2652,35 @@
                             captured_at: s.captured_at || new Date().toISOString()
                         }))
                     };
+                    const totalPhotosCount = payload.delivery_photos.length + payload.id_photos.length;
+                    const hasSignature = Boolean(sigData);
 
                     if (this.stops[this.activeStopIndex]) {
                         this.stops[this.activeStopIndex].stop_status = 'Done';
                         this.stops[this.activeStopIndex].delivery_status = 'Done';
+                        this.stops[this.activeStopIndex].delivered_at = deliveredAtIso;
+                        this.stops[this.activeStopIndex].date_received = payload.date_received;
+                        if (recipientName) {
+                            this.stops[this.activeStopIndex].received_by = recipientName;
+                            this.stops[this.activeStopIndex].delivery_recipient_name = recipientName;
+                        }
+                        this.stops[this.activeStopIndex].photos_count = Math.max(Number(this.stops[this.activeStopIndex].photos_count || 0), totalPhotosCount);
+                        this.stops[this.activeStopIndex].has_signature = Boolean(this.stops[this.activeStopIndex].has_signature || hasSignature);
                         this.drawRouteMap();
                         await this.persistOfflineRouteCache();
                     }
 
-                    // If offline, session expired, or a background sync mutex is already active: queue safely in IndexedDB
+                    // If offline, session expired, or a background sync mutex is already active:
+                    // Queue safely in IndexedDB AND keep `draft_pods` intact until server confirms 200 OK!
                     if (!this.isOnline || this.sessionExpired || this.isSyncing) {
-                        const queued = await this.enqueueOfflineDelivery(
+                        await this.enqueueOfflineDelivery(
                             payload,
                             this.sessionExpired
-                                ? 'Session expired — delivery safely saved in IndexedDB Offline Queue. Sign in to sync.'
+                                ? 'Session expired — delivery & draft safely saved in IndexedDB. Sign in to sync.'
                                 : (this.isSyncing ? 'Sync already in progress — stop queued in IndexedDB for immediate upload.' : '')
                         );
-                        if (queued) await this.clearStopDraftPhotos(stopKey);
                         if (this.isSyncing && this.isOnline && !this.sessionExpired) this.syncPendingFollowUp = true;
+                        this.advanceAfterStopCompleted();
                         return;
                     }
 
@@ -2072,26 +2694,39 @@
                         });
                         if (res.status === 401 || res.status === 403) {
                             this.sessionExpired = true;
-                            const queued = await this.enqueueOfflineDelivery(
+                            // Keep draft_pods intact until server confirms 200 OK
+                            await this.enqueueOfflineDelivery(
                                 payload,
                                 'Session expired (401/403) — delivery & photos safely saved in IndexedDB. Sign in to finish sync.'
                             );
-                            if (queued) await this.clearStopDraftPhotos(stopKey);
                         } else if (res.ok) {
                             this.sessionExpired = false;
-                            await this.clearStopDraftPhotos(stopKey);
+                            let respData = null;
+                            try { respData = await res.json(); } catch (_) {}
+                            // ONLY delete draft_pods AFTER server confirms 200 OK!
+                            await this.clearStopDraft(draftKey);
+                            const confirmedCount = Number(respData?.photos_saved?.total ?? totalPhotosCount);
+                            const confirmedSig = Boolean(respData?.signature_saved ?? hasSignature);
+                            if (this.stops[this.activeStopIndex]) {
+                                this.stops[this.activeStopIndex].delivered_at = respData?.delivered_at || deliveredAtIso;
+                                this.stops[this.activeStopIndex].photos_count = Math.max(Number(this.stops[this.activeStopIndex].photos_count || 0), confirmedCount);
+                                this.stops[this.activeStopIndex].has_signature = Boolean(this.stops[this.activeStopIndex].has_signature || confirmedSig);
+                                await this.persistOfflineRouteCache();
+                            }
+                            this.setSyncConfirmation(respData?.school_name || completedSchoolName, confirmedCount, confirmedSig, 0);
                             this.showBanner(
-                                `Stop ${this.activeStopIndex + 1} (${this.activeSchool.name}) synced: ${payload.delivery_photos.length} delivery + ${payload.id_photos.length} ID photos saved to PostgreSQL!`,
+                                `✓ Delivery Synced to HQ — ${respData?.school_name || completedSchoolName} (${confirmedCount}/7 Photos${confirmedSig ? ' + Signature' : ''} Verified)`,
                                 'ok',
-                                5500
+                                6000
                             );
+                            this.advanceAfterStopCompleted();
                         } else {
-                            const queued = await this.enqueueOfflineDelivery(payload, 'Server busy — saved to IndexedDB Offline Queue for auto-sync.');
-                            if (queued) await this.clearStopDraftPhotos(stopKey);
+                            // Server error: keep draft_pods intact and queue for auto-sync
+                            await this.enqueueOfflineDelivery(payload, 'Server busy — saved to IndexedDB Offline Queue for auto-sync.');
                         }
                     } catch (_) {
-                        const queued = await this.enqueueOfflineDelivery(payload, 'Connection dropped — saved to IndexedDB Offline Queue for auto-sync.');
-                        if (queued) await this.clearStopDraftPhotos(stopKey);
+                        // Connection dropped: keep draft_pods intact and queue for auto-sync
+                        await this.enqueueOfflineDelivery(payload, 'Connection dropped — saved to IndexedDB Offline Queue for auto-sync.');
                     } finally {
                         this.isSyncing = false;
                         this.syncing = false;
@@ -2211,6 +2846,7 @@
                     let syncedDeliveries = 0;
                     let syncedDelays = 0;
                     let authBlocked = false;
+                    let lastSyncedSummary = null;
 
                     try {
                         const items = await GkeDriverStore.getQueue();
@@ -2223,18 +2859,51 @@
                                     body: JSON.stringify(item)
                                 });
                                 if (res.status === 401 || res.status === 403) {
-                                    // NEVER delete unsynced IndexedDB items on auth failure!
+                                    // NEVER delete unsynced IndexedDB items or drafts on auth failure!
                                     this.sessionExpired = true;
                                     authBlocked = true;
                                     break;
                                 }
                                 if (res.ok) {
                                     this.sessionExpired = false;
+                                    let respData = null;
+                                    try { respData = await res.json(); } catch (_) {}
                                     await GkeDriverStore.deleteQueueItem(item.queueId);
+                                    // ONLY delete stop's draft_pods entry AFTER server confirms 200 OK!
+                                    const dk = item.draftKey || this.makeDraftKey(item);
+                                    await this.clearStopDraft(dk);
                                     syncedDeliveries++;
+
+                                    const itemPhotosCount = Number(
+                                        respData?.photos_saved?.total
+                                        ?? ((item.delivery_photos?.length || 0) + (item.id_photos?.length || 0))
+                                    );
+                                    const itemHasSig = Boolean(respData?.signature_saved ?? item.signature_data);
+                                    const matchedStop = this.stops.find(s =>
+                                        this.makeDraftKey(s) === dk
+                                        || (item.school_db_id && Number(s.school_db_id || s.id) === Number(item.school_db_id))
+                                        || String(s.school_id || '') === String(item.school_id || '')
+                                    );
+                                    const resolvedName = respData?.school_name || item.school_name || matchedStop?.school_name || `School ${item.school_id || ''}`.trim();
+                                    if (matchedStop) {
+                                        matchedStop.stop_status = 'Done';
+                                        matchedStop.delivery_status = 'Done';
+                                        matchedStop.delivered_at = respData?.delivered_at || item.delivered_at || item.date_received || matchedStop.delivered_at || '';
+                                        if (respData?.receiver?.name || item.recipient_name) {
+                                            matchedStop.received_by = respData?.receiver?.name || item.recipient_name;
+                                            matchedStop.delivery_recipient_name = respData?.receiver?.name || item.recipient_name;
+                                        }
+                                        matchedStop.photos_count = Math.max(Number(matchedStop.photos_count || 0), itemPhotosCount);
+                                        matchedStop.has_signature = Boolean(matchedStop.has_signature || itemHasSig);
+                                    }
+                                    lastSyncedSummary = {
+                                        schoolName: resolvedName,
+                                        photoCount: itemPhotosCount,
+                                        hasSignature: itemHasSig
+                                    };
                                 }
                             } catch (_) {
-                                // Network drop mid-sync: stop loop cleanly and keep remaining items intact
+                                // Network drop mid-sync: stop loop cleanly and keep remaining items & drafts intact
                                 break;
                             }
                         }
@@ -2268,6 +2937,10 @@
 
                         this.offlineQueue = await GkeDriverStore.getQueue();
                         this.pendingDelays = await GkeDriverStore.getPendingDelays();
+                        if (syncedDeliveries > 0) {
+                            await this.persistOfflineRouteCache();
+                            this.drawRouteMap();
+                        }
                     } finally {
                         this.isSyncing = false;
                         this.syncing = false;
@@ -2280,6 +2953,18 @@
                             8000
                         );
                         return;
+                    }
+
+                    if (lastSyncedSummary && syncedDeliveries > 0) {
+                        this.setSyncConfirmation(
+                            lastSyncedSummary.schoolName,
+                            lastSyncedSummary.photoCount,
+                            lastSyncedSummary.hasSignature,
+                            Math.max(0, syncedDeliveries - 1)
+                        );
+                        if (this.remainingStopsCount === 0) {
+                            this.viewingCompletedStop = false;
+                        }
                     }
 
                     const totalSynced = syncedDeliveries + syncedDelays;
@@ -2299,6 +2984,89 @@
                     if (this.syncPendingFollowUp && this.isOnline && !this.sessionExpired && this.totalPendingSyncCount > 0) {
                         this.syncPendingFollowUp = false;
                         await this.syncNow(true);
+                    }
+                },
+
+                async checkSyncStatus() {
+                    if (this.checkingSync) return;
+                    this.checkingSync = true;
+                    try {
+                        this.offlineQueue = await GkeDriverStore.getQueue();
+                        this.pendingDelays = await GkeDriverStore.getPendingDelays();
+                        await this.hydrateDraftPodsFromStore();
+
+                        if (!this.isOnline) {
+                            const pending = this.totalPendingSyncCount;
+                            const msg = `Saved Offline — ${pending} item${pending === 1 ? '' : 's'} safely queued on device and ready to auto-sync`;
+                            this.lastSyncCheckMessage = msg;
+                            this.lastSyncCheckType = 'warn';
+                            this.showBanner(msg, 'warn', 5500);
+                            return;
+                        }
+
+                        // 1. Flush any pending IndexedDB items first
+                        if (this.totalPendingSyncCount > 0 && !this.isSyncing) {
+                            await this.syncNow(true);
+                        }
+
+                        // 2. Verify live server sync state via GET /api/v1/driver/sync-status (fallback to /api/v1/routes/active)
+                        const drvParam = this.authUser?.role === 'Field Driver' ? `?driver_id=${this.authUser.id}` : '';
+                        let syncedStopsCount = this.completedStopsCount;
+                        let verifiedWithServer = false;
+
+                        let res = await fetch('/api/v1/driver/sync-status' + drvParam);
+                        if (res.status === 404) {
+                            res = await fetch('/api/v1/routes/active' + drvParam);
+                        }
+                        if (res.status === 401 || res.status === 403) {
+                            this.sessionExpired = true;
+                            const msg = `Session expired (401/403) — ${this.totalPendingSyncCount} item${this.totalPendingSyncCount === 1 ? '' : 's'} safely kept in offline storage.`;
+                            this.lastSyncCheckMessage = msg;
+                            this.lastSyncCheckType = 'error';
+                            this.showBanner(msg, 'error', 6500);
+                            return;
+                        }
+                        if (res.ok) {
+                            this.sessionExpired = false;
+                            const data = await res.json();
+                            if (typeof data.synced_stops === 'number') {
+                                syncedStopsCount = data.synced_stops;
+                            } else if (Array.isArray(data.stops)) {
+                                syncedStopsCount = data.stops.filter(s => this.normalizeStatus(s.stop_status || s.delivery_status) === 'Done').length;
+                            }
+                            verifiedWithServer = true;
+                            await this.loadActiveRoute();
+                            this.drawRouteMap();
+                        }
+
+                        this.offlineQueue = await GkeDriverStore.getQueue();
+                        this.pendingDelays = await GkeDriverStore.getPendingDelays();
+                        const pendingNow = this.totalPendingSyncCount;
+
+                        if (verifiedWithServer && pendingNow === 0) {
+                            const msg = `✓ All Caught Up — ${syncedStopsCount} stop${syncedStopsCount === 1 ? '' : 's'} synced on server, 0 pending locally`;
+                            this.lastSyncCheckMessage = msg;
+                            this.lastSyncCheckType = 'ok';
+                            this.showBanner(msg, 'ok', 5500);
+                        } else if (verifiedWithServer) {
+                            const msg = `Server Verified — ${syncedStopsCount} stop${syncedStopsCount === 1 ? '' : 's'} synced on server, ${pendingNow} pending locally`;
+                            this.lastSyncCheckMessage = msg;
+                            this.lastSyncCheckType = 'warn';
+                            this.showBanner(msg, 'warn', 5500);
+                        } else {
+                            const msg = `Saved Offline — ${pendingNow} item${pendingNow === 1 ? '' : 's'} safely queued on device and ready to auto-sync`;
+                            this.lastSyncCheckMessage = msg;
+                            this.lastSyncCheckType = 'warn';
+                            this.showBanner(msg, 'warn', 5500);
+                        }
+                    } catch (_) {
+                        const pendingNow = this.totalPendingSyncCount;
+                        const msg = `Saved Offline — ${pendingNow} item${pendingNow === 1 ? '' : 's'} safely queued on device and ready to auto-sync`;
+                        this.lastSyncCheckMessage = msg;
+                        this.lastSyncCheckType = 'warn';
+                        this.showBanner(msg, 'warn', 5500);
+                    } finally {
+                        this.checkingSync = false;
                     }
                 },
 

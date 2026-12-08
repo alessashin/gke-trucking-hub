@@ -2784,6 +2784,7 @@ async function handleRequest(req, res) {
                 || await db.get("SELECT name, email, phone, assigned_region FROM users WHERE role = 'Super Admin' LIMIT 1");
 
             const stopDelayMap = new Map();
+            const stopDeliveryMetaMap = new Map();
             if (stops.length > 0) {
                 const stopIds = stops.map(s => Number(s.school_db_id || s.id)).filter(Boolean);
                 if (stopIds.length > 0) {
@@ -2801,17 +2802,132 @@ async function handleRequest(req, res) {
                             stopDelayMap.set(sid, { ...dr, icon: getDelayCategoryIcon(dr.category) });
                         }
                     }
+
+                    const delRows = await db.query(
+                        `SELECT d.id, d.school_id, d.delivered_at, d.recipient_name, d.recipient_designation, d.recipient_contact,
+                                CASE WHEN COALESCE(d.signature_data, '') LIKE 'data:image/%' THEN 1 ELSE 0 END as has_signature,
+                                (SELECT COUNT(*) FROM pod_photos p WHERE p.delivery_id = d.id) as photos_count
+                         FROM deliveries d
+                         WHERE d.school_id IN (${ph})
+                         ORDER BY d.id DESC`,
+                        stopIds
+                    );
+                    for (const dRow of delRows) {
+                        const sid = Number(dRow.school_id);
+                        if (!stopDeliveryMetaMap.has(sid)) {
+                            stopDeliveryMetaMap.set(sid, {
+                                delivery_id: Number(dRow.id),
+                                delivered_at: dRow.delivered_at || '',
+                                recipient_name: dRow.recipient_name || '',
+                                recipient_designation: dRow.recipient_designation || '',
+                                recipient_contact: dRow.recipient_contact || '',
+                                photos_count: Number(dRow.photos_count || 0),
+                                has_signature: Boolean(Number(dRow.has_signature || 0))
+                            });
+                        }
+                    }
                 }
             }
 
             return sendJson(res, {
                 route,
-                stops: stops.map(s => ({
-                    ...enrichSchoolDynamicLots(s),
-                    latest_delay: stopDelayMap.get(Number(s.school_db_id || s.id)) || null
-                })),
+                stops: stops.map(s => {
+                    const sid = Number(s.school_db_id || s.id);
+                    const delMeta = stopDeliveryMetaMap.get(sid) || null;
+                    return {
+                        ...enrichSchoolDynamicLots(s),
+                        delivered_at: delMeta?.delivered_at || s.date_received || '',
+                        photos_count: delMeta ? delMeta.photos_count : 0,
+                        has_signature: delMeta ? delMeta.has_signature : false,
+                        delivery_recipient_name: delMeta?.recipient_name || s.received_by || '',
+                        latest_delay: stopDelayMap.get(sid) || null
+                    };
+                }),
                 project: activeProject,
                 coordinator: coord || { name: 'GKE Dispatch HQ', phone: '', assigned_region: routeReg || 'All Regions' }
+            });
+        }
+
+        // 6A. Lightweight Driver Sync Status Verification Endpoint (used by PWA "Check Sync" button)
+        if (pathname === '/api/v1/driver/sync-status' && method === 'GET') {
+            const reqDriverId = url.searchParams.get('driver_id');
+            const targetDrvId = isDriverRole(authUser.role)
+                ? Number(authUser.id)
+                : Number(reqDriverId || authUser.id);
+
+            const route = await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [targetDrvId]);
+            let stops = [];
+            if (route) {
+                stops = await db.query(
+                    `SELECT s.id as school_db_id, s.project_id, s.school_id, s.school_name,
+                            s.delivery_status, s.received_by, s.date_received, s.total_cartons,
+                            rs.stop_order, rs.status as stop_status,
+                            p.code as project_code
+                     FROM route_stops rs
+                     JOIN schools s ON s.id = rs.school_id
+                     LEFT JOIN projects p ON p.id = s.project_id
+                     WHERE rs.route_id = ?
+                     ORDER BY rs.stop_order ASC`,
+                    [route.id]
+                );
+            }
+
+            const deliveryMeta = new Map();
+            if (stops.length > 0) {
+                const stopIds = stops.map(s => Number(s.school_db_id)).filter(Boolean);
+                if (stopIds.length > 0) {
+                    const ph = stopIds.map(() => '?').join(',');
+                    const dRows = await db.query(
+                        `SELECT d.id, d.school_id, d.delivered_at, d.recipient_name,
+                                CASE WHEN COALESCE(d.signature_data, '') LIKE 'data:image/%' THEN 1 ELSE 0 END as has_signature,
+                                (SELECT COUNT(*) FROM pod_photos p WHERE p.delivery_id = d.id) as photos_count
+                         FROM deliveries d
+                         WHERE d.school_id IN (${ph})
+                         ORDER BY d.id DESC`,
+                        stopIds
+                    );
+                    for (const dr of dRows) {
+                        const sid = Number(dr.school_id);
+                        if (!deliveryMeta.has(sid)) {
+                            deliveryMeta.set(sid, {
+                                delivered_at: dr.delivered_at || '',
+                                recipient_name: dr.recipient_name || '',
+                                photos_count: Number(dr.photos_count || 0),
+                                has_signature: Boolean(Number(dr.has_signature || 0))
+                            });
+                        }
+                    }
+                }
+            }
+
+            const isStopDone = (st) => {
+                const norm = String(st?.stop_status || st?.delivery_status || '').toLowerCase();
+                return norm === 'done' || norm === 'delivered' || norm === 'completed';
+            };
+            const deliveredSchools = stops.filter(isStopDone).map(s => {
+                const meta = deliveryMeta.get(Number(s.school_db_id)) || {};
+                return {
+                    school_db_id: Number(s.school_db_id),
+                    project_id: Number(s.project_id || 1),
+                    project_code: s.project_code || 'SME2',
+                    school_id: s.school_id,
+                    school_name: s.school_name,
+                    received_by: meta.recipient_name || s.received_by || '',
+                    delivered_at: meta.delivered_at || s.date_received || '',
+                    photos_count: Number(meta.photos_count || 0),
+                    has_signature: Boolean(meta.has_signature)
+                };
+            });
+
+            return sendJson(res, {
+                ok: true,
+                driver_id: targetDrvId,
+                route_id: route ? Number(route.id) : null,
+                total_stops: stops.length,
+                synced_stops: deliveredSchools.length,
+                remaining_stops: Math.max(0, stops.length - deliveredSchools.length),
+                delivered_schools: deliveredSchools,
+                server_time: new Date().toISOString()
             });
         }
 
@@ -3484,6 +3600,14 @@ async function handleRequest(req, res) {
             const recName = String(body.recipient_name || school.received_by || school.contact_person || 'Property Custodian').trim();
             const recPos = String(body.recipient_designation || school.received_position || school.contact_position || 'Property Custodian').trim();
             const recPhone = String(body.recipient_contact || school.received_contact || school.contact_number || '').trim();
+            const rawSig = String(body.signature_data || body.receiver_signature || '').trim();
+            let normalizedSignature = null;
+            if (rawSig && rawSig.startsWith('data:image/')) {
+                const parsedSig = parseImageDataUri(rawSig);
+                if (parsedSig && parsedSig.buffer.length <= 2 * 1024 * 1024) {
+                    normalizedSignature = parsedSig.normalizedUri;
+                }
+            }
 
             await db.run(
                 `UPDATE schools SET
@@ -3508,16 +3632,16 @@ async function handleRequest(req, res) {
                 );
                 const resolvedShipmentId = matchingShip ? Number(matchingShip.id) : null;
                 const ins = await db.run(
-                    `INSERT INTO deliveries (project_id, shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, arrived_at, delivered_at, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details)
-                     VALUES (?, ?, ?, ?, 1, ?, 'Delivered', ?, ?, ?, ?, ?, ?, 'Synced from Driver PWA')`,
-                    [schoolProjectId, resolvedShipmentId, authUser.id, school.id, `${school.assigned_lots_label || school.lot_no || 'Cargo'} (${Number(body.total_cartons || school.total_cartons || 0)} cartons)`, now, now, recName, recPos, recPhone, Number(body.total_cartons || school.total_cartons || 0)]
+                    `INSERT INTO deliveries (project_id, shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, arrived_at, delivered_at, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details, signature_data)
+                     VALUES (?, ?, ?, ?, 1, ?, 'Delivered', ?, ?, ?, ?, ?, ?, 'Synced from Driver PWA', ?)`,
+                    [schoolProjectId, resolvedShipmentId, authUser.id, school.id, `${school.assigned_lots_label || school.lot_no || 'Cargo'} (${Number(body.total_cartons || school.total_cartons || 0)} cartons)`, now, now, recName, recPos, recPhone, Number(body.total_cartons || school.total_cartons || 0), normalizedSignature]
                 );
                 deliveryId = ins.lastInsertRowid;
             } else {
                 deliveryId = del.id;
                 await db.run(
-                    `UPDATE deliveries SET project_id = ?, delivery_status = 'Delivered', delivered_at = ?, recipient_name = ?, recipient_designation = ?, recipient_contact = ? WHERE id = ?`,
-                    [schoolProjectId, now, recName, recPos, recPhone, deliveryId]
+                    `UPDATE deliveries SET project_id = ?, delivery_status = 'Delivered', delivered_at = ?, recipient_name = ?, recipient_designation = ?, recipient_contact = ?, signature_data = COALESCE(?, signature_data) WHERE id = ?`,
+                    [schoolProjectId, now, recName, recPos, recPhone, normalizedSignature, deliveryId]
                 );
             }
 
@@ -3571,7 +3695,11 @@ async function handleRequest(req, res) {
                 ok: true,
                 delivery_id: deliveryId,
                 project_id: schoolProjectId,
-                photos_saved: { delivery: deliverySaved, signatory_id: idSaved, storage: 'database_base64' },
+                school_id: school.school_id,
+                school_name: school.school_name,
+                delivered_at: now,
+                signature_saved: Boolean(normalizedSignature),
+                photos_saved: { delivery: deliverySaved, signatory_id: idSaved, total: deliverySaved + idSaved, storage: 'database_base64' },
                 receiver: { name: recName, position: recPos, contact: recPhone, date_received: dateReceived }
             });
         }
