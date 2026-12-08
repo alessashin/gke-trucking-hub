@@ -2816,6 +2816,20 @@
                     img.src = objectUrl;
                 },
 
+                async fetchWithTimeout(url, options = {}, timeoutMs = 45000) {
+                    const effectiveTimeout = Math.max(45000, Number(timeoutMs || 45000));
+                    if (typeof AbortController === 'undefined') {
+                        return fetch(url, options);
+                    }
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), effectiveTimeout);
+                    try {
+                        return await fetch(url, { ...options, signal: ctrl.signal });
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                },
+
                 async enqueueOfflineDelivery(payload, reasonMsg = '') {
                     try {
                         await GkeDriverStore.addQueueItem(payload);
@@ -2947,11 +2961,11 @@
                     this.isSyncing = true;
                     this.syncing = true;
                     try {
-                        const res = await fetch('/api/v1/driver/sync', {
+                        const res = await this.fetchWithTimeout('/api/v1/driver/sync', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(payload)
-                        });
+                        }, 45000);
                         if (res.status === 401 || res.status === 403) {
                             this.sessionExpired = true;
                             // Keep draft_pods intact until server confirms 200 OK
@@ -3067,11 +3081,11 @@
 
                     this.submittingDelay = true;
                     try {
-                        const res = await fetch('/api/v1/driver/delay-report', {
+                        const res = await this.fetchWithTimeout('/api/v1/driver/delay-report', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify(payload)
-                        });
+                        }, 45000);
                         if (res.status === 401 || res.status === 403) {
                             this.sessionExpired = true;
                             await this.enqueuePendingDelay(payload, 'Session expired (401/403) — delay safely preserved in IndexedDB pendingDelays. Sign in to sync.');
@@ -3113,11 +3127,11 @@
                         for (const item of items) {
                             if (!this.isOnline) break;
                             try {
-                                const res = await fetch('/api/v1/driver/sync', {
+                                const res = await this.fetchWithTimeout('/api/v1/driver/sync', {
                                     method: 'POST',
                                     headers: { 'Content-Type': 'application/json' },
                                     body: JSON.stringify(item)
-                                });
+                                }, 45000);
                                 if (res.status === 401 || res.status === 403) {
                                     // NEVER delete unsynced IndexedDB items or drafts on auth failure!
                                     this.sessionExpired = true;
@@ -3173,11 +3187,11 @@
                             for (const dItem of delayItems) {
                                 if (!this.isOnline) break;
                                 try {
-                                    const res = await fetch('/api/v1/driver/delay-report', {
+                                    const res = await this.fetchWithTimeout('/api/v1/driver/delay-report', {
                                         method: 'POST',
                                         headers: { 'Content-Type': 'application/json' },
                                         body: JSON.stringify(dItem)
-                                    });
+                                    }, 45000);
                                     if (res.status === 401 || res.status === 403) {
                                         // NEVER delete unsynced delay reports on auth failure!
                                         this.sessionExpired = true;
@@ -3274,9 +3288,9 @@
                         let syncedStopsCount = this.completedStopsCount;
                         let verifiedWithServer = false;
 
-                        let res = await fetch('/api/v1/driver/sync-status' + drvParam);
+                        let res = await this.fetchWithTimeout('/api/v1/driver/sync-status' + drvParam, {}, 45000);
                         if (res.status === 404) {
-                            res = await fetch('/api/v1/routes/active' + drvParam);
+                            res = await this.fetchWithTimeout('/api/v1/routes/active' + drvParam, {}, 45000);
                         }
                         if (res.status === 401 || res.status === 403) {
                             this.sessionExpired = true;

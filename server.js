@@ -959,6 +959,38 @@ async function handleRequest(req, res) {
     }
 
     // ---------------------------------------------------------------------
+    // Production Health Check Endpoint (/health — Render / Load Balancer Ready)
+    // ---------------------------------------------------------------------
+    if (pathname === '/health' && (method === 'GET' || method === 'HEAD')) {
+        try {
+            await db.get('SELECT 1 as ok');
+            if (method === 'HEAD') {
+                res.writeHead(200, { 'Cache-Control': 'no-store' });
+                return res.end();
+            }
+            return sendJson(res, {
+                ok: true,
+                status: 'healthy',
+                db: db.dialect,
+                uptime_sec: Math.round(process.uptime()),
+                timestamp: new Date().toISOString()
+            }, 200, { 'Cache-Control': 'no-store' });
+        } catch (err) {
+            if (method === 'HEAD') {
+                res.writeHead(503, { 'Cache-Control': 'no-store' });
+                return res.end();
+            }
+            return sendJson(res, {
+                ok: false,
+                status: 'degraded',
+                db: db.dialect,
+                error: err?.message || 'Database health check failed',
+                timestamp: new Date().toISOString()
+            }, 503, { 'Cache-Control': 'no-store' });
+        }
+    }
+
+    // ---------------------------------------------------------------------
     // PWA Service Worker & Web Manifest (/sw.js, /manifest.webmanifest)
     // ---------------------------------------------------------------------
     if (pathname === '/sw.js' && method === 'GET') {
@@ -4587,18 +4619,55 @@ async function bootstrap() {
         });
     });
 
+    const publicBaseUrl = (process.env.RENDER_EXTERNAL_URL || `http://127.0.0.1:${PORT}`).replace(/\/+$/, '');
     server.listen(PORT, HOST, () => {
         console.log(`=================================================================`);
-        console.log(`✅ GKE Logistics Hub Running on http://127.0.0.1:${PORT}`);
-        console.log(`🔐 Role-Based Login:   http://127.0.0.1:${PORT}/login`);
-        console.log(`📊 Multi-Region Dash:  http://127.0.0.1:${PORT}/dashboard`);
-        console.log(`👥 Users & Cloud DB:   http://127.0.0.1:${PORT}/admin/users`);
-        console.log(`🗺️  OSRM Route Planner: http://127.0.0.1:${PORT}/routes`);
-        console.log(`📱 Field Driver PWA:   http://127.0.0.1:${PORT}/driver/pwa`);
-        console.log(`📄 2-Page PDF Collage: http://127.0.0.1:${PORT}/reports/pdf-collage/1`);
+        console.log(`✅ GKE Logistics Hub Running on ${publicBaseUrl} (bind ${HOST}:${PORT})`);
+        console.log(`🔐 Role-Based Login:   ${publicBaseUrl}/login`);
+        console.log(`📊 Multi-Region Dash:  ${publicBaseUrl}/dashboard`);
+        console.log(`👥 Users & Cloud DB:   ${publicBaseUrl}/admin/users`);
+        console.log(`🗺️  OSRM Route Planner: ${publicBaseUrl}/routes`);
+        console.log(`📱 Field Driver PWA:   ${publicBaseUrl}/driver/pwa`);
+        console.log(`📄 2-Page PDF Collage: ${publicBaseUrl}/reports/pdf-collage/1`);
+        console.log(`🩺 Health Check:       ${publicBaseUrl}/health`);
         console.log(`🗄️  Database Engine:    ${db.connectionInfo}`);
         console.log(`=================================================================`);
     });
+
+    // Graceful Shutdown (SIGTERM / SIGINT) — drain HTTP server, SSE streams & DB connections cleanly
+    let shuttingDown = false;
+    const gracefulShutdown = async (signal) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        console.log(`\n[Shutdown] Received ${signal} — closing HTTP server and database connections...`);
+
+        const forceTimer = setTimeout(() => {
+            console.error('[Shutdown] Forced exit after 10s grace period.');
+            process.exit(1);
+        }, 10000);
+        if (typeof forceTimer.unref === 'function') forceTimer.unref();
+
+        try {
+            // Close active SSE chat streams so server.close() finishes promptly
+            for (const client of chatSseClients) {
+                try { client.res.end(); } catch (_) {}
+                chatSseClients.delete(client);
+            }
+            await new Promise((resolve) => {
+                server.close(() => resolve());
+            });
+            await db.close();
+            clearTimeout(forceTimer);
+            console.log('[Shutdown] HTTP server and database connections closed cleanly.');
+            process.exit(0);
+        } catch (err) {
+            console.error('[Shutdown] Error during graceful shutdown:', err?.message || err);
+            process.exit(1);
+        }
+    };
+
+    process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+    process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 bootstrap().catch(err => {

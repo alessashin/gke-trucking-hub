@@ -6,9 +6,9 @@
  * - Never intercepts non-GET mutations or SSE streams (handled by IndexedDB queues)
  */
 
-const SHELL_CACHE = 'gke-driver-shell-v4';
-const RUNTIME_CACHE = 'gke-driver-runtime-v4';
-const TILE_CACHE = 'gke-driver-tiles-v4';
+const SHELL_CACHE = 'gke-driver-shell-v5';
+const RUNTIME_CACHE = 'gke-driver-runtime-v5';
+const TILE_CACHE = 'gke-driver-tiles-v5';
 const ALL_CACHES = [SHELL_CACHE, RUNTIME_CACHE, TILE_CACHE];
 
 const PRECACHE_CORE = [
@@ -134,8 +134,9 @@ self.addEventListener('fetch', (event) => {
     if (req.method !== 'GET') return;
 
     const url = new URL(req.url);
-    // Never intercept SSE streams, auth endpoints, or OSRM routing (PWA has straight-line fallback)
+    // Never intercept health checks, SSE streams, auth endpoints, or OSRM routing (PWA has straight-line fallback)
     if (
+        url.pathname === '/health' ||
         url.pathname === '/api/chat/stream' ||
         url.pathname.startsWith('/api/v1/auth/') ||
         url.hostname.includes('router.project-osrm.org')
