@@ -881,35 +881,6 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
     const finalDelPhotos = dynamicSet.deliveryPhotos.map(slot => delBySlot.get(slot.slot_code) || slot);
     const finalIdPhotos = dynamicSet.idPhotos.map(slot => idBySlot.get(slot.slot_code) || slot);
 
-    const formatCollageTakenTimestamp = (rawTs) => {
-        const s = String(rawTs || '').trim();
-        if (!s) return 'Timestamp not recorded';
-        // Date-only format (YYYY-MM-DD)
-        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-            const d = new Date(`${s}T00:00:00+08:00`);
-            if (!Number.isNaN(d.getTime())) {
-                return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric', timeZone: 'Asia/Manila' });
-            }
-            return s;
-        }
-        // Normalize "YYYY-MM-DD HH:MM" to ISO (treating bare local timestamp as Asia/Manila)
-        const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s)
-            ? s.replace(' ', 'T') + (s.length === 16 ? ':00+08:00' : '+08:00')
-            : s;
-        const d = new Date(normalized);
-        if (!Number.isNaN(d.getTime())) {
-            const datePart = d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric', timeZone: 'Asia/Manila' });
-            const timePart = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Manila' });
-            return `${datePart} • ${timePart}`;
-        }
-        return s;
-    };
-
-    const resolvePhotoTakenLabel = (p) => {
-        const rawTs = p?.captured_at || p?.uploaded_at || delivery?.delivered_at || delivery?.arrived_at || school?.date_received || '';
-        return formatCollageTakenTimestamp(rawTs);
-    };
-
     const renderMissingCellHtml = (p) => `
             <div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px;text-align:center;background:#fef2f2;color:#991b1b;font-family:sans-serif;">
                 <div style="font-size:11px;font-weight:900;letter-spacing:0.04em;text-transform:uppercase;">Missing Photo (${escHtml(p.slot_code || 'POD')})</div>
@@ -917,29 +888,11 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
             </div>
     `;
 
-    const renderPhotoCaptionHtml = (p) => {
-        const slotCode = String(p?.slot_code || 'POD').toUpperCase();
-        const slotLabel = String(p?.slot_label || slotCode);
-        const takenText = resolvePhotoTakenLabel(p);
-        return `
-            <div class="photo-caption">
-                <span class="photo-caption-slot">
-                    <span class="photo-slot-pill">${escHtml(slotCode)}</span>
-                    <span class="photo-slot-title">${escHtml(slotLabel)}</span>
-                </span>
-                <span class="photo-caption-time">Taken: ${escHtml(takenText)}</span>
-            </div>
-        `;
-    };
-
     const deliveryPhotosHtml = finalDelPhotos.map(p => `
         <div class="delivery-photo-cell">
-            <div class="photo-frame">
-                ${p.is_missing || !p.watermarked_path
-                    ? renderMissingCellHtml(p)
-                    : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
-            </div>
-            ${renderPhotoCaptionHtml(p)}
+            ${p.is_missing || !p.watermarked_path
+                ? renderMissingCellHtml(p)
+                : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
         </div>
     `).join('\n');
 
@@ -947,12 +900,9 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
         const isThirdCentered = finalIdPhotos.length === 3 && idx === 2;
         return `
         <div class="id-photo-cell ${isThirdCentered ? 'span-center' : ''}">
-            <div class="photo-frame">
-                ${p.is_missing || !p.watermarked_path
-                    ? renderMissingCellHtml(p)
-                    : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
-            </div>
-            ${renderPhotoCaptionHtml(p)}
+            ${p.is_missing || !p.watermarked_path
+                ? renderMissingCellHtml(p)
+                : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
         </div>
         `;
     }).join('\n');

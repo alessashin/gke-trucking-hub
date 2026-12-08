@@ -1228,29 +1228,25 @@
                     const unit = Math.min(targetW, targetH);
                     const pad = Math.round(unit * 0.03);
 
-                    // Proportional GKE circular emblem (top-right) using preloaded cleangkelogo.png (zero square edges)
+                    // Proportional GKE circular emblem (top-right) using preloaded cleangkelogo.png clipped cleanly into a circle (no solid background or dark square)
                     const radius = Math.max(30, Math.round(unit * 0.07));
                     const ex = targetW - radius - pad;
                     const ey = radius + pad;
                     const logoImg = this.watermarkLogoImg;
                     ctx.save();
-                    ctx.beginPath();
-                    ctx.arc(ex, ey, radius, 0, Math.PI * 2);
                     if (logoImg && logoImg.complete && logoImg.naturalWidth > 0) {
-                        ctx.fillStyle = '#ffffff';
-                        ctx.fill();
-                        ctx.save();
+                        ctx.beginPath();
+                        ctx.arc(ex, ey, radius, 0, Math.PI * 2);
+                        ctx.closePath();
                         ctx.clip();
                         const diam = radius * 2;
                         const imgScale = Math.max(diam / logoImg.naturalWidth, diam / logoImg.naturalHeight);
                         const drawW = logoImg.naturalWidth * imgScale;
                         const drawH = logoImg.naturalHeight * imgScale;
                         ctx.drawImage(logoImg, ex - drawW / 2, ey - drawH / 2, drawW, drawH);
-                        ctx.restore();
-                        ctx.lineWidth = Math.max(2.5, Math.round(radius * 0.075));
-                        ctx.strokeStyle = '#ffffff';
-                        ctx.stroke();
                     } else {
+                        ctx.beginPath();
+                        ctx.arc(ex, ey, radius, 0, Math.PI * 2);
                         ctx.fillStyle = '#0e265c';
                         ctx.fill();
                         ctx.lineWidth = Math.max(2, Math.round(radius * 0.07));
