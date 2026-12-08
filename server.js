@@ -845,6 +845,35 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
     const finalDelPhotos = dynamicSet.deliveryPhotos.map(slot => delBySlot.get(slot.slot_code) || slot);
     const finalIdPhotos = dynamicSet.idPhotos.map(slot => idBySlot.get(slot.slot_code) || slot);
 
+    const formatCollageTakenTimestamp = (rawTs) => {
+        const s = String(rawTs || '').trim();
+        if (!s) return 'Timestamp not recorded';
+        // Date-only format (YYYY-MM-DD)
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+            const d = new Date(`${s}T00:00:00+08:00`);
+            if (!Number.isNaN(d.getTime())) {
+                return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric', timeZone: 'Asia/Manila' });
+            }
+            return s;
+        }
+        // Normalize "YYYY-MM-DD HH:MM" to ISO (treating bare local timestamp as Asia/Manila)
+        const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s)
+            ? s.replace(' ', 'T') + (s.length === 16 ? ':00+08:00' : '+08:00')
+            : s;
+        const d = new Date(normalized);
+        if (!Number.isNaN(d.getTime())) {
+            const datePart = d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric', timeZone: 'Asia/Manila' });
+            const timePart = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Manila' });
+            return `${datePart} • ${timePart}`;
+        }
+        return s;
+    };
+
+    const resolvePhotoTakenLabel = (p) => {
+        const rawTs = p?.captured_at || p?.uploaded_at || delivery?.delivered_at || delivery?.arrived_at || school?.date_received || '';
+        return formatCollageTakenTimestamp(rawTs);
+    };
+
     const renderMissingCellHtml = (p) => `
             <div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px;text-align:center;background:#fef2f2;color:#991b1b;font-family:sans-serif;">
                 <div style="font-size:11px;font-weight:900;letter-spacing:0.04em;text-transform:uppercase;">Missing Photo (${escHtml(p.slot_code || 'POD')})</div>
@@ -852,11 +881,29 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
             </div>
     `;
 
+    const renderPhotoCaptionHtml = (p) => {
+        const slotCode = String(p?.slot_code || 'POD').toUpperCase();
+        const slotLabel = String(p?.slot_label || slotCode);
+        const takenText = resolvePhotoTakenLabel(p);
+        return `
+            <div class="photo-caption">
+                <span class="photo-caption-slot">
+                    <span class="photo-slot-pill">${escHtml(slotCode)}</span>
+                    <span class="photo-slot-title">${escHtml(slotLabel)}</span>
+                </span>
+                <span class="photo-caption-time">Taken: ${escHtml(takenText)}</span>
+            </div>
+        `;
+    };
+
     const deliveryPhotosHtml = finalDelPhotos.map(p => `
         <div class="delivery-photo-cell">
-            ${p.is_missing || !p.watermarked_path
-                ? renderMissingCellHtml(p)
-                : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
+            <div class="photo-frame">
+                ${p.is_missing || !p.watermarked_path
+                    ? renderMissingCellHtml(p)
+                    : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
+            </div>
+            ${renderPhotoCaptionHtml(p)}
         </div>
     `).join('\n');
 
@@ -864,9 +911,12 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
         const isThirdCentered = finalIdPhotos.length === 3 && idx === 2;
         return `
         <div class="id-photo-cell ${isThirdCentered ? 'span-center' : ''}">
-            ${p.is_missing || !p.watermarked_path
-                ? renderMissingCellHtml(p)
-                : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
+            <div class="photo-frame">
+                ${p.is_missing || !p.watermarked_path
+                    ? renderMissingCellHtml(p)
+                    : `<img src="${escHtml(p.watermarked_path)}" alt="${escHtml(p.slot_label)}" />`}
+            </div>
+            ${renderPhotoCaptionHtml(p)}
         </div>
         `;
     }).join('\n');
@@ -1692,7 +1742,7 @@ async function handleRequest(req, res) {
             });
         }
 
-        // 0C. Live Duplicate DepEd School ID Lookup (Scoped to Active Project)
+        // 0C. Live Duplicate DepEd School ID Lookup + Cross-Contract Contact Prefill (Scoped to Active Project)
         if (pathname === '/api/v1/schools/check-id' && method === 'GET') {
             const sid = String(url.searchParams.get('school_id') || '').trim();
             if (!/^\d{6}$/.test(sid)) {
@@ -1701,22 +1751,51 @@ async function handleRequest(req, res) {
                     project_id: activeProjectId,
                     valid_format: false,
                     exists: false,
-                    school: null
+                    school: null,
+                    cross_contract_contact: null
                 });
             }
             const existing = await db.get(
-                `SELECT id, school_id, school_name, region, division, municipality
+                `SELECT id, school_id, school_name, region, division, municipality, contact_person, contact_number, received_by, received_contact
                  FROM schools
                  WHERE project_id = ? AND school_id = ?
                  LIMIT 1`,
                 [activeProjectId, sid]
             );
+            let crossContractContact = null;
+            if (!existing) {
+                const otherRow = await db.get(
+                    `SELECT s.school_id, s.school_name, s.region, s.division, s.municipality, s.barangay, s.complete_address,
+                            s.latitude, s.longitude, s.pin_verified,
+                            s.contact_person, s.contact_number, s.received_by, s.received_contact,
+                            p.code as project_code, p.name as project_name
+                     FROM schools s
+                     LEFT JOIN projects p ON p.id = s.project_id
+                     WHERE s.school_id = ? AND s.project_id != ?
+                       AND (COALESCE(s.contact_person, '') != '' OR COALESCE(s.contact_number, '') != ''
+                            OR COALESCE(s.received_by, '') != '' OR COALESCE(s.received_contact, '') != '')
+                     ORDER BY s.id DESC
+                     LIMIT 1`,
+                    [sid, activeProjectId]
+                );
+                if (otherRow) {
+                    crossContractContact = {
+                        school_id: otherRow.school_id,
+                        school_name: otherRow.school_name || '',
+                        contact_person: String(otherRow.contact_person || otherRow.received_by || '').trim(),
+                        contact_number: String(otherRow.contact_number || otherRow.received_contact || '').trim(),
+                        project_code: otherRow.project_code || '',
+                        project_name: otherRow.project_name || ''
+                    };
+                }
+            }
             return sendJson(res, {
                 school_id: sid,
                 project_id: activeProjectId,
                 valid_format: true,
                 exists: Boolean(existing),
-                school: existing || null
+                school: existing || null,
+                cross_contract_contact: crossContractContact
             });
         }
 
@@ -2292,6 +2371,18 @@ async function handleRequest(req, res) {
                     await db.ensureProjectChatChannels(activeProjectId);
                 }
 
+                // Optionally sync contact person & phone across all other contracts sharing this DepEd School ID
+                let syncedContractsCount = 0;
+                if (body.sync_contact_across_contracts && (contactPerson || contactNumber)) {
+                    const syncRes = await db.run(
+                        `UPDATE schools
+                         SET contact_person = ?, contact_number = ?, received_by = ?, received_contact = ?
+                         WHERE school_id = ? AND id != ?`,
+                        [contactPerson, contactNumber, contactPerson, contactNumber, schoolId, ins.lastInsertRowid]
+                    );
+                    syncedContractsCount = Number(syncRes?.changes || 0);
+                }
+
                 const createdRow = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [ins.lastInsertRowid, activeProjectId]);
                 const enriched = enrichSchoolDynamicLots(createdRow);
 
@@ -2304,7 +2395,8 @@ async function handleRequest(req, res) {
                         remarks: createdRow?.remarks || '',
                         authorization: createdRow?.authorization || ''
                     },
-                    region_added: isNewRegion
+                    region_added: isNewRegion,
+                    synced_contracts_count: syncedContractsCount
                 }, 201);
             } catch (err) {
                 const msg = String(err?.message || '');
@@ -2317,8 +2409,211 @@ async function handleRequest(req, res) {
             }
         }
 
+        // 3B2. Edit an Existing School (Scoped to Active Project + Staff RBAC + Cross-Contract Contact Sync)
+        const schoolCrudMatch = pathname.match(/^\/api\/v1\/schools\/(\d+)$/);
+        if (schoolCrudMatch && method === 'PUT') {
+            const allowedEditRoles = new Set(['Super Admin', 'Region Coordinator', 'Warehouse Supervisor']);
+            if (!allowedEditRoles.has(authUser.role)) {
+                return sendJson(res, { error: 'Only Super Admins, Region Coordinators, and Warehouse Supervisors can edit schools.' }, 403);
+            }
+            const schoolDbId = Number(schoolCrudMatch[1]);
+            const existing = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
+            if (!existing) {
+                return sendJson(res, { error: 'School not found in active project.' }, 404);
+            }
+            const isLockedRegionCoord = authUser.role === 'Region Coordinator' && authUser.assigned_region && authUser.assigned_region !== 'All Regions';
+            if (isLockedRegionCoord && existing.region !== authUser.assigned_region) {
+                return sendJson(res, { error: 'Access denied: school is outside your assigned region.' }, 403);
+            }
+
+            try {
+                const body = await readJsonBody(req);
+                const schoolName = String(body.school_name ?? existing.school_name ?? '').trim();
+                if (!schoolName) {
+                    return sendJson(res, { error: 'School Name is required.' }, 400);
+                }
+
+                const rawRegionInput = String(
+                    body.region === '__NEW__'
+                        ? (body.new_region ?? '')
+                        : (body.new_region ? body.new_region : (body.region ?? existing.region ?? ''))
+                ).trim();
+                const normalizedInputRegion = normalizeRegionName(rawRegionInput);
+                const effectiveReg = getEffectiveRegion(normalizedInputRegion);
+
+                if (isLockedRegionCoord && normalizedInputRegion && normalizedInputRegion.toLowerCase() !== effectiveReg.toLowerCase()) {
+                    return sendJson(res, {
+                        error: `Access denied: Region Coordinators can only keep schools within their assigned region (${effectiveReg}).`
+                    }, 403);
+                }
+
+                const region = isLockedRegionCoord ? effectiveReg : (normalizedInputRegion || existing.region);
+                if (!region || region === 'All Regions' || region === 'NATIONWIDE' || region === '__NEW__') {
+                    return sendJson(res, { error: 'Region is required.' }, 400);
+                }
+
+                const division = String(body.division ?? existing.division ?? '').trim();
+                if (!division) return sendJson(res, { error: 'Division is required.' }, 400);
+                const municipality = String(body.municipality ?? existing.municipality ?? '').trim();
+                if (!municipality) return sendJson(res, { error: 'Municipality is required.' }, 400);
+                const barangay = String(body.barangay ?? existing.barangay ?? '').trim() || 'Poblacion';
+                const completeAddress = String(body.complete_address ?? existing.complete_address ?? '').trim()
+                    || [barangay, municipality, division, region].filter(Boolean).join(', ');
+
+                const hasLat = body.latitude !== undefined && body.latitude !== null && String(body.latitude).trim() !== '';
+                const hasLng = body.longitude !== undefined && body.longitude !== null && String(body.longitude).trim() !== '';
+                if (hasLat !== hasLng) {
+                    return sendJson(res, { error: 'Please provide both Latitude and Longitude, or leave both blank.' }, 400);
+                }
+
+                let latitude = Number(existing.latitude || 10.3157);
+                let longitude = Number(existing.longitude || 123.8854);
+                let pinVerified = Number(existing.pin_verified || 0);
+                if (hasLat && hasLng) {
+                    const latNum = Number(body.latitude);
+                    const lngNum = Number(body.longitude);
+                    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum) || latNum < -90 || latNum > 90 || lngNum < -180 || lngNum > 180) {
+                        return sendJson(res, { error: 'Valid Latitude (-90 to 90) and Longitude (-180 to 180) are required.' }, 400);
+                    }
+                    const nextLat = Number(latNum.toFixed(6));
+                    const nextLng = Number(lngNum.toFixed(6));
+                    if (Math.abs(nextLat - latitude) > 1e-6 || Math.abs(nextLng - longitude) > 1e-6) {
+                        pinVerified = 1;
+                    }
+                    latitude = nextLat;
+                    longitude = nextLng;
+                }
+
+                const contactPerson = body.contact_person !== undefined
+                    ? String(body.contact_person ?? '').trim()
+                    : String(existing.contact_person ?? '').trim();
+                const contactNumber = body.contact_number !== undefined
+                    ? String(body.contact_number ?? '').trim()
+                    : String(existing.contact_number ?? '').trim();
+                const nextReceivedBy = body.contact_person !== undefined ? contactPerson : String(existing.received_by ?? '');
+                const nextReceivedContact = body.contact_number !== undefined ? contactNumber : String(existing.received_contact ?? '');
+
+                const warehouse = body.warehouse !== undefined
+                    ? (String(body.warehouse ?? '').trim() || 'Cebu Hub')
+                    : (existing.warehouse || 'Cebu Hub');
+
+                const rawStatus = String(body.delivery_status ?? existing.delivery_status ?? 'Pending').trim();
+                const validStatuses = ['Pending', 'In-Transit', 'Done', 'Rejected'];
+                const deliveryStatus = validStatuses.find(s => s.toLowerCase() === rawStatus.toLowerCase()) || existing.delivery_status || 'Pending';
+
+                const rawTotalCartons = body.total_cartons !== undefined && body.total_cartons !== null && String(body.total_cartons).trim() !== ''
+                    ? Number(body.total_cartons)
+                    : Number(existing.total_cartons || 0);
+                if (!Number.isFinite(rawTotalCartons) || rawTotalCartons < 0) {
+                    return sendJson(res, { error: 'Total Cartons must be a non-negative number.' }, 400);
+                }
+
+                let lotAllocations = parseJsonSafe(existing.lot_allocations, {});
+                let assignedLotsLabel = existing.assigned_lots_label || existing.lot_no || '';
+                let totalCartons = Math.max(0, Math.round(rawTotalCartons));
+                if (body.lot_allocations !== undefined || body.assigned_lots !== undefined || body.lot_no !== undefined) {
+                    const lotsInput = body.lot_allocations !== undefined ? body.lot_allocations : (body.assigned_lots ?? body.lot_no ?? '');
+                    const parsedLots = parseManualLotsInput(lotsInput, totalCartons);
+                    lotAllocations = parsedLots.lotAllocations;
+                    assignedLotsLabel = parsedLots.assignedLotsLabel;
+                    totalCartons = parsedLots.totalCartons;
+                }
+                const lot2Carton = Number(lotAllocations['LOT 2'] || 0);
+                const lot9Carton = Number(lotAllocations['LOT 9'] || 0);
+                const lot11Carton = Number(lotAllocations['LOT 11'] || 0);
+
+                const regionChanged = String(existing.region || '') !== region;
+
+                await db.run(
+                    `UPDATE schools SET
+                        school_name = ?,
+                        region = ?,
+                        division = ?,
+                        municipality = ?,
+                        barangay = ?,
+                        complete_address = ?,
+                        latitude = ?,
+                        longitude = ?,
+                        pin_verified = ?,
+                        contact_person = ?,
+                        contact_number = ?,
+                        received_by = ?,
+                        received_contact = ?,
+                        lot_no = ?,
+                        lot_allocations = ?,
+                        assigned_lots_label = ?,
+                        lot2_carton = ?,
+                        lot9_carton = ?,
+                        lot11_carton = ?,
+                        total_cartons = ?,
+                        warehouse = ?,
+                        delivery_status = ?
+                     WHERE id = ? AND project_id = ?`,
+                    [
+                        schoolName,
+                        region,
+                        division,
+                        municipality,
+                        barangay,
+                        completeAddress,
+                        latitude,
+                        longitude,
+                        pinVerified,
+                        contactPerson,
+                        contactNumber,
+                        nextReceivedBy,
+                        nextReceivedContact,
+                        assignedLotsLabel,
+                        JSON.stringify(lotAllocations),
+                        assignedLotsLabel,
+                        lot2Carton,
+                        lot9Carton,
+                        lot11Carton,
+                        totalCartons,
+                        warehouse,
+                        deliveryStatus,
+                        schoolDbId,
+                        activeProjectId
+                    ]
+                );
+
+                if (regionChanged) {
+                    await db.syncProjectRegionsJson(activeProjectId);
+                    await db.ensureProjectChatChannels(activeProjectId);
+                }
+
+                let syncedContractsCount = 0;
+                if (body.sync_contact_across_contracts && existing.school_id) {
+                    const syncRes = await db.run(
+                        `UPDATE schools
+                         SET contact_person = ?, contact_number = ?, received_by = ?, received_contact = ?
+                         WHERE school_id = ? AND id != ?`,
+                        [contactPerson, contactNumber, contactPerson, contactNumber, existing.school_id, schoolDbId]
+                    );
+                    syncedContractsCount = Number(syncRes?.changes || 0);
+                }
+
+                const updatedRow = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
+                const enriched = enrichSchoolDynamicLots(updatedRow);
+                return sendJson(res, {
+                    ok: true,
+                    school: {
+                        ...enriched,
+                        project_code: activeProject.code,
+                        project_name: activeProject.name,
+                        remarks: updatedRow?.remarks || '',
+                        authorization: updatedRow?.authorization || ''
+                    },
+                    region_changed: regionChanged,
+                    synced_contracts_count: syncedContractsCount
+                });
+            } catch (err) {
+                return sendJson(res, { error: err?.message || 'Failed to update school.' }, 400);
+            }
+        }
+
         // 3C. Delete a School (Scoped to Active Project + Staff RBAC + Dynamic Region Cleanup)
-        const deleteSchoolMatch = pathname.match(/^\/api\/v1\/schools\/(\d+)$/);
+        const deleteSchoolMatch = schoolCrudMatch;
         if (deleteSchoolMatch && method === 'DELETE') {
             const allowedDeleteRoles = new Set(['Super Admin', 'Region Coordinator', 'Warehouse Supervisor']);
             if (!allowedDeleteRoles.has(authUser.role)) {
@@ -3242,6 +3537,7 @@ async function handleRequest(req, res) {
                     const captureLat = Number.isFinite(Number(p.capture_lat)) ? Number(p.capture_lat) : school.latitude;
                     const captureLng = Number.isFinite(Number(p.capture_lng)) ? Number(p.capture_lng) : school.longitude;
                     const captureAlt = Number.isFinite(Number(p.altitude_msnm)) ? Number(p.altitude_msnm) : (school.altitude_m || 0);
+                    const capturedAtVal = p.captured_at && String(p.captured_at).trim() ? String(p.captured_at).trim() : now;
 
                     const existingPhoto = await db.get('SELECT id FROM pod_photos WHERE delivery_id = ? AND slot_code = ?', [deliveryId, p.code]);
                     if (existingPhoto) {
@@ -3249,13 +3545,13 @@ async function handleRequest(req, res) {
                             `UPDATE pod_photos
                              SET project_id = ?, watermarked_path = ?, capture_lat = ?, capture_lng = ?, altitude_msnm = ?, captured_at = ?, audit_status = 'Pending', rejection_reason = NULL
                              WHERE id = ?`,
-                            [schoolProjectId, persistedDataUri, captureLat, captureLng, captureAlt, now, existingPhoto.id]
+                            [schoolProjectId, persistedDataUri, captureLat, captureLng, captureAlt, capturedAtVal, existingPhoto.id]
                         );
                     } else {
                         await db.run(
                             `INSERT INTO pod_photos (project_id, delivery_id, section, slot_code, slot_label, watermarked_path, capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status)
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Pending')`,
-                            [schoolProjectId, deliveryId, section, p.code, p.label || p.code, persistedDataUri, captureLat, captureLng, captureAlt, now]
+                            [schoolProjectId, deliveryId, section, p.code, p.label || p.code, persistedDataUri, captureLat, captureLng, captureAlt, capturedAtVal]
                         );
                     }
                     savedCount++;

@@ -155,12 +155,20 @@
             width: 100%;
             height: 100%;
             min-height: 0;
-            border: 1.5px solid #cbd5e1;
+            border: 1.5px solid #0f172a;
             background: #0f172a;
             overflow: hidden;
             display: flex;
+            flex-direction: column;
+        }
+        .photo-frame {
+            flex: 1 1 0%;
+            min-height: 0;
+            width: 100%;
+            display: flex;
             align-items: center;
             justify-content: center;
+            overflow: hidden;
         }
         /* object-fit: contain guarantees portrait delivery photos NEVER crop top GKE emblem or bottom GPS watermark */
         .delivery-photo-cell img {
@@ -184,12 +192,11 @@
             width: 100%;
             height: 100%;
             min-height: 0;
-            border: 1.5px solid #cbd5e1;
+            border: 1.5px solid #0f172a;
             background: #f8fafc;
             overflow: hidden;
             display: flex;
-            align-items: center;
-            justify-content: center;
+            flex-direction: column;
         }
         .id-photo-cell.span-center {
             grid-column: 1 / -1;
@@ -202,6 +209,54 @@
             object-fit: contain;
             background: #f8fafc;
             display: block;
+        }
+
+        /* High-Contrast Printable Caption Bar directly below every photo (DEL-1..4 & ID-1..3) */
+        .photo-caption {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 4px 7px;
+            background: #f8fafc;
+            border-top: 2px solid #0f172a;
+            color: #000000;
+            line-height: 1.2;
+        }
+        .photo-caption-slot {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            min-width: 0;
+            overflow: hidden;
+        }
+        .photo-slot-pill {
+            flex-shrink: 0;
+            padding: 1px 5px;
+            border-radius: 3px;
+            background: #0f172a;
+            color: #ffffff;
+            font-size: 8.5px;
+            font-weight: 900;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            letter-spacing: 0.03em;
+        }
+        .photo-slot-title {
+            font-size: 8.5px;
+            font-weight: 800;
+            color: #0f172a;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .photo-caption-time {
+            flex-shrink: 0;
+            font-size: 9px;
+            font-weight: 900;
+            color: #000000;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            white-space: nowrap;
         }
 
         /* Self-Contained Footer (zero Tailwind CDN dependency) */

@@ -200,17 +200,38 @@
                      :class="isDark ? 'bg-slate-900 border-slate-800' : 'bg-emerald-50/60 border-emerald-100'">
                     <div class="min-w-0">
                         <div class="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-400">Active School Custodian</div>
-                        <div class="text-xs font-bold truncate" x-text="activeSchool.contact_person || 'School Property Custodian'"></div>
-                        <div class="text-[10px] font-mono opacity-75" x-text="activeSchool.contact_number || '0917-474-6258'"></div>
+                        <template x-if="activeSchool.contact_person || activeSchool.contact_number">
+                            <div>
+                                <div class="text-xs font-bold truncate" x-text="activeSchool.contact_person || 'School Contact'"></div>
+                                <div class="text-[10px] font-mono opacity-75" x-text="activeSchool.contact_number || 'No mobile number saved'"></div>
+                            </div>
+                        </template>
+                        <template x-if="!activeSchool.contact_person && !activeSchool.contact_number">
+                            <div class="text-xs font-semibold italic opacity-70">No school contact saved yet</div>
+                        </template>
                     </div>
                     <div class="flex items-center gap-1.5 flex-shrink-0">
-                        <a :href="'tel:' + cleanPhone(activeSchool.contact_number || '09174746258')" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1">
-                            <i data-lucide="phone" class="w-3 h-3"></i><span>Call</span>
-                        </a>
-                        <a :href="'sms:' + cleanPhone(activeSchool.contact_number || '09174746258') + '?body=' + encodeURIComponent('Good day! GKE Trucking delivery for ' + activeSchool.name + ' (DepEd ID: ' + activeSchool.school_id + ') is arriving.')"
-                           class="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1">
-                            <i data-lucide="message-square" class="w-3 h-3"></i><span>SMS</span>
-                        </a>
+                        <template x-if="cleanPhone(activeSchool.contact_number)">
+                            <div class="flex items-center gap-1.5">
+                                <a :href="'tel:' + cleanPhone(activeSchool.contact_number)" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1">
+                                    <i data-lucide="phone" class="w-3 h-3"></i><span>Call</span>
+                                </a>
+                                <a :href="'sms:' + cleanPhone(activeSchool.contact_number) + '?body=' + encodeURIComponent('Good day! GKE Trucking delivery for ' + activeSchool.name + ' (DepEd ID: ' + activeSchool.school_id + ') is arriving.')"
+                                   class="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-bold flex items-center gap-1">
+                                    <i data-lucide="message-square" class="w-3 h-3"></i><span>SMS</span>
+                                </a>
+                            </div>
+                        </template>
+                        <template x-if="!cleanPhone(activeSchool.contact_number)">
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" disabled class="px-2.5 py-1.5 bg-slate-200 dark:bg-slate-800 text-slate-400 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-not-allowed opacity-60">
+                                    <i data-lucide="phone" class="w-3 h-3"></i><span>Call</span>
+                                </button>
+                                <button type="button" disabled class="px-2.5 py-1.5 bg-slate-200 dark:bg-slate-800 text-slate-400 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-not-allowed opacity-60">
+                                    <i data-lucide="message-square" class="w-3 h-3"></i><span>SMS</span>
+                                </button>
+                            </div>
+                        </template>
                     </div>
                 </div>
             </div>
@@ -429,7 +450,7 @@
 
                 <div x-show="currentSection === 'B'" class="space-y-2 text-xs">
                     <p class="text-[11px]" :class="isDark ? 'text-slate-400' : 'text-slate-600'">
-                        Capture actual physical Signatory/Inspector IDs (PRC ID, UMID, DepEd ID) for Page 2 of the DepEd Collage.
+                        Capture actual physical Signatory/Inspector Valid IDs (e.g., PRC Teacher ID, DepEd ID, UMID, PhilSys, or Driver's License) for Page 2 of the DepEd Collage.
                     </p>
                     <template x-for="slot in idSlots" :key="slot.code">
                         <button @click="selectSlot(slot)"
@@ -854,9 +875,9 @@
             { code: 'DEL-4', label: 'School Head / Custodian Wet-Ink Signing of IAR' }
         ];
         const ID_SLOT_TEMPLATES = [
-            { code: 'ID-1', label: 'Inspector 1 Official ID (PRC Teacher ID)' },
-            { code: 'ID-2', label: 'Inspector 2 Official ID (Philippines UMID)' },
-            { code: 'ID-3', label: 'Property Custodian Official ID (DepEd ID)' }
+            { code: 'ID-1', label: "Inspector 1 Valid ID (e.g., PRC ID, DepEd ID, or Gov't ID)" },
+            { code: 'ID-2', label: "Inspector 2 Valid ID (e.g., UMID, PRC ID, or Gov't ID)" },
+            { code: 'ID-3', label: "Property Custodian Valid ID (e.g., DepEd ID, PRC ID, or Gov't ID)" }
         ];
 
         function buildSlotsFromSaved(templates, savedMap = {}) {
@@ -941,8 +962,8 @@
                     municipality: '', province: '', region: '',
                     altitude: '0.0msnm', contractNo: '',
                     lotNo: 'NO LOTS ASSIGNED', lotAllocations: {}, cartons: 0, consignor: '',
-                    truckPlate: '', contact_person: 'School Property Custodian',
-                    contact_position: 'Property Custodian', contact_number: '',
+                    truckPlate: '', contact_person: '',
+                    contact_position: '', contact_number: '',
                     lat: 10.3157, lng: 123.8854
                 },
 
@@ -1545,9 +1566,9 @@
                         cartons: Number(stop.total_cartons || 0),
                         consignor: stop.project_client || "METRO MOBILIA CORPORATION'S",
                         truckPlate: this.authUser?.truck_plate || 'GKE Truck',
-                        contact_person: stop.received_by || stop.contact_person || 'School Property Custodian',
-                        contact_position: stop.received_position || stop.contact_position || 'Property Custodian',
-                        contact_number: stop.received_contact || stop.contact_number || '',
+                        contact_person: String(stop.received_by || stop.contact_person || '').trim(),
+                        contact_position: String(stop.received_position || stop.contact_position || '').trim(),
+                        contact_number: String(stop.received_contact || stop.contact_number || '').trim(),
                         lat: Number(stop.latitude || 10.3157),
                         lng: Number(stop.longitude || 123.8854)
                     };
@@ -1920,7 +1941,8 @@
                             capture_lat: s.capture_lat ?? fallbackCoords.lat,
                             capture_lng: s.capture_lng ?? fallbackCoords.lng,
                             altitude_msnm: s.altitude_msnm ?? fallbackCoords.altitude,
-                            gps_source: s.gps_source || fallbackCoords.source
+                            gps_source: s.gps_source || fallbackCoords.source,
+                            captured_at: s.captured_at || new Date().toISOString()
                         })),
                         id_photos: this.idSlots.filter(s => s.photoData).map(s => ({
                             code: s.code,
@@ -1929,7 +1951,8 @@
                             capture_lat: s.capture_lat ?? fallbackCoords.lat,
                             capture_lng: s.capture_lng ?? fallbackCoords.lng,
                             altitude_msnm: s.altitude_msnm ?? fallbackCoords.altitude,
-                            gps_source: s.gps_source || fallbackCoords.source
+                            gps_source: s.gps_source || fallbackCoords.source,
+                            captured_at: s.captured_at || new Date().toISOString()
                         }))
                     };
 

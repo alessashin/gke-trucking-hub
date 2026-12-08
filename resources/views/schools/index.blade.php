@@ -207,6 +207,10 @@
                             </td>
                             <td class="py-3 px-3.5 text-right whitespace-nowrap space-y-1">
                                 <div class="flex items-center justify-end gap-1">
+                                    <button x-show="canAddSchool" type="button" @click="openEditModal(s)"
+                                            class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded font-bold text-[10px]">
+                                        Edit
+                                    </button>
                                     <button type="button" @click="openInspectModal(s)"
                                             class="px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 rounded font-bold text-[10px]">
                                         Inspect
@@ -278,7 +282,7 @@
                         <i data-lucide="school" class="w-5 h-5"></i>
                     </div>
                     <div>
-                        <h3 class="text-sm font-black">+ Add Beneficiary School Manually</h3>
+                        <h3 class="text-sm font-black" x-text="editingSchoolId ? ('Edit Beneficiary School — ' + addForm.school_id) : '+ Add Beneficiary School Manually'"></h3>
                         <p class="text-[11px] text-blue-200">
                             Scoped to <strong x-text="activeProject?.name || 'Active Project'"></strong>
                             <span x-show="isRegionLocked"> &bull; Locked to <strong x-text="authUser?.assigned_region"></strong></span>
@@ -304,31 +308,38 @@
                         <div>
                             <label class="block font-bold text-slate-700 mb-1">DepEd School ID (6 digits) *</label>
                             <input type="text" x-model="addForm.school_id"
-                                   @input="onSchoolIdInput()"
-                                   @keyup="onSchoolIdInput()"
+                                   :readonly="Boolean(editingSchoolId)"
+                                   @input="if (!editingSchoolId) onSchoolIdInput()"
+                                   @keyup="if (!editingSchoolId) onSchoolIdInput()"
                                    inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required
                                    placeholder="e.g. 131234"
                                    class="w-full px-3 py-2 border rounded-lg font-mono font-bold tracking-wider focus:outline-none focus:ring-2"
-                                   :class="schoolIdDuplicate
-                                       ? 'border-rose-500 bg-rose-50 text-rose-900 focus:ring-rose-500'
-                                       : (addForm.school_id.length === 0
-                                           ? 'border-slate-300 focus:ring-royal-500'
-                                           : (/^\d{6}$/.test(addForm.school_id)
-                                               ? 'border-emerald-400 bg-emerald-50/40 text-emerald-900 focus:ring-emerald-500'
-                                               : 'border-amber-400 bg-amber-50/40 text-amber-900 focus:ring-amber-500'))">
+                                   :class="editingSchoolId
+                                       ? 'border-slate-300 bg-slate-100 text-slate-600 cursor-not-allowed'
+                                       : (schoolIdDuplicate
+                                           ? 'border-rose-500 bg-rose-50 text-rose-900 focus:ring-rose-500'
+                                           : (addForm.school_id.length === 0
+                                               ? 'border-slate-300 focus:ring-royal-500'
+                                               : (/^\d{6}$/.test(addForm.school_id)
+                                                   ? 'border-emerald-400 bg-emerald-50/40 text-emerald-900 focus:ring-emerald-500'
+                                                   : 'border-amber-400 bg-amber-50/40 text-amber-900 focus:ring-amber-500')))">
                             <p class="text-[10px] mt-1 leading-snug"
-                               :class="schoolIdDuplicate
-                                   ? 'text-rose-600 font-bold'
-                                   : (addForm.school_id.length > 0 && !/^\d{6}$/.test(addForm.school_id)
-                                       ? 'text-amber-700 font-semibold'
-                                       : (/^\d{6}$/.test(addForm.school_id) && !schoolIdChecking ? 'text-emerald-700 font-semibold' : 'text-slate-400'))"
-                               x-text="schoolIdDuplicate
-                                   ? ('⚠ Already assigned to ' + schoolIdDuplicate.school_name + ' in this contract')
-                                   : (schoolIdChecking
-                                       ? 'Checking School ID availability...'
-                                       : (addForm.school_id.length === 6
-                                           ? '✓ Available 6-digit DepEd School ID'
-                                           : 'Must be exactly 6 numeric digits (' + addForm.school_id.length + '/6)'))"></p>
+                               :class="editingSchoolId
+                                   ? 'text-slate-400'
+                                   : (schoolIdDuplicate
+                                       ? 'text-rose-600 font-bold'
+                                       : (addForm.school_id.length > 0 && !/^\d{6}$/.test(addForm.school_id)
+                                           ? 'text-amber-700 font-semibold'
+                                           : (/^\d{6}$/.test(addForm.school_id) && !schoolIdChecking ? 'text-emerald-700 font-semibold' : 'text-slate-400')))"
+                               x-text="editingSchoolId
+                                   ? 'DepEd School ID is fixed for this record'
+                                   : (schoolIdDuplicate
+                                       ? ('⚠ Already assigned to ' + schoolIdDuplicate.school_name + ' in this contract')
+                                       : (schoolIdChecking
+                                           ? 'Checking School ID availability...'
+                                           : (addForm.school_id.length === 6
+                                               ? '✓ Available 6-digit DepEd School ID'
+                                               : 'Must be exactly 6 numeric digits (' + addForm.school_id.length + '/6)')))"></p>
                         </div>
                         <div class="sm:col-span-2">
                             <label class="block font-bold text-slate-700 mb-1">School Name *</label>
@@ -481,7 +492,7 @@
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label class="block font-bold text-slate-700 mb-1">Contact Person (Principal / Custodian)</label>
+                            <label class="block font-bold text-slate-700 mb-1">Contact Person / Receiver (Principal / Custodian)</label>
                             <input type="text" x-model="addForm.contact_person"
                                    placeholder="e.g. Maria Clara Santos"
                                    class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
@@ -493,6 +504,18 @@
                                    class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
                         </div>
                     </div>
+
+                    <div x-show="crossContractPrefillNotice" x-cloak
+                         class="px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-royal-800 text-[11px] font-bold"
+                         x-text="crossContractPrefillNotice"></div>
+
+                    <label class="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer hover:bg-blue-50/40 transition">
+                        <input type="checkbox" x-model="addForm.sync_contact_across_contracts"
+                               class="w-4 h-4 rounded text-royal-600 border-slate-300 focus:ring-royal-500">
+                        <span class="text-[11px] font-bold text-slate-700">
+                            Sync contact person &amp; phone across all contracts sharing this DepEd School ID
+                        </span>
+                    </label>
 
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div class="sm:col-span-2">
@@ -549,10 +572,10 @@
                             class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold transition">
                         Cancel
                     </button>
-                    <button type="submit" :disabled="savingSchool || schoolIdChecking || Boolean(schoolIdDuplicate) || !/^\d{6}$/.test(addForm.school_id)"
+                    <button type="submit" :disabled="savingSchool || (!editingSchoolId && (schoolIdChecking || Boolean(schoolIdDuplicate) || !/^\d{6}$/.test(addForm.school_id)))"
                             class="flex items-center gap-1.5 px-5 py-2 bg-royal-600 hover:bg-royal-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg font-bold transition shadow-xs">
                         <i data-lucide="check-circle-2" class="w-4 h-4"></i>
-                        <span x-text="savingSchool ? 'Saving School...' : 'Save School'"></span>
+                        <span x-text="savingSchool ? 'Saving...' : (editingSchoolId ? 'Update School' : 'Save School')"></span>
                     </button>
                 </div>
             </form>
@@ -712,6 +735,10 @@
                     Open in Route Planner &rarr;
                 </a>
                 <div class="flex items-center gap-2">
+                    <button x-show="canAddSchool" type="button" @click="const sc = inspectSchool; closeInspectModal(); if (sc) openEditModal(sc);"
+                            class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition shadow-xs">
+                        Edit School Details
+                    </button>
                     <button type="button" @click="closeInspectModal()"
                             class="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg font-bold transition">
                         Close
@@ -749,14 +776,16 @@ function schoolsDirectory() {
         uploading: false,
         toast: '',
 
-        // Add School Modal State
+        // Add / Edit School Modal State
         addModalOpen: false,
+        editingSchoolId: null,
         savingSchool: false,
         addError: '',
         schoolIdDuplicate: null,
         schoolIdChecking: false,
         schoolIdCheckSeq: 0,
         lastCheckedSchoolId: '',
+        crossContractPrefillNotice: '',
         showMapPicker: false,
         addMap: null,
         addMapMarker: null,
@@ -790,7 +819,8 @@ function schoolsDirectory() {
             assigned_lots: '',
             total_cartons: 0,
             warehouse: 'Cebu Hub',
-            delivery_status: 'Pending'
+            delivery_status: 'Pending',
+            sync_contact_across_contracts: true
         },
 
         get canAddSchool() {
@@ -856,10 +886,12 @@ function schoolsDirectory() {
             }
         },
         openAddModal() {
+            this.editingSchoolId = null;
             this.addError = '';
             this.schoolIdDuplicate = null;
             this.schoolIdChecking = false;
             this.lastCheckedSchoolId = '';
+            this.crossContractPrefillNotice = '';
             const defaultRegion = this.isRegionLocked
                 ? this.authUser.assigned_region
                 : (this.selectedRegion && this.selectedRegion !== 'All Regions' && this.selectedRegion !== 'NATIONWIDE'
@@ -882,7 +914,46 @@ function schoolsDirectory() {
                 assigned_lots: '',
                 total_cartons: 0,
                 warehouse: defaultWarehouse,
-                delivery_status: 'Pending'
+                delivery_status: 'Pending',
+                sync_contact_across_contracts: true
+            };
+            this.showMapPicker = false;
+            this.addPinWeather = null;
+            this.destroyAddMap();
+            this.addModalOpen = true;
+            this.$nextTick(() => lucide.createIcons());
+        },
+        openEditModal(school) {
+            this.editingSchoolId = Number(school.id);
+            this.addError = '';
+            this.schoolIdDuplicate = null;
+            this.schoolIdChecking = false;
+            this.lastCheckedSchoolId = String(school.school_id || '');
+            this.crossContractPrefillNotice = '';
+            const allocEntries = Object.entries(school.lot_allocations || {});
+            const lotsText = allocEntries.length > 0
+                ? allocEntries.map(([k, v]) => `${k}: ${v}`).join(', ')
+                : ((school.assigned_lots_label && school.assigned_lots_label !== 'NO LOTS ASSIGNED') ? school.assigned_lots_label : '');
+            const currentRegion = String(school.region || '');
+            const inRegionsList = this.regions.includes(currentRegion);
+            this.addForm = {
+                school_id: String(school.school_id || ''),
+                school_name: String(school.school_name || ''),
+                region: this.isRegionLocked ? this.authUser.assigned_region : (inRegionsList ? currentRegion : '__NEW__'),
+                new_region: (!this.isRegionLocked && !inRegionsList) ? currentRegion : '',
+                division: String(school.division || ''),
+                municipality: String(school.municipality || ''),
+                barangay: String(school.barangay || 'Poblacion'),
+                complete_address: String(school.complete_address || ''),
+                latitude: school.latitude !== undefined && school.latitude !== null ? String(school.latitude) : '',
+                longitude: school.longitude !== undefined && school.longitude !== null ? String(school.longitude) : '',
+                contact_person: String(school.contact_person || school.received_by || ''),
+                contact_number: String(school.contact_number || school.received_contact || ''),
+                assigned_lots: lotsText,
+                total_cartons: Number(school.total_cartons || 0),
+                warehouse: String(school.warehouse || 'Cebu Hub'),
+                delivery_status: this.normalizeStatus(school.delivery_status),
+                sync_contact_across_contracts: true
             };
             this.showMapPicker = false;
             this.addPinWeather = null;
@@ -892,14 +963,17 @@ function schoolsDirectory() {
         },
         closeAddModal() {
             this.addModalOpen = false;
+            this.editingSchoolId = null;
             this.showMapPicker = false;
             this.addPinWeather = null;
             this.schoolIdDuplicate = null;
             this.schoolIdChecking = false;
             this.lastCheckedSchoolId = '';
+            this.crossContractPrefillNotice = '';
             this.destroyAddMap();
         },
         async onSchoolIdInput() {
+            if (this.editingSchoolId) return;
             const clean = String(this.addForm.school_id || '').replace(/\D/g, '').slice(0, 6);
             if (clean !== this.addForm.school_id) {
                 this.addForm.school_id = clean;
@@ -909,6 +983,7 @@ function schoolsDirectory() {
                 this.schoolIdDuplicate = null;
                 this.schoolIdChecking = false;
                 this.lastCheckedSchoolId = '';
+                this.crossContractPrefillNotice = '';
                 return;
             }
             if (clean === this.lastCheckedSchoolId) return;
@@ -919,12 +994,14 @@ function schoolsDirectory() {
             if (localMatch) {
                 this.schoolIdDuplicate = { school_id: localMatch.school_id, school_name: localMatch.school_name };
                 this.schoolIdChecking = false;
+                this.crossContractPrefillNotice = '';
                 return;
             }
 
-            // Live lookup against active project via GET /api/v1/schools/check-id
+            // Live lookup against active project + cross-contract contact prefill via GET /api/v1/schools/check-id
             const seq = ++this.schoolIdCheckSeq;
             this.schoolIdDuplicate = null;
+            this.crossContractPrefillNotice = '';
             this.schoolIdChecking = true;
             try {
                 const res = await fetch('/api/v1/schools/check-id?school_id=' + encodeURIComponent(clean));
@@ -932,6 +1009,21 @@ function schoolsDirectory() {
                 if (res.ok) {
                     const data = await res.json();
                     this.schoolIdDuplicate = data.exists && data.school ? data.school : null;
+                    if (!data.exists && data.cross_contract_contact) {
+                        const cc = data.cross_contract_contact;
+                        let filled = false;
+                        if (!String(this.addForm.contact_person || '').trim() && cc.contact_person) {
+                            this.addForm.contact_person = cc.contact_person;
+                            filled = true;
+                        }
+                        if (!String(this.addForm.contact_number || '').trim() && cc.contact_number) {
+                            this.addForm.contact_number = cc.contact_number;
+                            filled = true;
+                        }
+                        if (filled) {
+                            this.crossContractPrefillNotice = `✓ Auto-filled contact person/phone from ${cc.project_code || cc.project_name || 'another contract'} (DepEd School ID ${clean}).`;
+                        }
+                    }
                 }
             } catch (_) {
                 if (seq === this.schoolIdCheckSeq) this.schoolIdDuplicate = null;
@@ -1177,6 +1269,7 @@ function schoolsDirectory() {
 
             this.savingSchool = true;
             try {
+                const isEdit = Boolean(this.editingSchoolId);
                 const payload = {
                     school_id: sid,
                     school_name: String(this.addForm.school_name || '').trim(),
@@ -1193,31 +1286,36 @@ function schoolsDirectory() {
                     assigned_lots: String(this.addForm.assigned_lots || '').trim(),
                     total_cartons: Number(this.addForm.total_cartons || 0),
                     warehouse: String(this.addForm.warehouse || '').trim(),
-                    delivery_status: this.addForm.delivery_status || 'Pending'
+                    delivery_status: this.addForm.delivery_status || 'Pending',
+                    sync_contact_across_contracts: Boolean(this.addForm.sync_contact_across_contracts)
                 };
 
-                const res = await fetch('/api/v1/schools', {
-                    method: 'POST',
+                const url = isEdit ? `/api/v1/schools/${this.editingSchoolId}` : '/api/v1/schools';
+                const res = await fetch(url, {
+                    method: isEdit ? 'PUT' : 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
                 });
                 const data = await res.json();
                 if (!res.ok) {
-                    this.addError = data.error || 'Failed to add school.';
+                    this.addError = data.error || (isEdit ? 'Failed to update school.' : 'Failed to add school.');
                     this.$refs.addFormBody?.scrollTo({ top: 0, behavior: 'smooth' });
                     return;
                 }
 
-                const created = data.school;
+                const saved = data.school;
                 this.closeAddModal();
-                this.page = 1;
-                if (!this.isRegionLocked && this.selectedRegion !== 'All Regions' && created?.region && this.selectedRegion !== created.region) {
-                    this.selectedRegion = created.region;
+                if (!isEdit) this.page = 1;
+                if (!this.isRegionLocked && this.selectedRegion !== 'All Regions' && saved?.region && this.selectedRegion !== saved.region) {
+                    this.selectedRegion = saved.region;
                     this.selectedDivision = '';
                 }
                 await this.loadSchools();
-                const regionMsg = data.region_added ? ` New region "${created.region}" & its Regional Chat channel were created automatically!` : '';
-                this.toast = `Added ${created.school_name} (${created.school_id}) to ${created.region}.${regionMsg}`;
+                const syncMsg = data.synced_contracts_count > 0 ? ` Contact synced to ${data.synced_contracts_count} other contract(s).` : '';
+                const regionMsg = data.region_added ? ` New region "${saved.region}" & its Regional Chat channel were created automatically!` : '';
+                this.toast = isEdit
+                    ? `Updated ${saved.school_name} (${saved.school_id}).${syncMsg}`
+                    : `Added ${saved.school_name} (${saved.school_id}) to ${saved.region}.${regionMsg}${syncMsg}`;
                 setTimeout(() => this.toast = '', 6000);
             } catch (err) {
                 this.addError = 'Network error while saving school. Please try again.';
