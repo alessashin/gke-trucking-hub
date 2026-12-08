@@ -57,6 +57,16 @@
             </div>
 
             <div class="flex items-center gap-1.5 flex-shrink-0">
+                <button type="button" @click="openDelaySheet()"
+                        class="px-2 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-rose-600 hover:from-amber-400 hover:to-rose-500 text-white text-[10px] font-black shadow-xs flex items-center gap-1 transition"
+                        title="Report Weather or Field Delay">
+                    <span>⚠</span>
+                    <span>Report Delay</span>
+                    <span x-show="pendingDelays.length > 0" x-cloak
+                          class="px-1 rounded-full bg-white text-rose-700 text-[9px] font-black"
+                          x-text="pendingDelays.length"></span>
+                </button>
+
                 <button @click="toggleTheme()" class="p-1.5 rounded-lg border bg-white/10 hover:bg-white/20 border-white/20 text-white" title="Toggle Sunlight / Dark Mode">
                     <i x-show="!isDark" data-lucide="sun" class="w-3.5 h-3.5 text-amber-300"></i>
                     <i x-show="isDark" data-lucide="moon" class="w-3.5 h-3.5 text-blue-300"></i>
@@ -70,7 +80,7 @@
 
                 <button @click="logout()" class="px-2 py-1 rounded-lg bg-rose-500/25 hover:bg-rose-600/50 border border-rose-400/30 text-rose-100 text-[10px] font-bold flex items-center gap-1" title="Sign Out">
                     <i data-lucide="log-out" class="w-3 h-3"></i>
-                    <span>Sign Out</span>
+                    <span class="hidden sm:inline">Sign Out</span>
                 </button>
             </div>
         </header>
@@ -98,8 +108,8 @@
                         <h2 class="text-xs font-black uppercase tracking-wider">My Shift Progress</h2>
                     </div>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-black"
-                          :class="offlineQueue.length > 0 ? 'bg-amber-400 text-slate-950' : 'bg-emerald-400/25 text-emerald-200 border border-emerald-400/40'"
-                          x-text="offlineQueue.length > 0 ? (offlineQueue.length + ' Pending Sync') : '● Synced Live'"></span>
+                          :class="totalPendingSyncCount > 0 ? 'bg-amber-400 text-slate-950' : 'bg-emerald-400/25 text-emerald-200 border border-emerald-400/40'"
+                          x-text="totalPendingSyncCount > 0 ? (totalPendingSyncCount + ' Pending Sync') : '● Synced Live'"></span>
                 </div>
 
                 <div class="grid grid-cols-3 gap-2 text-center">
@@ -116,10 +126,10 @@
                         <div class="text-[9px] text-blue-200" x-text="'of ' + totalShiftCartons + ' ctns'"></div>
                     </div>
                     <div class="bg-white/10 rounded-xl p-2.5 border border-white/15 flex flex-col justify-between">
-                        <div class="text-lg font-black leading-none" :class="offlineQueue.length > 0 ? 'text-amber-300' : 'text-emerald-300'" x-text="offlineQueue.length"></div>
+                        <div class="text-lg font-black leading-none" :class="totalPendingSyncCount > 0 ? 'text-amber-300' : 'text-emerald-300'" x-text="totalPendingSyncCount"></div>
                         <div class="text-[10px] text-blue-200 font-semibold mt-1">Sync Queue</div>
-                        <button x-show="offlineQueue.length > 0" @click="syncNow()" class="mt-0.5 px-1.5 py-0.5 bg-amber-400 text-slate-950 rounded text-[9px] font-black">Sync Now</button>
-                        <span x-show="offlineQueue.length === 0" class="text-[9px] text-emerald-300 font-bold">Up to date</span>
+                        <button x-show="totalPendingSyncCount > 0" @click="syncNow()" class="mt-0.5 px-1.5 py-0.5 bg-amber-400 text-slate-950 rounded text-[9px] font-black">Sync Now</button>
+                        <span x-show="totalPendingSyncCount === 0" class="text-[9px] text-emerald-300 font-bold">Up to date</span>
                     </div>
                 </div>
 
@@ -332,6 +342,11 @@
                                     ↻ Live
                                 </button>
                             </template>
+                            <button type="button" @click="openDelaySheet()"
+                                    class="px-2 py-1 rounded-md bg-gradient-to-r from-amber-500 to-rose-600 hover:from-amber-400 hover:to-rose-500 text-white text-[9px] font-black whitespace-nowrap shadow-xs flex items-center gap-1">
+                                <span>⚠</span>
+                                <span>Report Delay</span>
+                            </button>
                         </div>
                     </div>
 
@@ -342,6 +357,13 @@
                             : 'bg-amber-200/80 text-amber-950'">
                         <span x-text="activeSchoolWeather?.advisory?.active ? '⚠️' : '🌧️'"></span>
                         <span x-text="activeSchoolWeather?.advisory?.title + (activeSchoolWeather?.advisory?.reasons?.length ? ' — ' + activeSchoolWeather.advisory.reasons.join(', ') : '')"></span>
+                    </div>
+
+                    <!-- Show latest reported delay on this stop if any -->
+                    <div x-show="stops[activeStopIndex]?.latest_delay" x-cloak
+                         class="px-2 py-1 rounded-md bg-amber-100 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-100 text-[10px] font-bold flex items-center justify-between gap-2">
+                        <span class="truncate"
+                              x-text="'🚧 Active Delay: ' + (stops[activeStopIndex]?.latest_delay?.category || '') + (stops[activeStopIndex]?.latest_delay?.notes ? ' — ' + stops[activeStopIndex].latest_delay.notes : '')"></span>
                     </div>
                 </div>
 
@@ -532,6 +554,97 @@
                 </form>
             </div>
         </div>
+
+        <!-- FAST MOBILE SHEET: REPORT WEATHER / FIELD DELAY (Offline-First IndexedDB Queue) -->
+        <div x-show="delaySheetOpen" x-cloak @keydown.escape.window="if (delaySheetOpen) delaySheetOpen = false"
+             class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-xs">
+            <div @click.away="delaySheetOpen = false"
+                 class="w-full max-w-md rounded-t-2xl sm:rounded-2xl shadow-2xl border overflow-hidden flex flex-col max-h-[88vh]"
+                 :class="isDark ? 'bg-slate-950 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'">
+                <!-- Sheet Header -->
+                <div class="px-4 py-3.5 bg-gradient-to-r from-amber-600 to-rose-600 text-white flex items-center justify-between">
+                    <div class="min-w-0">
+                        <div class="text-xs font-black uppercase tracking-wider flex items-center gap-1.5">
+                            <span>⚠️</span>
+                            <span>Report Weather / Field Delay</span>
+                        </div>
+                        <div class="text-[11px] text-amber-100 truncate mt-0.5"
+                             x-text="activeSchool.name + (activeSchool.school_id ? ' (ID: ' + activeSchool.school_id + ')' : '')"></div>
+                    </div>
+                    <button type="button" @click="delaySheetOpen = false" class="text-white/80 hover:text-white text-xl leading-none px-1">&times;</button>
+                </div>
+
+                <!-- Sheet Body -->
+                <form @submit.prevent="submitDelayReport()" class="p-4 space-y-3.5 overflow-y-auto text-xs">
+                    <!-- 1-Tap Category Pills -->
+                    <div class="space-y-2">
+                        <label class="block text-[10px] font-black uppercase tracking-wider opacity-75">
+                            1. Tap Delay Reason *
+                        </label>
+                        <div class="grid grid-cols-1 gap-2">
+                            <template x-for="cat in delayCategoryOptions" :key="cat.value">
+                                <button type="button" @click="delayForm.category = cat.value"
+                                        class="w-full px-3.5 py-2.5 rounded-xl border-2 text-left flex items-center justify-between gap-2 transition font-bold"
+                                        :class="delayForm.category === cat.value
+                                            ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-500 text-rose-900 dark:text-rose-100 shadow-xs'
+                                            : (isDark ? 'bg-slate-900 border-slate-800 text-slate-200 hover:border-slate-700' : 'bg-slate-50 border-slate-200 text-slate-800 hover:border-amber-300')">
+                                    <div class="flex items-center gap-2.5">
+                                        <span class="text-lg leading-none" x-text="cat.icon"></span>
+                                        <div>
+                                            <div class="text-xs font-black leading-tight" x-text="cat.shortLabel"></div>
+                                            <div class="text-[10px] opacity-70 font-medium" x-text="cat.hint"></div>
+                                        </div>
+                                    </div>
+                                    <span x-show="delayForm.category === cat.value" class="text-rose-600 dark:text-rose-400 font-black">✓</span>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Optional Short Note -->
+                    <div>
+                        <label class="block text-[10px] font-black uppercase tracking-wider opacity-75 mb-1">
+                            2. Short Field Note (Optional)
+                        </label>
+                        <textarea x-model="delayForm.notes" rows="2" maxlength="400"
+                                  placeholder="e.g. Barangay bridge knee-deep flood, rerouting via highway (+45 mins)..."
+                                  class="w-full px-3 py-2 rounded-xl border text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                  :class="isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'"></textarea>
+                    </div>
+
+                    <!-- Auto-Captured GPS Strip -->
+                    <div class="px-3 py-2 rounded-xl border text-[11px] flex items-center justify-between gap-2"
+                         :class="isDark ? 'bg-slate-900 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'">
+                        <div>
+                            <div class="text-[9px] font-black uppercase opacity-70">Auto-Captured GPS Coordinates</div>
+                            <div class="font-mono font-bold"
+                                 x-text="(delayForm.latitude !== null && delayForm.longitude !== null) ? (Number(delayForm.latitude).toFixed(5) + ', ' + Number(delayForm.longitude).toFixed(5) + ' (' + delayForm.gpsTag + ')') : 'Acquiring GPS...'"></div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase"
+                              :class="isOnline ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'"
+                              x-text="isOnline ? 'Live Alert' : 'Offline Queue'"></span>
+                    </div>
+
+                    <!-- Offline Info Note -->
+                    <div x-show="!isOnline" x-cloak
+                         class="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-100 text-[11px] font-semibold">
+                        Zero signal detected &mdash; this delay report will be saved in IndexedDB (<code class="font-mono">pendingDelays</code>) and sent automatically to Dispatch &amp; Regional Chat as soon as signal returns.
+                    </div>
+
+                    <div class="flex items-center gap-2 pt-1">
+                        <button type="button" @click="delaySheetOpen = false"
+                                class="px-4 py-2.5 rounded-xl border font-bold text-xs"
+                                :class="isDark ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-700'">
+                            Cancel
+                        </button>
+                        <button type="submit" :disabled="!delayForm.category || submittingDelay"
+                                class="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 disabled:opacity-40 text-white font-black text-xs shadow-sm transition">
+                            <span x-text="submittingDelay ? 'Reporting...' : (isOnline ? '⚠️ Send Delay Advisory Now' : '📥 Queue Delay Offline')"></span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </div>
 
     <script>
@@ -541,7 +654,7 @@
         // =====================================================================
         const GkeDriverStore = (() => {
             const DB_NAME = 'gke_driver_pwa_db';
-            const DB_VERSION = 1;
+            const DB_VERSION = 2;
             let dbPromise = null;
 
             function open() {
@@ -558,6 +671,9 @@
                         }
                         if (!idb.objectStoreNames.contains('kv_cache')) {
                             idb.createObjectStore('kv_cache', { keyPath: 'key' });
+                        }
+                        if (!idb.objectStoreNames.contains('pendingDelays')) {
+                            idb.createObjectStore('pendingDelays', { keyPath: 'delayQueueId' });
                         }
                     };
                     req.onsuccess = () => resolve(req.result);
@@ -608,6 +724,36 @@
                 async deleteQueueItem(queueId) {
                     if (!queueId) return;
                     await withStore('offline_queue', 'readwrite', store => store.delete(queueId));
+                },
+                async getPendingDelays() {
+                    try {
+                        const idb = await open();
+                        return await new Promise((resolve, reject) => {
+                            const tx = idb.transaction('pendingDelays', 'readonly');
+                            const req = tx.objectStore('pendingDelays').getAll();
+                            req.onsuccess = () => {
+                                const rows = req.result || [];
+                                rows.sort((a, b) => Number(a.queuedAt || 0) - Number(b.queuedAt || 0));
+                                resolve(rows);
+                            };
+                            req.onerror = () => reject(req.error);
+                        });
+                    } catch (_) {
+                        return [];
+                    }
+                },
+                async addPendingDelay(payload) {
+                    const item = {
+                        ...payload,
+                        delayQueueId: payload.delayQueueId || `delay_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+                        queuedAt: payload.queuedAt || Date.now()
+                    };
+                    await withStore('pendingDelays', 'readwrite', store => store.put(item));
+                    return item;
+                },
+                async deletePendingDelay(delayQueueId) {
+                    if (!delayQueueId) return;
+                    await withStore('pendingDelays', 'readwrite', store => store.delete(delayQueueId));
                 },
                 async putCache(key, value) {
                     try {
@@ -665,6 +811,23 @@
                 isOnline: navigator.onLine,
                 currentSection: 'A',
                 offlineQueue: [],
+                pendingDelays: [],
+                delaySheetOpen: false,
+                submittingDelay: false,
+                delayCategoryOptions: [
+                    { value: 'Typhoon / Heavy Rain', shortLabel: 'Typhoon / Heavy Rain', icon: '⛈️', hint: 'Severe storm, zero visibility, landslide risk' },
+                    { value: 'Flooded / Impassable Road', shortLabel: 'Flood / Road Block', icon: '🌊', hint: 'Flooded highway, washed-out bridge, road closure' },
+                    { value: 'Truck Mechanical Issue', shortLabel: 'Truck Breakdown', icon: '🔧', hint: 'Flat tire, engine trouble, hydraulic/brake fault' },
+                    { value: 'School / Signatory Delay', shortLabel: 'School Signing Delay', icon: '🏫', hint: 'School closed, custodian/principal unavailable' },
+                    { value: 'No Signal / Other', shortLabel: 'No Signal / Other', icon: '📡', hint: 'Other field hold or checkpoint delay' }
+                ],
+                delayForm: {
+                    category: 'Typhoon / Heavy Rain',
+                    notes: '',
+                    latitude: null,
+                    longitude: null,
+                    gpsTag: 'SCHOOL PIN'
+                },
                 syncing: false,
                 processingPhoto: false,
                 statusBanner: '',
@@ -728,6 +891,9 @@
 
                 get routeCacheKey() {
                     return `cached_route_${this.authUser?.id || 'default'}`;
+                },
+                get totalPendingSyncCount() {
+                    return (this.offlineQueue?.length || 0) + (this.pendingDelays?.length || 0);
                 },
                 get draftPhotosCacheKey() {
                     return `draft_stop_photos_${this.authUser?.id || 'default'}`;
@@ -833,11 +999,11 @@
                     await this.initOfflineStorage();
                     this.startGeolocation();
 
-                    // 2. Auto-sync queued deliveries & refresh map whenever device reconnects
+                    // 2. Auto-sync queued deliveries & pending delay reports whenever device reconnects
                     window.addEventListener('online', async () => {
                         this.isOnline = true;
-                        this.showBanner('Back online — syncing queued deliveries...', 'ok', 3500);
-                        if (this.offlineQueue.length > 0 && !this.syncing) {
+                        this.showBanner('Back online — syncing queued deliveries & delay reports...', 'ok', 3500);
+                        if (this.totalPendingSyncCount > 0 && !this.syncing) {
                             await this.syncNow(true);
                         }
                         await this.loadActiveRoute();
@@ -860,8 +1026,8 @@
                     await this.sendChatHeartbeat();
                     await this.loadDriverChatBootstrap();
 
-                    // Auto-sync any leftover queued deliveries if online at startup
-                    if (this.isOnline && this.offlineQueue.length > 0) {
+                    // Auto-sync any leftover queued deliveries or delay reports if online at startup
+                    if (this.isOnline && this.totalPendingSyncCount > 0) {
                         this.syncNow(true);
                     }
 
@@ -892,6 +1058,7 @@
                     } catch (_) {}
 
                     this.offlineQueue = await GkeDriverStore.getQueue();
+                    this.pendingDelays = await GkeDriverStore.getPendingDelays();
 
                     // Restore per-stop draft photos from IndexedDB
                     const savedDrafts = await GkeDriverStore.getCache(this.draftPhotosCacheKey);
@@ -1642,6 +1809,88 @@
                     }
                 },
 
+                openDelaySheet() {
+                    const coords = this.resolveCaptureCoords();
+                    this.delayForm = {
+                        category: 'Typhoon / Heavy Rain',
+                        notes: '',
+                        latitude: coords.lat,
+                        longitude: coords.lng,
+                        gpsTag: coords.tag
+                    };
+                    this.delaySheetOpen = true;
+                },
+
+                async enqueuePendingDelay(payload, customMsg = '') {
+                    try {
+                        await GkeDriverStore.addPendingDelay(payload);
+                        this.pendingDelays = await GkeDriverStore.getPendingDelays();
+                        this.showBanner(
+                            customMsg || `Delay report queued offline in IndexedDB (${this.pendingDelays.length} pending). Auto-sends on reconnect.`,
+                            'warn',
+                            5000
+                        );
+                    } catch (err) {
+                        this.showBanner('Unable to queue delay offline: ' + (err?.message || 'Storage error'), 'error', 5000);
+                    }
+                },
+
+                async submitDelayReport() {
+                    if (!this.delayForm.category || this.submittingDelay) return;
+                    const coords = this.resolveCaptureCoords();
+                    const payload = {
+                        school_id: this.activeSchool.school_id || '',
+                        school_db_id: this.activeSchool.id || null,
+                        category: this.delayForm.category,
+                        notes: String(this.delayForm.notes || '').trim(),
+                        latitude: this.delayForm.latitude ?? coords.lat,
+                        longitude: this.delayForm.longitude ?? coords.lng,
+                        reported_at: new Date().toISOString()
+                    };
+
+                    // Immediately reflect delay locally on active stop card
+                    if (this.stops[this.activeStopIndex]) {
+                        const st = this.stops[this.activeStopIndex];
+                        if (this.normalizeStatus(st.stop_status || st.delivery_status) !== 'Done') {
+                            st.stop_status = 'Delayed';
+                        }
+                        st.latest_delay = {
+                            category: payload.category,
+                            notes: payload.notes,
+                            reported_at: payload.reported_at
+                        };
+                        this.drawRouteMap();
+                        await this.persistOfflineRouteCache();
+                    }
+
+                    this.delaySheetOpen = false;
+
+                    if (!this.isOnline) {
+                        await this.enqueuePendingDelay(payload);
+                        return;
+                    }
+
+                    this.submittingDelay = true;
+                    try {
+                        const res = await fetch('/api/v1/driver/delay-report', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        if (res.ok) {
+                            const data = await res.json();
+                            const chNote = data.chat_channel_name ? ` Alert posted to ${data.chat_channel_name}.` : '';
+                            this.showBanner(`Delay reported (${payload.category}).${chNote}`, 'warn', 5500);
+                        } else {
+                            await this.enqueuePendingDelay(payload, 'Server busy — delay report saved to IndexedDB pendingDelays queue.');
+                        }
+                    } catch (_) {
+                        await this.enqueuePendingDelay(payload, 'Connection dropped — delay report saved to IndexedDB pendingDelays queue.');
+                    } finally {
+                        this.submittingDelay = false;
+                    }
+                },
+
                 async syncNow(isAuto = false) {
                     if (!this.isOnline) {
                         if (!isAuto) this.showBanner('Device is OFFLINE. Will auto-sync when connection returns.', 'warn', 4000);
@@ -1649,7 +1898,9 @@
                     }
                     if (this.syncing) return;
                     this.syncing = true;
-                    let syncedCount = 0;
+                    let syncedDeliveries = 0;
+                    let syncedDelays = 0;
+
                     const items = await GkeDriverStore.getQueue();
                     for (const item of items) {
                         try {
@@ -1660,18 +1911,40 @@
                             });
                             if (res.ok) {
                                 await GkeDriverStore.deleteQueueItem(item.queueId);
-                                syncedCount++;
+                                syncedDeliveries++;
                             }
                         } catch (_) {}
                     }
+
+                    const delayItems = await GkeDriverStore.getPendingDelays();
+                    for (const dItem of delayItems) {
+                        try {
+                            const res = await fetch('/api/v1/driver/delay-report', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(dItem)
+                            });
+                            if (res.ok) {
+                                await GkeDriverStore.deletePendingDelay(dItem.delayQueueId);
+                                syncedDelays++;
+                            }
+                        } catch (_) {}
+                    }
+
                     this.offlineQueue = await GkeDriverStore.getQueue();
+                    this.pendingDelays = await GkeDriverStore.getPendingDelays();
                     this.syncing = false;
-                    if (this.offlineQueue.length === 0 && syncedCount > 0) {
-                        this.showBanner(`Auto-synced ${syncedCount} queued delivery(s) to GKE Server!`, 'ok', 4500);
+
+                    const totalSynced = syncedDeliveries + syncedDelays;
+                    if (this.totalPendingSyncCount === 0 && totalSynced > 0) {
+                        const parts = [];
+                        if (syncedDeliveries > 0) parts.push(`${syncedDeliveries} delivery(s)`);
+                        if (syncedDelays > 0) parts.push(`${syncedDelays} delay report(s)`);
+                        this.showBanner(`Auto-synced ${parts.join(' & ')} to GKE Server!`, 'ok', 4500);
                     } else if (!isAuto) {
                         this.showBanner(
-                            this.offlineQueue.length === 0 ? 'All queued deliveries are synced!' : `${this.offlineQueue.length} delivery(s) still waiting to sync.`,
-                            this.offlineQueue.length === 0 ? 'ok' : 'warn',
+                            this.totalPendingSyncCount === 0 ? 'All queued deliveries & delay reports are synced!' : `${this.totalPendingSyncCount} item(s) still waiting to sync.`,
+                            this.totalPendingSyncCount === 0 ? 'ok' : 'warn',
                             4500
                         );
                     }

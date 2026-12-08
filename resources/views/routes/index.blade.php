@@ -180,6 +180,15 @@
                                                   x-text="'⚠ ' + (getStopWeather(stop).advisory?.title || 'Storm Warning')"></span>
                                         </div>
                                     </template>
+                                    <!-- Reported Field / Weather Delay Badge -->
+                                    <template x-if="stop.latest_delay">
+                                        <div class="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                                            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 font-black text-[9px]"
+                                                  x-text="(stop.latest_delay.icon || '⚠️') + ' Delay: ' + stop.latest_delay.category"></span>
+                                            <span x-show="stop.latest_delay.notes" class="text-[10px] text-rose-700 font-semibold truncate max-w-[180px]"
+                                                  x-text="stop.latest_delay.notes"></span>
+                                        </div>
+                                    </template>
                                 </div>
                             </div>
 

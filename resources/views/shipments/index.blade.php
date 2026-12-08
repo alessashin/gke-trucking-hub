@@ -137,6 +137,16 @@
                                 <span class="px-2 py-0.5 text-[10px] font-bold rounded-full text-white"
                                       :style="'background:' + statusHex(s.status)"
                                       x-text="'● ' + s.status"></span>
+                                <template x-if="s.latest_delay">
+                                    <div class="mt-1.5 max-w-[210px]">
+                                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 font-black text-[9px]"
+                                              :title="(s.latest_delay.notes || '') + ' (' + (s.latest_delay.reported_at || '').slice(0, 16).replace('T', ' ') + ')'"
+                                              x-text="(s.latest_delay.icon || '⚠️') + ' ' + s.latest_delay.category"></span>
+                                        <div x-show="s.latest_delay.notes"
+                                             class="text-[10px] text-rose-700 font-semibold truncate mt-0.5"
+                                             x-text="s.latest_delay.notes"></div>
+                                    </div>
+                                </template>
                             </td>
                             <td class="py-3 px-4 text-right whitespace-nowrap space-x-1">
                                 <a x-show="s.driver_id" :href="'/drivers/' + s.driver_id + '/shipments'"

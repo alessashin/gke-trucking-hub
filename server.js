@@ -55,6 +55,36 @@ const WEATHER_CACHE_TTL_MS = 30 * 60 * 1000;
 const WEATHER_CACHE_MAX_ENTRIES = 1000;
 const weatherCache = new Map();
 
+const FIELD_DELAY_CATEGORIES = [
+    'Typhoon / Heavy Rain',
+    'Flooded / Impassable Road',
+    'Truck Mechanical Issue',
+    'School / Signatory Delay',
+    'No Signal / Other'
+];
+
+function normalizeDelayCategory(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const exact = FIELD_DELAY_CATEGORIES.find(c => c.toLowerCase() === s.toLowerCase());
+    if (exact) return exact;
+    const low = s.toLowerCase();
+    if (low.includes('typhoon') || low.includes('rain') || low.includes('storm') || low.includes('weather')) return 'Typhoon / Heavy Rain';
+    if (low.includes('flood') || low.includes('road') || low.includes('impassable') || low.includes('landslide') || low.includes('bridge')) return 'Flooded / Impassable Road';
+    if (low.includes('truck') || low.includes('mechanic') || low.includes('breakdown') || low.includes('tire') || low.includes('engine')) return 'Truck Mechanical Issue';
+    if (low.includes('school') || low.includes('signator') || low.includes('custodian') || low.includes('closed')) return 'School / Signatory Delay';
+    if (low.includes('signal') || low.includes('other')) return 'No Signal / Other';
+    return '';
+}
+
+function getDelayCategoryIcon(category) {
+    if (category === 'Typhoon / Heavy Rain') return '⛈️';
+    if (category === 'Flooded / Impassable Road') return '🌊';
+    if (category === 'Truck Mechanical Issue') return '🔧';
+    if (category === 'School / Signatory Delay') return '🏫';
+    return '⚠️';
+}
+
 function mapWmoWeatherCode(code) {
     const c = Number(code);
     if (c === 0) return { label: 'Clear Sky', shortLabel: 'Clear', icon: '☀️', category: 'clear', severity: 0 };
@@ -1799,6 +1829,28 @@ async function handleRequest(req, res) {
 
             const actTotal = Number(lotRow?.total || 0);
             const actDone = Number(lotRow?.done || 0);
+
+            // Recent Field / Weather Delay Advisories for Dispatch Monitoring Dashboard
+            const delayConds = ['fd.project_id = ?'];
+            const delayParams = [activeProjectId];
+            if (reqReg && reqReg !== 'All Regions' && reqReg !== 'NATIONWIDE') {
+                delayConds.push('COALESCE(s.region, sh.region, u.assigned_region) = ?');
+                delayParams.push(reqReg);
+            }
+            const activeDelays = await db.query(
+                `SELECT fd.*, s.school_id as school_dep_id, s.school_name, s.region as school_region, s.division, s.municipality,
+                        u.name as driver_name, u.truck_plate,
+                        sh.tracking_number, sh.region as shipment_region
+                 FROM field_delays fd
+                 LEFT JOIN schools s ON s.id = fd.school_id
+                 LEFT JOIN users u ON u.id = fd.driver_id
+                 LEFT JOIN shipments sh ON sh.id = fd.shipment_id
+                 WHERE ${delayConds.join(' AND ')}
+                 ORDER BY fd.reported_at DESC, fd.id DESC
+                 LIMIT 20`,
+                delayParams
+            );
+
             return sendJson(res, {
                 project: activeProject,
                 regions: projectRegions,
@@ -1808,8 +1860,15 @@ async function handleRequest(req, res) {
                     regionCount: projectRegions.length,
                     podPhotoCount: Number(podCnt?.c || 0),
                     checklistCount: Number(chkCnt?.c || 0),
+                    activeDelayCount: activeDelays.length,
                     latestCollageTarget
                 },
+                activeDelays: activeDelays.map(d => ({
+                    ...d,
+                    school_code: d.school_code || d.school_dep_id || '',
+                    region: d.school_region || d.shipment_region || '',
+                    icon: getDelayCategoryIcon(d.category)
+                })),
                 activeTotals: {
                     total: actTotal,
                     done: actDone,
@@ -1910,8 +1969,9 @@ async function handleRequest(req, res) {
                 [...params, limit, offset]
             );
 
-            // Attach POD photo counts & latest delivery id for the current page cleanly
+            // Attach POD photo counts, latest delivery id & latest field delay for the current page cleanly
             const photoMap = new Map();
+            const schoolDelayMap = new Map();
             if (rawSchools.length > 0) {
                 const ids = rawSchools.map(s => s.id);
                 const placeholders = ids.map(() => '?').join(',');
@@ -1931,10 +1991,28 @@ async function handleRequest(req, res) {
                 for (const r of pRows) {
                     photoMap.set(Number(r.school_id), r);
                 }
+
+                const dRows = await db.query(
+                    `SELECT fd.*, u.name as driver_name, u.truck_plate
+                     FROM field_delays fd
+                     LEFT JOIN users u ON u.id = fd.driver_id
+                     WHERE fd.project_id = ? AND fd.school_id IN (${placeholders})
+                     ORDER BY fd.reported_at DESC, fd.id DESC`,
+                    [activeProjectId, ...ids]
+                );
+                for (const dr of dRows) {
+                    const sid = Number(dr.school_id);
+                    if (!schoolDelayMap.has(sid)) {
+                        schoolDelayMap.set(sid, { latest: { ...dr, icon: getDelayCategoryIcon(dr.category) }, count: 1 });
+                    } else {
+                        schoolDelayMap.get(sid).count += 1;
+                    }
+                }
             }
 
             const schools = rawSchools.map(s => {
                 const pm = photoMap.get(Number(s.id));
+                const dm = schoolDelayMap.get(Number(s.id));
                 const enriched = enrichSchoolDynamicLots(s);
                 return {
                     ...enriched,
@@ -1947,7 +2025,9 @@ async function handleRequest(req, res) {
                     id_photos_count: pm ? Number(pm.id_cnt || 0) : 0,
                     approved_photos_count: pm ? Number(pm.app_cnt || 0) : 0,
                     rejected_photos_count: pm ? Number(pm.rej_cnt || 0) : 0,
-                    pending_photos_count: pm ? Number(pm.pend_cnt || 0) : 0
+                    pending_photos_count: pm ? Number(pm.pend_cnt || 0) : 0,
+                    latest_delay: dm ? dm.latest : null,
+                    delay_count: dm ? dm.count : 0
                 };
             });
 
@@ -2339,9 +2419,33 @@ async function handleRequest(req, res) {
                 || await db.get("SELECT name, email, phone, assigned_region FROM users WHERE role = 'Region Coordinator' LIMIT 1")
                 || await db.get("SELECT name, email, phone, assigned_region FROM users WHERE role = 'Super Admin' LIMIT 1");
 
+            const stopDelayMap = new Map();
+            if (stops.length > 0) {
+                const stopIds = stops.map(s => Number(s.school_db_id || s.id)).filter(Boolean);
+                if (stopIds.length > 0) {
+                    const ph = stopIds.map(() => '?').join(',');
+                    const dRows = await db.query(
+                        `SELECT fd.*, u.name as driver_name FROM field_delays fd
+                         LEFT JOIN users u ON u.id = fd.driver_id
+                         WHERE fd.school_id IN (${ph})
+                         ORDER BY fd.reported_at DESC, fd.id DESC`,
+                        stopIds
+                    );
+                    for (const dr of dRows) {
+                        const sid = Number(dr.school_id);
+                        if (!stopDelayMap.has(sid)) {
+                            stopDelayMap.set(sid, { ...dr, icon: getDelayCategoryIcon(dr.category) });
+                        }
+                    }
+                }
+            }
+
             return sendJson(res, {
                 route,
-                stops: stops.map(enrichSchoolDynamicLots),
+                stops: stops.map(s => ({
+                    ...enrichSchoolDynamicLots(s),
+                    latest_delay: stopDelayMap.get(Number(s.school_db_id || s.id)) || null
+                })),
                 project: activeProject,
                 coordinator: coord || { name: 'GKE Dispatch HQ', phone: '', assigned_region: routeReg || 'All Regions' }
             });
@@ -2629,7 +2733,36 @@ async function handleRequest(req, res) {
                      ORDER BY sh.id DESC`,
                     [drvId, drv.name]
                 );
-            return sendJson(res, { driver: drv, route, stops: stops.map(enrichSchoolDynamicLots), shipments, project: activeProject });
+            const stopDelayMap = new Map();
+            if (stops.length > 0) {
+                const stopIds = stops.map(s => Number(s.school_db_id || s.id)).filter(Boolean);
+                if (stopIds.length > 0) {
+                    const ph = stopIds.map(() => '?').join(',');
+                    const dRows = await db.query(
+                        `SELECT fd.*, u.name as driver_name FROM field_delays fd
+                         LEFT JOIN users u ON u.id = fd.driver_id
+                         WHERE fd.school_id IN (${ph})
+                         ORDER BY fd.reported_at DESC, fd.id DESC`,
+                        stopIds
+                    );
+                    for (const dr of dRows) {
+                        const sid = Number(dr.school_id);
+                        if (!stopDelayMap.has(sid)) {
+                            stopDelayMap.set(sid, { ...dr, icon: getDelayCategoryIcon(dr.category) });
+                        }
+                    }
+                }
+            }
+            return sendJson(res, {
+                driver: drv,
+                route,
+                stops: stops.map(s => ({
+                    ...enrichSchoolDynamicLots(s),
+                    latest_delay: stopDelayMap.get(Number(s.school_db_id || s.id)) || null
+                })),
+                shipments,
+                project: activeProject
+            });
         }
 
         const drvAssignMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/assign-schools$/);
@@ -2728,10 +2861,28 @@ async function handleRequest(req, res) {
             const shipments = [];
             for (const s of rows) {
                 const cnt = await db.get('SELECT COUNT(*) as c, SUM(total_cartons) as ctns FROM deliveries WHERE shipment_id = ?', [s.id]);
+                const delayRows = await db.query(
+                    `SELECT fd.*, sc.school_id as school_dep_id, sc.school_name, u.name as driver_name
+                     FROM field_delays fd
+                     LEFT JOIN schools sc ON sc.id = fd.school_id
+                     LEFT JOIN users u ON u.id = fd.driver_id
+                     WHERE fd.project_id = ? AND (fd.shipment_id = ? OR (fd.shipment_id IS NULL AND fd.driver_id = ?))
+                     ORDER BY fd.reported_at DESC, fd.id DESC`,
+                    [activeProjectId, s.id, Number(s.driver_id || 0)]
+                );
+                const latestDelay = delayRows[0]
+                    ? {
+                        ...delayRows[0],
+                        school_code: delayRows[0].school_code || delayRows[0].school_dep_id || '',
+                        icon: getDelayCategoryIcon(delayRows[0].category)
+                    }
+                    : null;
                 shipments.push({
                     ...s,
                     school_count: Number(cnt?.c || 0),
-                    total_cartons: Number(cnt?.ctns || s.total_cartons || 0)
+                    total_cartons: Number(cnt?.ctns || s.total_cartons || 0),
+                    latest_delay: latestDelay,
+                    delay_count: delayRows.length
                 });
             }
             return sendJson(res, { shipments, project: activeProject });
@@ -2940,6 +3091,275 @@ async function handleRequest(req, res) {
                 photos_saved: { delivery: deliverySaved, signatory_id: idSaved, storage: 'database_base64' },
                 receiver: { name: recName, position: recPos, contact: recPhone, date_received: dateReceived }
             });
+        }
+
+        // 8B. Report Weather / Field Delay (Accessible to Drivers & Admins; updates operational notes & alerts regional chat)
+        if (pathname === '/api/v1/driver/delay-report' && method === 'POST') {
+            try {
+                const body = await readJsonBody(req);
+                const category = normalizeDelayCategory(body.category);
+                if (!category) {
+                    return sendJson(res, {
+                        error: `Valid delay category is required (${FIELD_DELAY_CATEGORIES.join(', ')}).`
+                    }, 400);
+                }
+
+                // Resolve target school (supports school_db_id, numeric DB id, or 6-digit DepEd school_id)
+                let school = null;
+                if (body.school_db_id) {
+                    school = await db.get('SELECT * FROM schools WHERE id = ?', [Number(body.school_db_id)]);
+                }
+                if (!school && body.school_id !== undefined && body.school_id !== null && String(body.school_id).trim() !== '') {
+                    const rawSid = String(body.school_id).trim();
+                    school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, rawSid]);
+                    if (!school && /^\d+$/.test(rawSid)) {
+                        school = await db.get('SELECT * FROM schools WHERE id = ?', [Number(rawSid)]);
+                    }
+                    if (!school) {
+                        school = await db.get('SELECT * FROM schools WHERE school_id = ? ORDER BY id ASC LIMIT 1', [rawSid]);
+                    }
+                }
+
+                const schoolProjectId = Number(school?.project_id || activeProjectId || 1);
+                if (!userCanAccessProject(authUser, schoolProjectId)) {
+                    return sendJson(res, { error: 'Access denied for this contract workspace.' }, 403);
+                }
+
+                const driverId = isDriverRole(authUser.role)
+                    ? Number(authUser.id)
+                    : Number(body.driver_id || authUser.id);
+                const reporterUser = driverId === Number(authUser.id)
+                    ? authUser
+                    : (await db.get('SELECT id, name, role, assigned_region, truck_plate FROM users WHERE id = ?', [driverId])) || authUser;
+
+                // Resolve active shipment (explicit shipment_id or latest shipment for driver in this project)
+                let shipment = null;
+                if (body.shipment_id) {
+                    shipment = await db.get('SELECT * FROM shipments WHERE id = ? AND project_id = ?', [Number(body.shipment_id), schoolProjectId]);
+                }
+                if (!shipment) {
+                    shipment = await db.get(
+                        `SELECT * FROM shipments
+                         WHERE project_id = ? AND (driver_id = ? OR LOWER(driver_name) = LOWER(?))
+                         ORDER BY id DESC LIMIT 1`,
+                        [schoolProjectId, driverId, reporterUser.name || '']
+                    );
+                }
+
+                const notes = String(body.notes ?? '').trim().slice(0, 600);
+                const latNum = body.latitude !== undefined && body.latitude !== null && String(body.latitude).trim() !== ''
+                    ? Number(body.latitude)
+                    : (school ? Number(school.latitude) : null);
+                const lngNum = body.longitude !== undefined && body.longitude !== null && String(body.longitude).trim() !== ''
+                    ? Number(body.longitude)
+                    : (school ? Number(school.longitude) : null);
+                const latitude = Number.isFinite(latNum) && latNum >= -90 && latNum <= 90 ? Number(latNum.toFixed(6)) : null;
+                const longitude = Number.isFinite(lngNum) && lngNum >= -180 && lngNum <= 180 ? Number(lngNum.toFixed(6)) : null;
+
+                const reportedAt = body.reported_at && Number.isFinite(Date.parse(String(body.reported_at)))
+                    ? new Date(String(body.reported_at)).toISOString()
+                    : new Date().toISOString();
+
+                const ins = await db.run(
+                    `INSERT INTO field_delays (
+                        project_id, school_id, school_code, shipment_id, driver_id,
+                        category, notes, latitude, longitude, reported_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        schoolProjectId,
+                        school ? Number(school.id) : null,
+                        school ? String(school.school_id || '') : String(body.school_code || body.school_id || '').trim(),
+                        shipment ? Number(shipment.id) : null,
+                        driverId,
+                        category,
+                        notes,
+                        latitude,
+                        longitude,
+                        reportedAt
+                    ]
+                );
+
+                // 1. Update school operational note & active route stop status if applicable
+                if (school) {
+                    const shortStamp = reportedAt.slice(0, 16).replace('T', ' ');
+                    const delayTag = `[DELAY: ${category}${notes ? ' — ' + notes : ''} (${shortStamp})]`;
+                    const existingRemarks = String(school.remarks || '').trim();
+                    const nextRemarks = existingRemarks
+                        ? `${delayTag} | ${existingRemarks}`.slice(0, 1000)
+                        : delayTag;
+                    await db.run(
+                        'UPDATE schools SET remarks = ? WHERE id = ? AND project_id = ?',
+                        [nextRemarks, school.id, schoolProjectId]
+                    );
+                    await db.run(
+                        `UPDATE route_stops SET status = 'Delayed'
+                         WHERE school_id = ? AND COALESCE(status, '') NOT IN ('Done', 'Delivered', 'Completed')`,
+                        [school.id]
+                    );
+                }
+
+                // 2. Flag active shipment status as Delayed if still in progress
+                if (shipment && !['Completed', 'Delivered'].includes(String(shipment.status || ''))) {
+                    await db.run("UPDATE shipments SET status = 'Delayed' WHERE id = ?", [shipment.id]);
+                }
+
+                // 3. Automatically post formatted advisory alert message into matching regional chat channel
+                const targetRegion = String(school?.region || shipment?.region || reporterUser.assigned_region || '').trim();
+                await db.ensureProjectChatChannels(schoolProjectId);
+                let targetChannel = null;
+                if (targetRegion && targetRegion !== 'All Regions') {
+                    targetChannel = await db.get(
+                        `SELECT * FROM chat_channels
+                         WHERE project_id = ? AND type = 'region_gc' AND LOWER(region) = LOWER(?)
+                         LIMIT 1`,
+                        [schoolProjectId, targetRegion]
+                    );
+                }
+                if (!targetChannel) {
+                    targetChannel = await db.get(
+                        `SELECT * FROM chat_channels
+                         WHERE project_id = ? AND type = 'all_coordinators'
+                         LIMIT 1`,
+                        [schoolProjectId]
+                    );
+                }
+
+                let chatMessageId = null;
+                if (targetChannel) {
+                    const icon = getDelayCategoryIcon(category);
+                    const schoolLine = school
+                        ? `School: ${school.school_name} (ID: ${school.school_id}) • ${school.municipality || ''}${school.region ? ', ' + school.region : ''}`
+                        : (shipment ? `Shipment: ${shipment.tracking_number} (${shipment.region || targetRegion || 'Active Route'})` : 'Active Field Route');
+                    const gpsLine = (latitude !== null && longitude !== null)
+                        ? `GPS: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
+                        : '';
+                    const alertLines = [
+                        `${icon} FIELD DELAY ADVISORY — [${category}]`,
+                        schoolLine,
+                        `Driver: ${reporterUser.name || authUser.name}${reporterUser.truck_plate ? ' (' + reporterUser.truck_plate + ')' : ''}`,
+                        gpsLine,
+                        notes ? `Notes: ${notes}` : '',
+                        `Reported: ${reportedAt.slice(0, 16).replace('T', ' ')} UTC`
+                    ].filter(Boolean);
+                    const alertText = alertLines.join('\n');
+
+                    const msgIns = await db.run(
+                        `INSERT INTO chat_messages (channel_id, sender_id, recipient_id, message, attachment_url, is_read, created_at)
+                         VALUES (?, ?, NULL, ?, '', 0, ?)`,
+                        [targetChannel.id, authUser.id, alertText, reportedAt]
+                    );
+                    chatMessageId = Number(msgIns.lastInsertRowid || 0);
+
+                    const enrichedMsg = {
+                        id: chatMessageId,
+                        channel_id: Number(targetChannel.id),
+                        sender_id: authUser.id,
+                        recipient_id: null,
+                        message: alertText,
+                        attachment_url: '',
+                        is_read: 0,
+                        created_at: reportedAt,
+                        sender_name: authUser.name,
+                        sender_role: authUser.role,
+                        sender_region: authUser.assigned_region,
+                        sender_truck_plate: authUser.truck_plate,
+                        role_badge: formatUserRoleBadge(authUser)
+                    };
+
+                    broadcastChatEvent('message', {
+                        channel_id: Number(targetChannel.id),
+                        channel_type: targetChannel.type,
+                        project_id: Number(targetChannel.project_id),
+                        participant_ids: [],
+                        message: enrichedMsg
+                    });
+                }
+
+                const savedDelay = await db.get('SELECT * FROM field_delays WHERE id = ?', [ins.lastInsertRowid]);
+                return sendJson(res, {
+                    ok: true,
+                    delay: {
+                        ...savedDelay,
+                        icon: getDelayCategoryIcon(category),
+                        school_name: school?.school_name || '',
+                        region: targetRegion,
+                        driver_name: reporterUser.name || authUser.name
+                    },
+                    chat_channel_id: targetChannel ? Number(targetChannel.id) : null,
+                    chat_channel_name: targetChannel?.name || null,
+                    chat_message_id: chatMessageId
+                }, 201);
+            } catch (err) {
+                return sendJson(res, { error: err?.message || 'Failed to record field delay report.' }, 400);
+            }
+        }
+
+        // 8C. List & Manage Field Delay Reports (Scoped to Active Project + Region Coordinator Lock)
+        if (pathname === '/api/v1/field-delays' && method === 'GET') {
+            const schoolParam = (url.searchParams.get('school_id') || '').trim();
+            const shipmentParam = (url.searchParams.get('shipment_id') || '').trim();
+            const rawReg = url.searchParams.get('region') || 'All Regions';
+            const effectiveReg = getEffectiveRegion(rawReg);
+            const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 30)));
+
+            const conds = ['fd.project_id = ?'];
+            const params = [activeProjectId];
+
+            if (effectiveReg && effectiveReg !== 'All Regions' && effectiveReg !== 'NATIONWIDE') {
+                conds.push('COALESCE(s.region, sh.region, u.assigned_region) = ?');
+                params.push(effectiveReg);
+            }
+            if (schoolParam) {
+                if (/^\d+$/.test(schoolParam)) {
+                    conds.push('(fd.school_id = ? OR fd.school_code = ? OR s.school_id = ?)');
+                    params.push(Number(schoolParam), schoolParam, schoolParam);
+                } else {
+                    conds.push('(fd.school_code = ? OR s.school_id = ?)');
+                    params.push(schoolParam, schoolParam);
+                }
+            }
+            if (shipmentParam && /^\d+$/.test(shipmentParam)) {
+                conds.push('fd.shipment_id = ?');
+                params.push(Number(shipmentParam));
+            }
+
+            const rows = await db.query(
+                `SELECT fd.*, s.school_id as school_dep_id, s.school_name, s.region as school_region, s.division, s.municipality,
+                        u.name as driver_name, u.truck_plate,
+                        sh.tracking_number, sh.region as shipment_region
+                 FROM field_delays fd
+                 LEFT JOIN schools s ON s.id = fd.school_id
+                 LEFT JOIN users u ON u.id = fd.driver_id
+                 LEFT JOIN shipments sh ON sh.id = fd.shipment_id
+                 WHERE ${conds.join(' AND ')}
+                 ORDER BY fd.reported_at DESC, fd.id DESC
+                 LIMIT ?`,
+                [...params, limit]
+            );
+
+            return sendJson(res, {
+                delays: rows.map(d => ({
+                    ...d,
+                    school_code: d.school_code || d.school_dep_id || '',
+                    region: d.school_region || d.shipment_region || '',
+                    icon: getDelayCategoryIcon(d.category)
+                })),
+                project: activeProject
+            });
+        }
+
+        const delDelayMatch = pathname.match(/^\/api\/v1\/field-delays\/(\d+)$/);
+        if (delDelayMatch && method === 'DELETE') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to delete delay reports.' }, 403);
+            }
+            const delayId = Number(delDelayMatch[1]);
+            const existing = await db.get('SELECT * FROM field_delays WHERE id = ? AND project_id = ?', [delayId, activeProjectId]);
+            if (!existing) {
+                return sendJson(res, { error: 'Delay report not found in active project.' }, 404);
+            }
+            await db.run('DELETE FROM field_delays WHERE id = ? AND project_id = ?', [delayId, activeProjectId]);
+            return sendJson(res, { ok: true, deleted_id: delayId });
         }
 
         // 9. POD Audit Desk Data (Scoped to Active Project)

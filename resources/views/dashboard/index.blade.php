@@ -159,6 +159,39 @@
         </div>
     </div>
 
+    <!-- 3B. ACTIVE WEATHER / FIELD DELAY ADVISORIES PANEL -->
+    <div x-show="activeDelays.length > 0" x-cloak
+         class="bg-white rounded-xl border border-rose-200 shadow-xs overflow-hidden">
+        <div class="px-5 py-3 bg-gradient-to-r from-amber-50 via-rose-50 to-white border-b border-rose-200 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase">⚠ Live Advisories</span>
+                <h3 class="text-xs font-black text-rose-950 uppercase tracking-wider">
+                    Reported Weather &amp; Field Delays (<span x-text="activeDelays.length"></span>)
+                </h3>
+            </div>
+            <a href="/shipments" class="text-[11px] font-bold text-royal-700 hover:underline">Open Dispatch Monitoring &rarr;</a>
+        </div>
+        <div class="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+            <template x-for="dl in activeDelays" :key="dl.id">
+                <div class="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-rose-50/30 transition">
+                    <div class="min-w-0 space-y-0.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-2 py-0.5 rounded-md bg-rose-100 border border-rose-300 text-rose-900 font-black text-[10px]"
+                                  x-text="(dl.icon || '⚠️') + ' ' + dl.category"></span>
+                            <span x-show="dl.region" class="px-1.5 py-0.5 rounded bg-royal-50 text-royal-800 font-bold text-[10px]" x-text="dl.region"></span>
+                            <span class="font-bold text-slate-900" x-text="dl.school_name ? (dl.school_name + (dl.school_code ? ' (' + dl.school_code + ')' : '')) : (dl.tracking_number || 'Active Field Route')"></span>
+                        </div>
+                        <p x-show="dl.notes" class="text-[11px] text-slate-600" x-text="dl.notes"></p>
+                    </div>
+                    <div class="flex items-center gap-3 text-[11px] text-slate-500 flex-shrink-0">
+                        <span class="font-semibold text-slate-700" x-text="(dl.driver_name || 'Driver') + (dl.truck_plate ? ' • ' + dl.truck_plate : '')"></span>
+                        <span class="font-mono text-[10px]" x-text="(dl.reported_at || '').slice(0, 16).replace('T', ' ')"></span>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+
     <!-- 4. DYNAMIC REGIONAL COMPLETION CARDS -->
     <div x-show="regionalCards.length > 0">
         <div class="flex items-center justify-between mb-3">
@@ -413,6 +446,7 @@ function dashboardAnalytics() {
         regionalCards: [],
         divisions: [],
         dynamicLots: [],
+        activeDelays: [],
         lots: {
             lot2: { cartons: 0, cbm: 0, gross_wt: 0 },
             lot9: { cartons: 0, cbm: 0, gross_wt: 0 },
@@ -493,6 +527,7 @@ function dashboardAnalytics() {
             this.regionalCards = data.regionalCards || [];
             this.divisions = data.divisions || [];
             this.dynamicLots = data.dynamicLots || [];
+            this.activeDelays = data.activeDelays || [];
             this.lots = data.lots || this.lots;
             this.activeTotals = data.activeTotals || this.activeTotals;
             this.loaded = true;

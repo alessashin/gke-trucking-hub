@@ -138,9 +138,13 @@
                     <template x-for="s in schools" :key="s.id">
                         <tr class="hover:bg-blue-50/30 transition align-top">
                             <td class="py-3 px-3.5">
-                                <div class="flex items-center gap-1.5">
+                                <div class="flex flex-wrap items-center gap-1.5">
                                     <span class="px-1.5 py-0.5 bg-royal-100 text-royal-800 rounded font-mono font-bold text-[10px]" x-text="s.school_id"></span>
                                     <span x-show="s.pin_verified" class="text-[9px] text-emerald-700 font-bold" title="GPS Pin Verified">✓ GPS</span>
+                                    <span x-show="s.latest_delay" x-cloak
+                                          class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 font-black text-[9px]"
+                                          :title="(s.latest_delay?.notes || '') + ' (' + (s.latest_delay?.reported_at || '').slice(0, 16).replace('T', ' ') + ')'"
+                                          x-text="(s.latest_delay?.icon || '⚠️') + ' ' + (s.latest_delay?.category || 'Delayed')"></span>
                                 </div>
                                 <button type="button" @click="openInspectModal(s)"
                                         class="text-left font-bold text-slate-900 hover:text-royal-700 hover:underline mt-1 leading-snug block"
@@ -636,6 +640,37 @@
                     </div>
                 </div>
 
+                <!-- Reported Weather / Field Delays for this School -->
+                <div x-show="inspectDelays.length > 0" x-cloak
+                     class="rounded-xl border border-amber-300 bg-amber-50/70 p-3.5 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <div class="text-[11px] font-black uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
+                            <span>⚠️</span>
+                            <span>Reported Weather / Field Delays (<span x-text="inspectDelays.length"></span>)</span>
+                        </div>
+                    </div>
+                    <div class="space-y-1.5">
+                        <template x-for="dl in inspectDelays" :key="dl.id">
+                            <div class="p-2.5 rounded-lg bg-white border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                                <div class="min-w-0">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 font-black text-[10px]"
+                                              x-text="(dl.icon || '⚠️') + ' ' + dl.category"></span>
+                                        <span class="text-[11px] font-bold text-slate-700"
+                                              x-text="(dl.driver_name || 'Field Driver') + (dl.truck_plate ? ' • ' + dl.truck_plate : '')"></span>
+                                    </div>
+                                    <p x-show="dl.notes" class="text-[11px] text-slate-600 mt-0.5" x-text="dl.notes"></p>
+                                </div>
+                                <div class="text-[10px] font-mono text-slate-500 flex-shrink-0 sm:text-right">
+                                    <div x-text="(dl.reported_at || '').slice(0, 16).replace('T', ' ')"></div>
+                                    <div x-show="dl.latitude !== null && dl.longitude !== null"
+                                         x-text="Number(dl.latitude).toFixed(4) + ', ' + Number(dl.longitude).toFixed(4)"></div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+
                 <!-- Interactive Pin-Drop Map Inspector -->
                 <div class="space-y-2">
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -715,6 +750,7 @@ function schoolsDirectory() {
         inspectMarker: null,
         inspectWeather: null,
         inspectWeatherLoading: false,
+        inspectDelays: [],
         savingInspectPin: false,
         weatherByCoord: {},
         addForm: {
@@ -856,19 +892,32 @@ function schoolsDirectory() {
             this.inspectLat = Number(school.latitude || 10.3157);
             this.inspectLng = Number(school.longitude || 123.8854);
             this.inspectWeather = null;
+            this.inspectDelays = school.latest_delay ? [school.latest_delay] : [];
             this.inspectModalOpen = true;
             this.destroyInspectMap();
             this.loadInspectWeather(this.inspectLat, this.inspectLng);
+            this.loadInspectDelays(school.id);
             this.$nextTick(() => {
                 lucide.createIcons();
                 this.initInspectMap();
                 setTimeout(() => { if (this.inspectMap) this.inspectMap.invalidateSize(); }, 130);
             });
         },
+        async loadInspectDelays(schoolDbId) {
+            if (!schoolDbId) return;
+            try {
+                const res = await fetch(`/api/v1/field-delays?school_id=${encodeURIComponent(schoolDbId)}&limit=10`);
+                if (res.ok) {
+                    const data = await res.json();
+                    this.inspectDelays = data.delays || [];
+                }
+            } catch (_) {}
+        },
         closeInspectModal() {
             this.inspectModalOpen = false;
             this.inspectSchool = null;
             this.inspectWeather = null;
+            this.inspectDelays = [];
             this.destroyInspectMap();
         },
         destroyInspectMap() {
