@@ -160,6 +160,26 @@
                                         <span class="font-bold text-blue-700" x-text="(stop.total_cartons || 27) + ' Ctns'"></span>
                                         <button @click="startPinEdit(stop)" class="text-amber-700 hover:underline font-bold">📍 Pin</button>
                                     </div>
+                                    <!-- Destination Weather Badge (Open-Meteo) -->
+                                    <template x-if="getStopWeather(stop)">
+                                        <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border font-bold"
+                                                  :class="getStopWeather(stop).advisory?.active
+                                                      ? 'bg-rose-50 border-rose-300 text-rose-800'
+                                                      : (getStopWeather(stop).advisory?.level === 'caution'
+                                                          ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                                          : 'bg-sky-50 border-sky-200 text-sky-900')">
+                                                <span x-text="getStopWeather(stop).current?.icon || '🌤️'"></span>
+                                                <span x-text="(getStopWeather(stop).current?.temperature_c ?? '--') + '°C'"></span>
+                                                <span class="opacity-75" x-text="getStopWeather(stop).current?.short_label || ''"></span>
+                                                <span class="font-mono" x-text="'• ' + (getStopWeather(stop).current?.rain_probability ?? 0) + '% rain'"></span>
+                                                <span class="opacity-75" x-text="'• ' + (getStopWeather(stop).current?.wind_speed_kmh ?? 0) + ' km/h'"></span>
+                                            </span>
+                                            <span x-show="getStopWeather(stop).advisory?.active"
+                                                  class="px-1.5 py-0.5 rounded bg-rose-600 text-white font-black text-[9px] uppercase"
+                                                  x-text="'⚠ ' + (getStopWeather(stop).advisory?.title || 'Storm Warning')"></span>
+                                        </div>
+                                    </template>
                                 </div>
                             </div>
 
@@ -178,6 +198,23 @@
                             </div>
                         </div>
                     </template>
+                </div>
+
+                <!-- Route Weather Risk Summary Banner (Pre-Dispatch Check) -->
+                <div x-show="routeWeatherAdvisories.length > 0" x-cloak
+                     class="p-3 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-900 space-y-1">
+                    <div class="font-black flex items-center gap-1.5 text-rose-800">
+                        <span>⚠️</span>
+                        <span x-text="'Destination Weather Advisory (' + routeWeatherAdvisories.length + ' stop' + (routeWeatherAdvisories.length > 1 ? 's' : '') + ' affected)'"></span>
+                    </div>
+                    <div class="text-[11px] space-y-0.5">
+                        <template x-for="adv in routeWeatherAdvisories" :key="adv.school_id">
+                            <div>
+                                <strong x-text="adv.school_name"></strong>:
+                                <span x-text="adv.title + (adv.reasons ? ' (' + adv.reasons + ')' : '')"></span>
+                            </div>
+                        </template>
+                    </div>
                 </div>
 
                 <!-- Live OSRM Route Stats Summary -->
@@ -221,6 +258,20 @@
                         Click directly anywhere on the OSM map (or drag the orange pin) to set exact off-grid coordinates:
                         <strong class="font-mono text-slate-900" x-text="draftPinLat ? (draftPinLat.toFixed(6) + ', ' + draftPinLng.toFixed(6)) : 'Click map to drop pin'"></strong>
                     </p>
+                    <div x-show="pinWeather" x-cloak class="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-bold"
+                              :class="pinWeather?.advisory?.active
+                                  ? 'bg-rose-100 border-rose-300 text-rose-900'
+                                  : 'bg-white border-sky-200 text-sky-900'">
+                            <span x-text="pinWeather?.current?.icon || '🌤️'"></span>
+                            <span x-text="(pinWeather?.current?.temperature_c ?? '--') + '°C • ' + (pinWeather?.current?.label || '')"></span>
+                            <span class="font-mono text-[10px]" x-text="'• Rain ' + (pinWeather?.current?.rain_probability ?? 0) + '% (24h max ' + (pinWeather?.forecast_24h?.max_rain_probability ?? 0) + '%)'"></span>
+                            <span class="text-[10px]" x-text="'• Wind ' + (pinWeather?.current?.wind_speed_kmh ?? 0) + ' km/h'"></span>
+                        </span>
+                        <span x-show="pinWeather?.advisory?.active"
+                              class="px-2 py-0.5 rounded bg-rose-600 text-white font-black text-[10px]"
+                              x-text="'⚠️ ' + (pinWeather?.advisory?.title || 'Weather Advisory')"></span>
+                    </div>
                 </div>
                 <div class="flex items-center gap-2 flex-shrink-0">
                     <button @click="savePinCoordinates()" :disabled="!editingPinSchool || !draftPinLat || savingPin"
@@ -332,6 +383,8 @@ function routePlannerApp() {
         savingPin: false,
         dispatching: false,
         toast: '',
+        weatherByCoord: {},
+        pinWeather: null,
 
         // Multi-select Assign Schools modal
         assignModalOpen: false,
@@ -365,6 +418,57 @@ function routePlannerApp() {
 
         get totalCartons() {
             return this.stops.reduce((sum, s) => sum + Number(s.total_cartons || 27), 0);
+        },
+
+        coordWeatherKey(lat, lng) {
+            const la = Number(lat), ln = Number(lng);
+            if (!Number.isFinite(la) || !Number.isFinite(ln)) return '';
+            return `${la.toFixed(2)},${ln.toFixed(2)}`;
+        },
+        getStopWeather(stop) {
+            if (!stop) return null;
+            const k = this.coordWeatherKey(stop.latitude, stop.longitude);
+            return k ? (this.weatherByCoord[k] || null) : null;
+        },
+        get routeWeatherAdvisories() {
+            const out = [];
+            for (const s of this.stops) {
+                const w = this.getStopWeather(s);
+                if (w?.advisory?.active) {
+                    out.push({
+                        school_id: s.school_id,
+                        school_name: s.school_name,
+                        title: w.advisory.title || 'Severe Weather Advisory',
+                        reasons: (w.advisory.reasons || []).join(', ')
+                    });
+                }
+            }
+            return out;
+        },
+        async fetchWeatherForCoord(lat, lng) {
+            const k = this.coordWeatherKey(lat, lng);
+            if (!k) return null;
+            if (this.weatherByCoord[k]) return this.weatherByCoord[k];
+            try {
+                const res = await fetch(`/api/v1/weather?lat=${encodeURIComponent(Number(lat))}&lng=${encodeURIComponent(Number(lng))}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    this.weatherByCoord = { ...this.weatherByCoord, [k]: data };
+                    return data;
+                }
+            } catch (_) {}
+            return null;
+        },
+        async fetchWeatherForStops() {
+            const uniqueCoords = new Map();
+            for (const s of this.stops) {
+                const k = this.coordWeatherKey(s.latitude, s.longitude);
+                if (k && !this.weatherByCoord[k] && !uniqueCoords.has(k)) {
+                    uniqueCoords.set(k, { lat: Number(s.latitude), lng: Number(s.longitude) });
+                }
+            }
+            if (uniqueCoords.size === 0) return;
+            await Promise.all([...uniqueCoords.values()].map(c => this.fetchWeatherForCoord(c.lat, c.lng)));
         },
 
         async init() {
@@ -433,6 +537,7 @@ function routePlannerApp() {
                             this.modalRegion = data.driver.assigned_region;
                         }
                         await this.renderRouteMap();
+                        this.fetchWeatherForStops();
                         return;
                     }
                 }
@@ -442,6 +547,7 @@ function routePlannerApp() {
                 const data = await res.json();
                 this.stops = data.stops || [];
                 await this.renderRouteMap();
+                this.fetchWeatherForStops();
             }
         },
 
@@ -471,6 +577,7 @@ function routePlannerApp() {
             if (!this.stops.some(s => s.school_id === school.school_id)) {
                 this.stops.push({ ...school, school_db_id: school.id, stop_status: school.delivery_status || 'Pending' });
                 this.renderRouteMap();
+                this.fetchWeatherForCoord(school.latitude, school.longitude);
             }
             this.schoolQuery = '';
             this.searchResults = [];
@@ -528,6 +635,7 @@ function routePlannerApp() {
         placeDraftPin(lat, lng) {
             this.draftPinLat = Number(lat);
             this.draftPinLng = Number(lng);
+            this.fetchWeatherForCoord(this.draftPinLat, this.draftPinLng).then(w => { if (w) this.pinWeather = w; });
             if (this.draftPinMarker) this.map.removeLayer(this.draftPinMarker);
             const pinIcon = L.divIcon({
                 className: 'pin-drop-marker',
@@ -537,13 +645,19 @@ function routePlannerApp() {
             });
             this.draftPinMarker = L.marker([this.draftPinLat, this.draftPinLng], { icon: pinIcon, draggable: true }).addTo(this.map);
             this.draftPinMarker.bindPopup(`<b>Adjusting Pin: ${this.editingPinSchool?.school_name || ''}</b>`).openPopup();
-            this.draftPinMarker.on('dragend', (ev) => { const p = ev.target.getLatLng(); this.draftPinLat = p.lat; this.draftPinLng = p.lng; });
+            this.draftPinMarker.on('dragend', (ev) => {
+                const p = ev.target.getLatLng();
+                this.draftPinLat = p.lat;
+                this.draftPinLng = p.lng;
+                this.fetchWeatherForCoord(p.lat, p.lng).then(w => { if (w) this.pinWeather = w; });
+            });
         },
         cancelPinEdit() {
             this.pinDropMode = false;
             this.editingPinSchool = null;
             this.draftPinLat = null;
             this.draftPinLng = null;
+            this.pinWeather = null;
             if (this.draftPinMarker) { this.map.removeLayer(this.draftPinMarker); this.draftPinMarker = null; }
         },
         async savePinCoordinates() {
@@ -593,8 +707,10 @@ function routePlannerApp() {
                     iconAnchor: [15, 15]
                 });
 
+                const w = this.getStopWeather(stop);
+                const wLine = w ? `<br>Weather: <strong>${w.current?.icon || ''} ${w.current?.temperature_c ?? '--'}°C (${w.current?.label || ''})</strong> • Rain ${w.current?.rain_probability ?? 0}%${w.advisory?.active ? ` <span style="color:#dc2626;font-weight:900;">⚠ ${w.advisory.title}</span>` : ''}` : '';
                 L.marker([lat, lng], { icon: markerIcon })
-                    .bindPopup(`<b>Stop ${index + 1}: ${stop.school_name}</b><br>ID: ${stop.school_id}<br>Status: <strong style="color:${color}">${stLabel}</strong><br>${stop.municipality}, ${stop.division}<br>Cartons: ${stop.total_cartons || 27}`)
+                    .bindPopup(`<b>Stop ${index + 1}: ${stop.school_name}</b><br>ID: ${stop.school_id}<br>Status: <strong style="color:${color}">${stLabel}</strong><br>${stop.municipality}, ${stop.division}<br>Cartons: ${stop.total_cartons || 27}${wLine}`)
                     .addTo(this.markersLayer);
             });
 

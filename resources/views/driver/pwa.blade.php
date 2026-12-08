@@ -224,6 +224,15 @@
                                     <span class="font-mono text-[9px] opacity-80" x-text="stop.school_id"></span>
                                 </div>
                                 <div class="truncate max-w-[140px] text-[11px] font-bold leading-tight mt-0.5" x-text="stop.school_name"></div>
+                                <template x-if="getStopWeather(stop.school_id)">
+                                    <div class="mt-0.5 flex items-center gap-1 text-[9px] font-bold leading-none">
+                                        <span x-text="getStopWeather(stop.school_id).current?.icon || '🌤️'"></span>
+                                        <span x-text="(getStopWeather(stop.school_id).current?.temperature_c ?? '--') + '°C'"></span>
+                                        <span class="opacity-75" x-text="'• ' + (getStopWeather(stop.school_id).current?.rain_probability ?? 0) + '%'"></span>
+                                        <span x-show="getStopWeather(stop.school_id).advisory?.active"
+                                              class="px-1 py-0.2 rounded bg-rose-600 text-white text-[8px] font-black uppercase">⚠</span>
+                                    </div>
+                                </template>
                             </div>
                         </button>
                     </template>
@@ -287,6 +296,52 @@
                                 Refresh
                             </button>
                         </div>
+                    </div>
+                </div>
+
+                <!-- School Destination Weather Forecast (Open-Meteo + Offline IndexedDB/localStorage Fallback) -->
+                <div class="rounded-lg border p-2.5 text-xs space-y-1.5 transition-colors"
+                     :class="activeSchoolWeather?.advisory?.active
+                        ? (isDark ? 'bg-rose-950/60 border-rose-700 text-rose-100' : 'bg-rose-50 border-rose-300 text-rose-950')
+                        : (activeSchoolWeather?.advisory?.level === 'caution'
+                            ? (isDark ? 'bg-amber-950/40 border-amber-700 text-amber-100' : 'bg-amber-50/80 border-amber-300 text-amber-950')
+                            : (isDark ? 'bg-slate-900 border-slate-800 text-slate-200' : 'bg-sky-50/70 border-sky-200 text-slate-800'))">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="text-base leading-none" x-text="activeSchoolWeather?.current?.icon || '🌤️'"></span>
+                            <div class="min-w-0">
+                                <div class="font-black text-[11px] truncate flex items-center gap-1.5">
+                                    <span x-text="activeSchoolWeather ? ((activeSchoolWeather.current?.temperature_c ?? '--') + '°C • ' + (activeSchoolWeather.current?.label || 'Weather')) : (weatherLoading ? 'Checking school weather...' : 'Weather unavailable offline')"></span>
+                                </div>
+                                <div x-show="activeSchoolWeather" class="text-[10px] opacity-80 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <span x-text="'Rain: ' + (activeSchoolWeather?.current?.rain_probability ?? 0) + '% (24h max ' + (activeSchoolWeather?.forecast_24h?.max_rain_probability ?? 0) + '%)'"></span>
+                                    <span x-text="'Wind: ' + (activeSchoolWeather?.current?.wind_speed_kmh ?? 0) + ' km/h'"></span>
+                                    <span x-show="(activeSchoolWeather?.current?.precipitation_mm || 0) > 0"
+                                          x-text="activeSchoolWeather?.current?.precipitation_mm + ' mm'"></span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1 flex-shrink-0">
+                            <template x-if="activeSchoolWeather && (!isOnline || activeSchoolWeather._offlineFallback)">
+                                <span class="px-1.5 py-0.5 rounded bg-amber-200/90 text-amber-950 text-[9px] font-black whitespace-nowrap"
+                                      x-text="'Offline cached (updated ' + formatWeatherAge(activeSchoolWeather.fetchedAt) + ')'"></span>
+                            </template>
+                            <template x-if="activeSchoolWeather && isOnline && !activeSchoolWeather._offlineFallback">
+                                <button type="button" @click="fetchWeatherForStop(stops[activeStopIndex], true)"
+                                        class="px-1.5 py-0.5 rounded bg-white/80 hover:bg-white dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300/60 dark:border-slate-700 text-[9px] font-bold">
+                                    ↻ Live
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+
+                    <div x-show="activeSchoolWeather?.advisory?.active || activeSchoolWeather?.advisory?.level === 'caution'" x-cloak
+                         class="px-2 py-1 rounded-md text-[10px] font-black flex items-center gap-1.5"
+                         :class="activeSchoolWeather?.advisory?.active
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-amber-200/80 text-amber-950'">
+                        <span x-text="activeSchoolWeather?.advisory?.active ? '⚠️' : '🌧️'"></span>
+                        <span x-text="activeSchoolWeather?.advisory?.title + (activeSchoolWeather?.advisory?.reasons?.length ? ' — ' + activeSchoolWeather.advisory.reasons.join(', ') : '')"></span>
                     </div>
                 </div>
 
@@ -655,6 +710,9 @@
 
                 // Per-stop photo storage keyed by school_db_id/school_id so Stop 1 photos NEVER bleed into Stop 2
                 stopPhotosMap: {},
+                // Per-stop weather forecast keyed by school_id (cached in IndexedDB & localStorage with fetchedAt)
+                weatherBySchoolId: {},
+                weatherLoading: false,
                 deliverySlots: buildSlotsFromSaved(DELIVERY_SLOT_TEMPLATES, {}),
                 idSlots: buildSlotsFromSaved(ID_SLOT_TEMPLATES, {}),
                 selectedSlot: null,
@@ -673,6 +731,27 @@
                 },
                 get draftPhotosCacheKey() {
                     return `draft_stop_photos_${this.authUser?.id || 'default'}`;
+                },
+                get weatherCacheKey() {
+                    return 'gke_driver_weather_cache_v1';
+                },
+                get activeSchoolWeather() {
+                    const sid = String(this.activeSchool?.school_id || '');
+                    return sid ? (this.weatherBySchoolId[sid] || null) : null;
+                },
+                getStopWeather(schoolId) {
+                    const sid = String(schoolId || '');
+                    return sid ? (this.weatherBySchoolId[sid] || null) : null;
+                },
+                formatWeatherAge(fetchedAt) {
+                    const ts = Number(fetchedAt || 0);
+                    if (!ts) return 'just now';
+                    const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+                    if (diffMin < 1) return '<1m ago';
+                    if (diffMin < 60) return `${diffMin}m ago`;
+                    const hrs = Math.floor(diffMin / 60);
+                    if (hrs < 24) return `${hrs}h ago`;
+                    return `${Math.floor(hrs / 24)}d ago`;
                 },
                 get activeStopKey() {
                     const st = this.stops[this.activeStopIndex];
@@ -763,10 +842,17 @@
                         }
                         await this.loadActiveRoute();
                         this.drawRouteMap();
+                        this.fetchWeatherForStops(true);
                     });
                     window.addEventListener('offline', () => {
                         this.isOnline = false;
-                        this.showBanner('Device offline — stops & photos will be saved to IndexedDB.', 'warn', 4500);
+                        // Mark cached weather entries as offline fallback so UI shows age label immediately
+                        for (const k of Object.keys(this.weatherBySchoolId)) {
+                            if (this.weatherBySchoolId[k]) {
+                                this.weatherBySchoolId[k] = { ...this.weatherBySchoolId[k], _offlineFallback: true };
+                            }
+                        }
+                        this.showBanner('Device offline — stops, weather cache & photos saved locally.', 'warn', 4500);
                     });
 
                     // 3. Load assigned route (online with automatic offline IndexedDB fallback)
@@ -811,6 +897,24 @@
                     const savedDrafts = await GkeDriverStore.getCache(this.draftPhotosCacheKey);
                     if (savedDrafts && typeof savedDrafts === 'object') {
                         this.stopPhotosMap = savedDrafts;
+                    }
+
+                    // Restore per-school cached weather forecasts from IndexedDB or localStorage
+                    let savedWeather = await GkeDriverStore.getCache(this.weatherCacheKey);
+                    if (!savedWeather) {
+                        try {
+                            const rawW = localStorage.getItem(this.weatherCacheKey);
+                            if (rawW) savedWeather = JSON.parse(rawW);
+                        } catch (_) {}
+                    }
+                    if (savedWeather && typeof savedWeather === 'object') {
+                        const hydrated = {};
+                        for (const [sid, entry] of Object.entries(savedWeather)) {
+                            if (entry && typeof entry === 'object') {
+                                hydrated[sid] = { ...entry, _offlineFallback: !this.isOnline };
+                            }
+                        }
+                        this.weatherBySchoolId = hydrated;
                     }
 
                     // Restore cached last-known GPS (from IndexedDB or tiny localStorage fallback)
@@ -964,6 +1068,120 @@
                     return false;
                 },
 
+                async persistWeatherCache() {
+                    const clean = {};
+                    for (const [sid, entry] of Object.entries(this.weatherBySchoolId || {})) {
+                        if (!entry) continue;
+                        const { _offlineFallback, ...storable } = entry;
+                        clean[sid] = storable;
+                    }
+                    await GkeDriverStore.putCache(this.weatherCacheKey, clean);
+                    try { localStorage.setItem(this.weatherCacheKey, JSON.stringify(clean)); } catch (_) {}
+                },
+
+                async fetchWeatherForStop(stop, force = false) {
+                    if (!stop || !stop.school_id) return;
+                    const sid = String(stop.school_id);
+                    const lat = Number(stop.latitude ?? stop.lat);
+                    const lng = Number(stop.longitude ?? stop.lng);
+                    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+                    const existing = this.weatherBySchoolId[sid];
+                    if (!this.isOnline) {
+                        if (existing) {
+                            this.weatherBySchoolId = {
+                                ...this.weatherBySchoolId,
+                                [sid]: { ...existing, _offlineFallback: true }
+                            };
+                        }
+                        return;
+                    }
+                    if (!force && existing && existing.fetchedAt && (Date.now() - Number(existing.fetchedAt)) < 15 * 60 * 1000 && !existing._offlineFallback) {
+                        return;
+                    }
+
+                    this.weatherLoading = true;
+                    try {
+                        const res = await fetch(`/api/v1/weather?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`);
+                        if (res.ok) {
+                            const data = await res.json();
+                            this.weatherBySchoolId = {
+                                ...this.weatherBySchoolId,
+                                [sid]: { ...data, school_id: sid, fetchedAt: Date.now(), _offlineFallback: false }
+                            };
+                            await this.persistWeatherCache();
+                        } else if (existing) {
+                            this.weatherBySchoolId = {
+                                ...this.weatherBySchoolId,
+                                [sid]: { ...existing, _offlineFallback: true }
+                            };
+                        }
+                    } catch (_) {
+                        if (existing) {
+                            this.weatherBySchoolId = {
+                                ...this.weatherBySchoolId,
+                                [sid]: { ...existing, _offlineFallback: true }
+                            };
+                        }
+                    } finally {
+                        this.weatherLoading = false;
+                    }
+                },
+
+                async fetchWeatherForStops(force = false) {
+                    if (!Array.isArray(this.stops) || this.stops.length === 0) return;
+                    if (!this.isOnline) {
+                        const updated = { ...this.weatherBySchoolId };
+                        for (const s of this.stops) {
+                            const sid = String(s.school_id || '');
+                            if (sid && updated[sid]) updated[sid] = { ...updated[sid], _offlineFallback: true };
+                        }
+                        this.weatherBySchoolId = updated;
+                        return;
+                    }
+
+                    this.weatherLoading = true;
+                    const byCoordKey = new Map();
+                    try {
+                        for (const s of this.stops) {
+                            const sid = String(s.school_id || '');
+                            const lat = Number(s.latitude);
+                            const lng = Number(s.longitude);
+                            if (!sid || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+                            const existing = this.weatherBySchoolId[sid];
+                            if (!force && existing && existing.fetchedAt && (Date.now() - Number(existing.fetchedAt)) < 15 * 60 * 1000 && !existing._offlineFallback) {
+                                continue;
+                            }
+                            const coordKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+                            if (!byCoordKey.has(coordKey)) byCoordKey.set(coordKey, { lat, lng, sids: [] });
+                            byCoordKey.get(coordKey).sids.push(sid);
+                        }
+
+                        const updated = { ...this.weatherBySchoolId };
+                        let changed = false;
+                        await Promise.all([...byCoordKey.values()].map(async (group) => {
+                            try {
+                                const res = await fetch(`/api/v1/weather?lat=${encodeURIComponent(group.lat)}&lng=${encodeURIComponent(group.lng)}`);
+                                if (!res.ok) throw new Error('weather fetch failed');
+                                const data = await res.json();
+                                const nowMs = Date.now();
+                                for (const sid of group.sids) {
+                                    updated[sid] = { ...data, school_id: sid, fetchedAt: nowMs, _offlineFallback: false };
+                                    changed = true;
+                                }
+                            } catch (_) {
+                                for (const sid of group.sids) {
+                                    if (updated[sid]) updated[sid] = { ...updated[sid], _offlineFallback: true };
+                                }
+                            }
+                        }));
+                        this.weatherBySchoolId = updated;
+                        if (changed) await this.persistWeatherCache();
+                    } finally {
+                        this.weatherLoading = false;
+                    }
+                },
+
                 async loadActiveRoute() {
                     if (this.isOnline) {
                         try {
@@ -982,6 +1200,7 @@
                                     await this.persistOfflineRouteCache();
                                     const safeIdx = Math.min(this.activeStopIndex, this.stops.length - 1);
                                     this.setActiveStop(this.stops[safeIdx], safeIdx);
+                                    this.fetchWeatherForStops(false);
                                     return;
                                 }
                             }
@@ -989,6 +1208,9 @@
                     }
                     // Offline or server unreachable: restore cached assigned stops from IndexedDB
                     const restored = await this.restoreOfflineRouteCache();
+                    if (restored) {
+                        this.fetchWeatherForStops(false);
+                    }
                     if (restored && !this.isOnline) {
                         this.showBanner(`Loaded ${this.stops.length} cached stop(s) for offline mode.`, 'warn', 3500);
                     }
@@ -1047,6 +1269,7 @@
                     };
                     // Load ONLY this stop's isolated photo slots so previous stop's photos NEVER bleed over!
                     this.loadSlotsForStop(String(stop.school_db_id || stop.id || stop.school_id));
+                    this.fetchWeatherForStop(stop, false);
                     if (this.map && Number.isFinite(this.activeSchool.lat) && Number.isFinite(this.activeSchool.lng)) {
                         this.map.panTo([this.activeSchool.lat, this.activeSchool.lng]);
                     }

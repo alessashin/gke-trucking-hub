@@ -92,6 +92,16 @@
                                               x-text="lKey + ': ' + lQty"></span>
                                     </template>
                                     <span class="font-mono font-semibold text-slate-600" x-text="'(' + (stop.total_cartons || 0) + ' ctns)'"></span>
+                                    <template x-if="getStopWeather(stop)">
+                                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-bold"
+                                              :class="getStopWeather(stop).advisory?.active
+                                                  ? 'bg-rose-50 border-rose-300 text-rose-800'
+                                                  : 'bg-sky-50 border-sky-200 text-sky-900'">
+                                            <span x-text="getStopWeather(stop).current?.icon || '🌤️'"></span>
+                                            <span x-text="(getStopWeather(stop).current?.temperature_c ?? '--') + '°C • ' + (getStopWeather(stop).current?.rain_probability ?? 0) + '% rain'"></span>
+                                            <span x-show="getStopWeather(stop).advisory?.active" class="text-rose-700 font-black" x-text="'⚠ ' + (getStopWeather(stop).advisory?.title || 'Storm')"></span>
+                                        </span>
+                                    </template>
                                 </div>
                             </div>
                         </div>
@@ -232,9 +242,39 @@ function driverManifestApp() {
 
         map: null,
         routeLayer: null,
+        weatherByCoord: {},
 
         get totalCartons() {
             return this.stops.reduce((sum, s) => sum + Number(s.total_cartons || 27), 0);
+        },
+
+        coordWeatherKey(lat, lng) {
+            const la = Number(lat), ln = Number(lng);
+            if (!Number.isFinite(la) || !Number.isFinite(ln)) return '';
+            return `${la.toFixed(2)},${ln.toFixed(2)}`;
+        },
+        getStopWeather(stop) {
+            if (!stop) return null;
+            const k = this.coordWeatherKey(stop.latitude, stop.longitude);
+            return k ? (this.weatherByCoord[k] || null) : null;
+        },
+        async fetchWeatherForStops() {
+            const unique = new Map();
+            for (const s of this.stops) {
+                const k = this.coordWeatherKey(s.latitude, s.longitude);
+                if (k && !this.weatherByCoord[k] && !unique.has(k)) {
+                    unique.set(k, { lat: Number(s.latitude), lng: Number(s.longitude) });
+                }
+            }
+            await Promise.all([...unique.values()].map(async (c) => {
+                try {
+                    const r = await fetch(`/api/v1/weather?lat=${encodeURIComponent(c.lat)}&lng=${encodeURIComponent(c.lng)}`);
+                    if (r.ok) {
+                        const d = await r.json();
+                        this.weatherByCoord = { ...this.weatherByCoord, [this.coordWeatherKey(c.lat, c.lng)]: d };
+                    }
+                } catch (_) {}
+            }));
         },
 
         normalizeStatus(st) {
@@ -292,6 +332,7 @@ function driverManifestApp() {
                 this.driver = data.driver || {};
                 this.stops = data.stops || [];
                 await this.renderMap();
+                this.fetchWeatherForStops();
                 this.$nextTick(() => lucide.createIcons());
             }
         },

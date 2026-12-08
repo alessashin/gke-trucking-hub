@@ -50,6 +50,228 @@ const MAX_POD_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB safety cap per compressed P
 // Real-Time Operations Chat SSE Subscribers
 const chatSseClients = new Set();
 
+// Open-Meteo School Weather Forecast In-Memory Cache (30-minute TTL per rounded coordinate)
+const WEATHER_CACHE_TTL_MS = 30 * 60 * 1000;
+const WEATHER_CACHE_MAX_ENTRIES = 1000;
+const weatherCache = new Map();
+
+function mapWmoWeatherCode(code) {
+    const c = Number(code);
+    if (c === 0) return { label: 'Clear Sky', shortLabel: 'Clear', icon: '☀️', category: 'clear', severity: 0 };
+    if (c === 1) return { label: 'Mainly Clear', shortLabel: 'Clear', icon: '🌤️', category: 'clear', severity: 0 };
+    if (c === 2) return { label: 'Partly Cloudy', shortLabel: 'Cloudy', icon: '⛅', category: 'cloudy', severity: 0 };
+    if (c === 3) return { label: 'Cloudy / Overcast', shortLabel: 'Cloudy', icon: '☁️', category: 'cloudy', severity: 0 };
+    if (c === 45 || c === 48) return { label: 'Foggy / Misty', shortLabel: 'Fog', icon: '🌫️', category: 'cloudy', severity: 1 };
+    if (c === 51 || c === 53) return { label: 'Light Drizzle', shortLabel: 'Drizzle', icon: '🌦️', category: 'rain', severity: 1 };
+    if (c === 55 || c === 56 || c === 57) return { label: 'Dense Drizzle', shortLabel: 'Drizzle', icon: '🌧️', category: 'rain', severity: 2 };
+    if (c === 61) return { label: 'Light Rain', shortLabel: 'Light Rain', icon: '🌦️', category: 'rain', severity: 1 };
+    if (c === 63) return { label: 'Moderate Rain', shortLabel: 'Rain', icon: '🌧️', category: 'rain', severity: 2 };
+    if (c === 65 || c === 66 || c === 67) return { label: 'Heavy Rain', shortLabel: 'Heavy Rain', icon: '🌧️', category: 'heavy_rain', severity: 3 };
+    if (c === 71 || c === 73 || c === 75 || c === 77) return { label: 'Snow / Sleet', shortLabel: 'Sleet', icon: '❄️', category: 'cloudy', severity: 2 };
+    if (c === 80) return { label: 'Light Rain Showers', shortLabel: 'Light Rain', icon: '🌦️', category: 'rain', severity: 1 };
+    if (c === 81) return { label: 'Moderate Showers', shortLabel: 'Showers', icon: '🌧️', category: 'rain', severity: 2 };
+    if (c === 82 || c === 85 || c === 86) return { label: 'Heavy Rain Showers', shortLabel: 'Heavy Rain', icon: '⛈️', category: 'heavy_rain', severity: 3 };
+    if (c === 95) return { label: 'Thunderstorm / Storm Warning', shortLabel: 'Storm', icon: '⛈️', category: 'storm', severity: 4 };
+    if (c === 96 || c === 99) return { label: 'Severe Thunderstorm Warning', shortLabel: 'Severe Storm', icon: '⛈️', category: 'storm', severity: 4 };
+    return { label: 'Fair Weather', shortLabel: 'Fair', icon: '🌤️', category: 'cloudy', severity: 0 };
+}
+
+function formatManilaHourLabel(isoTime) {
+    if (!isoTime) return '';
+    const m = String(isoTime).match(/T(\d{2}):(\d{2})/);
+    if (!m) return String(isoTime);
+    const h = Number(m[1]);
+    const suffix = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12}:00 ${suffix}`;
+}
+
+async function fetchOpenMeteoForecast(rawLat, rawLng) {
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+    const nowMs = Date.now();
+
+    const cachedEntry = weatherCache.get(cacheKey);
+    if (cachedEntry && (nowMs - cachedEntry.cachedAtMs) < WEATHER_CACHE_TTL_MS) {
+        return {
+            ...cachedEntry.data,
+            cached: true,
+            cache_age_seconds: Math.round((nowMs - cachedEntry.cachedAtMs) / 1000)
+        };
+    }
+
+    const upstreamUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat.toFixed(4))}&longitude=${encodeURIComponent(lng.toFixed(4))}&current=temperature_2m,precipitation,rain,weather_code,wind_speed_10m&hourly=precipitation_probability,weather_code&forecast_days=1&timezone=Asia%2FManila`;
+
+    const ctrl = new AbortController();
+    const timeoutId = setTimeout(() => ctrl.abort(), 8000);
+    let resp;
+    try {
+        resp = await fetch(upstreamUrl, {
+            signal: ctrl.signal,
+            headers: { 'User-Agent': 'GKE-Logistics-Hub/3.0 (Open-Meteo Weather Proxy)' }
+        });
+    } finally {
+        clearTimeout(timeoutId);
+    }
+
+    if (!resp.ok) {
+        throw new Error(`Open-Meteo returned HTTP ${resp.status}`);
+    }
+
+    const raw = await resp.json();
+    const cur = raw?.current || {};
+    const hourly = raw?.hourly || {};
+
+    const tempC = Number.isFinite(Number(cur.temperature_2m)) ? Number(Number(cur.temperature_2m).toFixed(1)) : null;
+    const precipMm = Number.isFinite(Number(cur.precipitation)) ? Number(Number(cur.precipitation).toFixed(2)) : 0;
+    const rainMm = Number.isFinite(Number(cur.rain)) ? Number(Number(cur.rain).toFixed(2)) : 0;
+    const windKmh = Number.isFinite(Number(cur.wind_speed_10m)) ? Number(Number(cur.wind_speed_10m).toFixed(1)) : 0;
+    const wmoCode = Number.isFinite(Number(cur.weather_code)) ? Number(cur.weather_code) : 0;
+    const mapped = mapWmoWeatherCode(wmoCode);
+
+    const hTimes = Array.isArray(hourly.time) ? hourly.time : [];
+    const hProbs = Array.isArray(hourly.precipitation_probability) ? hourly.precipitation_probability : [];
+    const hCodes = Array.isArray(hourly.weather_code) ? hourly.weather_code : [];
+
+    const curHourPrefix = String(cur.time || '').slice(0, 13); // YYYY-MM-DDTHH
+    let currentHourIdx = hTimes.findIndex(t => String(t).startsWith(curHourPrefix));
+    if (currentHourIdx < 0) currentHourIdx = 0;
+
+    let maxProb = 0;
+    let peakRainTime = hTimes[0] || '';
+    let rainyHoursCount = 0;
+    let probSum = 0;
+    let probCount = 0;
+    let worstCode = wmoCode;
+    let worstMeta = mapped;
+
+    for (let i = 0; i < hTimes.length; i++) {
+        const p = Number(hProbs[i] ?? 0);
+        const hc = Number(hCodes[i] ?? 0);
+        if (Number.isFinite(p)) {
+            probSum += p;
+            probCount++;
+            if (p >= 50) rainyHoursCount++;
+            if (p > maxProb) {
+                maxProb = p;
+                peakRainTime = hTimes[i];
+            }
+        }
+        const hm = mapWmoWeatherCode(hc);
+        if (hm.severity > worstMeta.severity) {
+            worstCode = hc;
+            worstMeta = hm;
+        }
+    }
+
+    const currentRainProb = Number.isFinite(Number(hProbs[currentHourIdx]))
+        ? Math.round(Number(hProbs[currentHourIdx]))
+        : Math.round(maxProb);
+
+    const nextHours = [];
+    for (let i = currentHourIdx; i < Math.min(hTimes.length, currentHourIdx + 6); i++) {
+        const hm = mapWmoWeatherCode(hCodes[i]);
+        nextHours.push({
+            time: hTimes[i],
+            hour_label: formatManilaHourLabel(hTimes[i]),
+            precipitation_probability: Math.round(Number(hProbs[i] ?? 0)),
+            weather_code: Number(hCodes[i] ?? 0),
+            label: hm.shortLabel,
+            icon: hm.icon
+        });
+    }
+
+    // Severe Rain / Wind / Storm Advisory Detection
+    const advisoryReasons = [];
+    const effectivePrecip = Math.max(precipMm, rainMm);
+    if (effectivePrecip >= 5) {
+        advisoryReasons.push(`Heavy precipitation (${effectivePrecip} mm)`);
+    }
+    if (windKmh >= 40) {
+        advisoryReasons.push(`High wind speed (${windKmh} km/h)`);
+    }
+    if (wmoCode >= 95) {
+        advisoryReasons.push(mapped.label);
+    } else if (wmoCode === 65 || wmoCode === 82) {
+        advisoryReasons.push(mapped.label);
+    }
+
+    const isSevere = advisoryReasons.length > 0;
+    let advisoryLevel = 'none';
+    let advisoryTitle = '';
+    if (isSevere) {
+        advisoryLevel = 'danger';
+        if (wmoCode >= 95) {
+            advisoryTitle = 'Thunderstorm / Storm Warning';
+        } else if (effectivePrecip >= 5 && windKmh >= 40) {
+            advisoryTitle = 'Severe Rain & High Wind Warning';
+        } else if (windKmh >= 40) {
+            advisoryTitle = 'High Wind Advisory';
+        } else {
+            advisoryTitle = 'Heavy Rain Advisory';
+        }
+    } else if (worstMeta.severity >= 3 || maxProb >= 75) {
+        advisoryLevel = 'caution';
+        advisoryTitle = worstMeta.severity >= 4
+            ? `Storm Risk Later (${formatManilaHourLabel(peakRainTime)})`
+            : `High Rain Chance Today (${Math.round(maxProb)}%)`;
+        advisoryReasons.push(`24h peak rain probability ${Math.round(maxProb)}% around ${formatManilaHourLabel(peakRainTime)}`);
+    }
+
+    const payload = {
+        ok: true,
+        source: 'open-meteo',
+        timezone: raw?.timezone || 'Asia/Manila',
+        coordinates: {
+            lat: Number(lat.toFixed(4)),
+            lng: Number(lng.toFixed(4)),
+            cache_key: cacheKey
+        },
+        fetched_at: new Date(nowMs).toISOString(),
+        current: {
+            time: cur.time || new Date(nowMs).toISOString(),
+            temperature_c: tempC,
+            precipitation_mm: precipMm,
+            rain_mm: rainMm,
+            wind_speed_kmh: windKmh,
+            weather_code: wmoCode,
+            label: mapped.label,
+            short_label: mapped.shortLabel,
+            icon: mapped.icon,
+            category: mapped.category,
+            rain_probability: currentRainProb
+        },
+        forecast_24h: {
+            max_rain_probability: Math.round(maxProb),
+            avg_rain_probability: probCount > 0 ? Math.round(probSum / probCount) : 0,
+            peak_rain_time: peakRainTime,
+            peak_rain_hour_label: formatManilaHourLabel(peakRainTime),
+            rainy_hours_count: rainyHoursCount,
+            worst_weather_code: worstCode,
+            worst_label: worstMeta.label,
+            worst_icon: worstMeta.icon,
+            next_hours: nextHours
+        },
+        advisory: {
+            active: isSevere,
+            level: advisoryLevel,
+            title: advisoryTitle,
+            reasons: advisoryReasons
+        },
+        cached: false,
+        cache_age_seconds: 0
+    };
+
+    if (weatherCache.size >= WEATHER_CACHE_MAX_ENTRIES) {
+        const oldestKey = weatherCache.keys().next().value;
+        if (oldestKey) weatherCache.delete(oldestKey);
+    }
+    weatherCache.set(cacheKey, { cachedAtMs: nowMs, data: payload });
+
+    return payload;
+}
+
 function broadcastChatEvent(eventName, payload) {
     const dataStr = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const client of chatSseClients) {
@@ -1974,6 +2196,29 @@ async function handleRequest(req, res) {
             }
 
             return sendJson(res, { ok: true, deleted_id: schoolDbId, school_id: existing.school_id });
+        }
+
+        // 3D. Open-Meteo School Weather Forecast Proxy (Zero-API-Key, 30-min In-Memory Cache)
+        if (pathname === '/api/v1/weather' && method === 'GET') {
+            const rawLat = url.searchParams.get('lat');
+            const rawLng = url.searchParams.get('lng');
+            if (rawLat === null || rawLng === null || rawLat.trim() === '' || rawLng.trim() === '') {
+                return sendJson(res, { error: 'Query parameters lat and lng are required.' }, 400);
+            }
+            const lat = Number(rawLat);
+            const lng = Number(rawLng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+                return sendJson(res, { error: 'Valid numeric latitude (-90 to 90) and longitude (-180 to 180) are required.' }, 400);
+            }
+            try {
+                const weather = await fetchOpenMeteoForecast(lat, lng);
+                return sendJson(res, weather);
+            } catch (err) {
+                return sendJson(res, {
+                    error: 'Weather forecast temporarily unavailable.',
+                    details: err?.message || 'Upstream request failed'
+                }, 502);
+            }
         }
 
         // 4. Pin-Drop Editor: Save Updated School Coordinates (Scoped to Active Project + Staff RBAC)

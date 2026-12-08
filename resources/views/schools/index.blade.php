@@ -142,7 +142,9 @@
                                     <span class="px-1.5 py-0.5 bg-royal-100 text-royal-800 rounded font-mono font-bold text-[10px]" x-text="s.school_id"></span>
                                     <span x-show="s.pin_verified" class="text-[9px] text-emerald-700 font-bold" title="GPS Pin Verified">✓ GPS</span>
                                 </div>
-                                <div class="font-bold text-slate-900 mt-1 leading-snug" x-text="s.school_name"></div>
+                                <button type="button" @click="openInspectModal(s)"
+                                        class="text-left font-bold text-slate-900 hover:text-royal-700 hover:underline mt-1 leading-snug block"
+                                        x-text="s.school_name" title="Inspect school details, GPS pin & live weather"></button>
                                 <div class="text-[10px] text-slate-400 truncate max-w-[220px]" x-text="s.municipality + ', ' + s.division"></div>
                             </td>
                             <td class="py-3 px-3.5 whitespace-nowrap">
@@ -201,6 +203,10 @@
                             </td>
                             <td class="py-3 px-3.5 text-right whitespace-nowrap space-y-1">
                                 <div class="flex items-center justify-end gap-1">
+                                    <button type="button" @click="openInspectModal(s)"
+                                            class="px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 rounded font-bold text-[10px]">
+                                        Inspect
+                                    </button>
                                     <a :href="'/pod-audit?school=' + encodeURIComponent(s.school_id)"
                                        class="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded font-bold text-[10px]">
                                         Audit
@@ -429,8 +435,14 @@
                     </div>
 
                     <div x-show="addForm.latitude !== '' && addForm.longitude !== ''" x-cloak
-                         class="text-[10px] font-bold text-emerald-700 flex items-center gap-1">
+                         class="text-[10px] font-bold text-emerald-700 flex flex-wrap items-center gap-2">
                         <span>✓ Custom GPS coordinates set (<span x-text="addForm.latitude"></span>, <span x-text="addForm.longitude"></span>) &mdash; will be saved with Verified GPS Pin</span>
+                        <span x-show="addPinWeather" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-bold"
+                              :class="addPinWeather?.advisory?.active ? 'bg-rose-50 border-rose-300 text-rose-800' : 'bg-sky-50 border-sky-200 text-sky-900'">
+                            <span x-text="addPinWeather?.current?.icon || '🌤️'"></span>
+                            <span x-text="(addPinWeather?.current?.temperature_c ?? '--') + '°C • ' + (addPinWeather?.current?.short_label || '') + ' • Rain ' + (addPinWeather?.current?.rain_probability ?? 0) + '%'"></span>
+                            <span x-show="addPinWeather?.advisory?.active" class="text-rose-700 font-black" x-text="'⚠ ' + (addPinWeather?.advisory?.title || '')"></span>
+                        </span>
                     </div>
 
                     <div x-show="showMapPicker" x-cloak class="space-y-1.5 pt-1">
@@ -526,6 +538,141 @@
         </div>
     </div>
 
+    <!-- MODAL: SCHOOL DETAIL / PIN-DROP & LIVE WEATHER INSPECTOR -->
+    <div x-show="inspectModalOpen" x-cloak @keydown.escape.window="if (inspectModalOpen) closeInspectModal()"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <div @click.away="closeInspectModal()"
+             class="w-full max-w-3xl max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+            <!-- Header -->
+            <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between flex-shrink-0">
+                <div class="min-w-0 pr-4">
+                    <div class="flex items-center gap-2">
+                        <span class="px-2 py-0.5 bg-blue-500/30 border border-blue-400/40 rounded font-mono text-[10px] font-black"
+                              x-text="inspectSchool?.school_id || ''"></span>
+                        <span x-show="inspectSchool?.pin_verified"
+                              class="px-1.5 py-0.5 bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 rounded text-[10px] font-bold">✓ GPS Verified</span>
+                    </div>
+                    <h3 class="text-sm font-black mt-1 truncate" x-text="inspectSchool?.school_name || 'School Inspector'"></h3>
+                    <p class="text-[11px] text-blue-200 truncate"
+                       x-text="(inspectSchool?.municipality || '') + ', ' + (inspectSchool?.division || '') + ' • ' + (inspectSchool?.region || '')"></p>
+                </div>
+                <button type="button" @click="closeInspectModal()" class="text-blue-200 hover:text-white text-xl leading-none px-1">&times;</button>
+            </div>
+
+            <!-- Body -->
+            <div class="flex-1 overflow-y-auto p-6 space-y-4 text-xs">
+                <!-- Live Open-Meteo Destination Weather Card -->
+                <div class="rounded-xl border p-4 space-y-2.5 transition"
+                     :class="inspectWeather?.advisory?.active
+                        ? 'bg-rose-50 border-rose-300 text-rose-950'
+                        : (inspectWeather?.advisory?.level === 'caution'
+                            ? 'bg-amber-50/80 border-amber-300 text-amber-950'
+                            : 'bg-sky-50/80 border-sky-200 text-slate-800')">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2.5">
+                            <span class="text-2xl leading-none" x-text="inspectWeather?.current?.icon || '🌤️'"></span>
+                            <div>
+                                <div class="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                                    Destination Weather Forecast (Open-Meteo • Asia/Manila)
+                                </div>
+                                <div class="text-sm font-black text-slate-900 mt-0.5">
+                                    <span x-show="inspectWeatherLoading && !inspectWeather">Loading live forecast...</span>
+                                    <span x-show="inspectWeather"
+                                          x-text="(inspectWeather?.current?.temperature_c ?? '--') + '°C — ' + (inspectWeather?.current?.label || '')"></span>
+                                    <span x-show="!inspectWeatherLoading && !inspectWeather" class="text-slate-500 font-semibold">Forecast temporarily unavailable</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div x-show="inspectWeather" class="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                            <span class="px-2 py-1 rounded-lg bg-white/90 border border-slate-200 text-royal-800">
+                                💧 Rain: <span x-text="(inspectWeather?.current?.rain_probability ?? 0) + '%'"></span>
+                                <span class="text-slate-500 font-normal" x-text="'(24h peak ' + (inspectWeather?.forecast_24h?.max_rain_probability ?? 0) + '%)'"></span>
+                            </span>
+                            <span class="px-2 py-1 rounded-lg bg-white/90 border border-slate-200 text-slate-700">
+                                💨 Wind: <span x-text="(inspectWeather?.current?.wind_speed_kmh ?? 0) + ' km/h'"></span>
+                            </span>
+                            <span class="px-2 py-1 rounded-lg bg-white/90 border border-slate-200 text-slate-700">
+                                🌧️ Precip: <span x-text="(inspectWeather?.current?.precipitation_mm ?? 0) + ' mm'"></span>
+                            </span>
+                        </div>
+                    </div>
+
+                    <div x-show="inspectWeather?.advisory?.active || inspectWeather?.advisory?.level === 'caution'" x-cloak
+                         class="px-3 py-2 rounded-lg text-[11px] font-black flex items-center gap-2"
+                         :class="inspectWeather?.advisory?.active ? 'bg-rose-600 text-white' : 'bg-amber-200/80 text-amber-950'">
+                        <span x-text="inspectWeather?.advisory?.active ? '⚠️' : '🌧️'"></span>
+                        <span x-text="inspectWeather?.advisory?.title + (inspectWeather?.advisory?.reasons?.length ? ' — ' + inspectWeather.advisory.reasons.join(', ') : '')"></span>
+                    </div>
+
+                    <!-- Next Hours Mini Forecast Strip -->
+                    <div x-show="inspectWeather?.forecast_24h?.next_hours?.length > 0" class="flex gap-1.5 overflow-x-auto pt-1">
+                        <template x-for="h in (inspectWeather?.forecast_24h?.next_hours || [])" :key="h.time">
+                            <div class="px-2.5 py-1.5 rounded-lg bg-white/85 border border-slate-200/90 text-center flex-shrink-0 min-w-[74px]">
+                                <div class="text-[9px] font-bold text-slate-500" x-text="h.hour_label"></div>
+                                <div class="text-sm my-0.5" x-text="h.icon"></div>
+                                <div class="text-[10px] font-mono font-black text-royal-700" x-text="h.precipitation_probability + '%'"></div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- School Details Summary Grid -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                    <div>
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Complete Address</div>
+                        <div class="font-semibold text-slate-800 mt-0.5" x-text="inspectSchool?.complete_address || ((inspectSchool?.barangay || 'Poblacion') + ', ' + (inspectSchool?.municipality || '') + ', ' + (inspectSchool?.division || ''))"></div>
+                    </div>
+                    <div>
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Contact / Receiver</div>
+                        <div class="font-semibold text-slate-800 mt-0.5" x-text="(inspectSchool?.received_by || inspectSchool?.contact_person || '—') + ' • ' + (inspectSchool?.received_contact || inspectSchool?.contact_number || '—')"></div>
+                    </div>
+                    <div>
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Assigned Lots &amp; Cartons</div>
+                        <div class="font-bold text-amber-800 mt-0.5" x-text="(inspectSchool?.assigned_lots_label || inspectSchool?.lot_no || 'NO LOTS ASSIGNED') + ' (' + (inspectSchool?.total_cartons || 0) + ' ctns)'"></div>
+                    </div>
+                    <div>
+                        <div class="text-[10px] font-bold uppercase text-slate-400">Warehouse &amp; Status</div>
+                        <div class="font-semibold text-slate-800 mt-0.5" x-text="(inspectSchool?.warehouse || 'Cebu Hub') + ' • ' + normalizeStatus(inspectSchool?.delivery_status)"></div>
+                    </div>
+                </div>
+
+                <!-- Interactive Pin-Drop Map Inspector -->
+                <div class="space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="font-black text-slate-800 flex items-center gap-1.5">
+                            <i data-lucide="map-pin" class="w-4 h-4 text-royal-600"></i>
+                            <span>School GPS Pin-Drop Inspector</span>
+                        </div>
+                        <span class="font-mono text-[11px] font-bold text-royal-700"
+                              x-text="inspectLat !== null ? (Number(inspectLat).toFixed(6) + ', ' + Number(inspectLng).toFixed(6)) : ''"></span>
+                    </div>
+                    <div id="inspectSchoolPinMap" class="w-full h-56 rounded-xl border border-slate-300 shadow-inner z-0"></div>
+                    <p class="text-[10px] text-slate-500">
+                        Click on the map or drag the marker to adjust the school pin — destination weather updates automatically for the pinned coordinates.
+                    </p>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs flex-shrink-0">
+                <a :href="'/routes?pin_school=' + encodeURIComponent(inspectSchool?.school_id || '')"
+                   class="text-royal-700 hover:underline font-bold">
+                    Open in Route Planner &rarr;
+                </a>
+                <div class="flex items-center gap-2">
+                    <button type="button" @click="closeInspectModal()"
+                            class="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 rounded-lg font-bold transition">
+                        Close
+                    </button>
+                    <button x-show="canAddSchool" type="button" @click="saveInspectPin()" :disabled="savingInspectPin"
+                            class="px-4 py-2 bg-royal-600 hover:bg-royal-700 disabled:opacity-50 text-white rounded-lg font-bold transition shadow-xs">
+                        <span x-text="savingInspectPin ? 'Saving Pin...' : 'Save Pin Coordinates'"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
 </div>
 
 <script>
@@ -557,6 +704,19 @@ function schoolsDirectory() {
         showMapPicker: false,
         addMap: null,
         addMapMarker: null,
+        addPinWeather: null,
+
+        // School Detail / Pin-Drop & Live Weather Inspector Modal State
+        inspectModalOpen: false,
+        inspectSchool: null,
+        inspectLat: null,
+        inspectLng: null,
+        inspectMap: null,
+        inspectMarker: null,
+        inspectWeather: null,
+        inspectWeatherLoading: false,
+        savingInspectPin: false,
+        weatherByCoord: {},
         addForm: {
             school_id: '',
             school_name: '',
@@ -665,6 +825,7 @@ function schoolsDirectory() {
                 delivery_status: 'Pending'
             };
             this.showMapPicker = false;
+            this.addPinWeather = null;
             this.destroyAddMap();
             this.addModalOpen = true;
             this.$nextTick(() => lucide.createIcons());
@@ -672,7 +833,105 @@ function schoolsDirectory() {
         closeAddModal() {
             this.addModalOpen = false;
             this.showMapPicker = false;
+            this.addPinWeather = null;
             this.destroyAddMap();
+        },
+        async fetchWeatherForCoord(lat, lng) {
+            const la = Number(lat), ln = Number(lng);
+            if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
+            const k = `${la.toFixed(2)},${ln.toFixed(2)}`;
+            if (this.weatherByCoord[k]) return this.weatherByCoord[k];
+            try {
+                const res = await fetch(`/api/v1/weather?lat=${encodeURIComponent(la)}&lng=${encodeURIComponent(ln)}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    this.weatherByCoord = { ...this.weatherByCoord, [k]: data };
+                    return data;
+                }
+            } catch (_) {}
+            return null;
+        },
+        openInspectModal(school) {
+            this.inspectSchool = school;
+            this.inspectLat = Number(school.latitude || 10.3157);
+            this.inspectLng = Number(school.longitude || 123.8854);
+            this.inspectWeather = null;
+            this.inspectModalOpen = true;
+            this.destroyInspectMap();
+            this.loadInspectWeather(this.inspectLat, this.inspectLng);
+            this.$nextTick(() => {
+                lucide.createIcons();
+                this.initInspectMap();
+                setTimeout(() => { if (this.inspectMap) this.inspectMap.invalidateSize(); }, 130);
+            });
+        },
+        closeInspectModal() {
+            this.inspectModalOpen = false;
+            this.inspectSchool = null;
+            this.inspectWeather = null;
+            this.destroyInspectMap();
+        },
+        destroyInspectMap() {
+            if (this.inspectMap) {
+                try { this.inspectMap.remove(); } catch (_) {}
+                this.inspectMap = null;
+                this.inspectMarker = null;
+            }
+        },
+        async loadInspectWeather(lat, lng) {
+            this.inspectWeatherLoading = true;
+            try {
+                this.inspectWeather = await this.fetchWeatherForCoord(lat, lng);
+            } finally {
+                this.inspectWeatherLoading = false;
+            }
+        },
+        initInspectMap() {
+            if (typeof L === 'undefined') return;
+            const container = document.getElementById('inspectSchoolPinMap');
+            if (!container) return;
+            const lat = Number(this.inspectLat || 10.3157);
+            const lng = Number(this.inspectLng || 123.8854);
+            this.inspectMap = L.map(container).setView([lat, lng], 14);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors',
+                maxZoom: 19
+            }).addTo(this.inspectMap);
+            this.inspectMarker = L.marker([lat, lng], { draggable: this.canAddSchool }).addTo(this.inspectMap);
+            this.inspectMarker.bindPopup(`<b>${this.inspectSchool?.school_name || ''}</b><br>ID: ${this.inspectSchool?.school_id || ''}`).openPopup();
+            if (this.canAddSchool) {
+                this.inspectMap.on('click', (e) => this.updateInspectPin(e.latlng.lat, e.latlng.lng));
+                this.inspectMarker.on('dragend', (ev) => {
+                    const p = ev.target.getLatLng();
+                    this.updateInspectPin(p.lat, p.lng);
+                });
+            }
+        },
+        updateInspectPin(lat, lng) {
+            this.inspectLat = Number(Number(lat).toFixed(6));
+            this.inspectLng = Number(Number(lng).toFixed(6));
+            if (this.inspectMarker) this.inspectMarker.setLatLng([this.inspectLat, this.inspectLng]);
+            this.loadInspectWeather(this.inspectLat, this.inspectLng);
+        },
+        async saveInspectPin() {
+            if (!this.inspectSchool || this.inspectLat === null || this.inspectLng === null) return;
+            this.savingInspectPin = true;
+            try {
+                const res = await fetch(`/api/v1/schools/${this.inspectSchool.id}/coordinates`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ latitude: this.inspectLat, longitude: this.inspectLng })
+                });
+                const data = await res.json();
+                if (!res.ok) return alert(data.error || 'Failed to save coordinates.');
+                this.inspectSchool.latitude = this.inspectLat;
+                this.inspectSchool.longitude = this.inspectLng;
+                this.inspectSchool.pin_verified = 1;
+                this.toast = `Saved GPS pin (${this.inspectLat.toFixed(6)}, ${this.inspectLng.toFixed(6)}) for ${this.inspectSchool.school_name}.`;
+                setTimeout(() => this.toast = '', 4500);
+            } finally {
+                this.savingInspectPin = false;
+            }
         },
         destroyAddMap() {
             if (this.addMap) {
@@ -724,6 +983,7 @@ function schoolsDirectory() {
             const fixedLng = Number(lng).toFixed(6);
             this.addForm.latitude = fixedLat;
             this.addForm.longitude = fixedLng;
+            this.fetchWeatherForCoord(fixedLat, fixedLng).then(w => { if (w) this.addPinWeather = w; });
 
             if (!this.addMap) return;
             if (!this.addMapMarker) {
@@ -732,6 +992,7 @@ function schoolsDirectory() {
                     const pos = ev.target.getLatLng();
                     this.addForm.latitude = Number(pos.lat).toFixed(6);
                     this.addForm.longitude = Number(pos.lng).toFixed(6);
+                    this.fetchWeatherForCoord(pos.lat, pos.lng).then(w => { if (w) this.addPinWeather = w; });
                 });
             } else {
                 this.addMapMarker.setLatLng([Number(fixedLat), Number(fixedLng)]);
@@ -745,11 +1006,13 @@ function schoolsDirectory() {
             const lng = Number(this.addForm.longitude);
             if (this.addForm.latitude !== '' && this.addForm.longitude !== '' && Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
                 if (this.addMap) this.setAddMapPin(lat, lng, true);
+                else this.fetchWeatherForCoord(lat, lng).then(w => { if (w) this.addPinWeather = w; });
             }
         },
         clearAddMapPin() {
             this.addForm.latitude = '';
             this.addForm.longitude = '';
+            this.addPinWeather = null;
             if (this.addMapMarker && this.addMap) {
                 this.addMap.removeLayer(this.addMapMarker);
                 this.addMapMarker = null;
