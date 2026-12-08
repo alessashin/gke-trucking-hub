@@ -92,6 +92,39 @@
             </div>
         </header>
 
+        <!-- Explicit Top GPS Status Strip (Always Visible: Live / Weak / Blocked + 1-Tap Action) -->
+        <div class="px-3.5 py-1.5 border-b flex items-center justify-between gap-2 text-[10px] flex-shrink-0 transition-colors"
+             :class="gpsQualityTier === 'blocked'
+                ? 'bg-rose-950 text-rose-100 border-rose-800'
+                : (gpsQualityTier === 'weak'
+                    ? 'bg-amber-950/90 text-amber-100 border-amber-800'
+                    : 'bg-emerald-950/90 text-emerald-100 border-emerald-800/80')">
+            <button type="button" @click="handleGpsPillClick()"
+                    class="flex items-center gap-1.5 font-black tracking-wide truncate text-left">
+                <span class="w-2 h-2 rounded-full flex-shrink-0"
+                      :class="gpsQualityTier === 'live'
+                        ? 'bg-emerald-400 animate-pulse'
+                        : (gpsQualityTier === 'weak' ? 'bg-amber-400' : 'bg-rose-400 animate-pulse')"></span>
+                <span class="truncate" x-text="gpsPillText"></span>
+            </button>
+            <div class="flex items-center gap-1.5 flex-shrink-0">
+                <span x-show="gpsQualityTier === 'live' && Number.isFinite(gpsState.lat)" x-cloak
+                      class="hidden sm:inline font-mono text-[9px] opacity-80"
+                      x-text="Number(gpsState.lat || 0).toFixed(5) + ', ' + Number(gpsState.lng || 0).toFixed(5)"></span>
+                <button type="button"
+                        @click="gpsQualityTier === 'blocked' ? openGpsHelpSheet() : refreshDeviceGps()"
+                        :disabled="gpsRefreshing"
+                        class="px-2 py-0.5 rounded-md font-black text-[9px] border transition disabled:opacity-60"
+                        :class="gpsQualityTier === 'blocked'
+                            ? 'bg-rose-600 hover:bg-rose-500 text-white border-rose-400/60'
+                            : (gpsQualityTier === 'weak'
+                                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 border-amber-300'
+                                : 'bg-white/15 hover:bg-white/25 text-white border-white/25')">
+                    <span x-text="gpsRefreshing ? 'Locating...' : (gpsQualityTier === 'blocked' ? 'Enable GPS' : '↻ Refresh GPS')"></span>
+                </button>
+            </div>
+        </div>
+
         <!-- Scrollable Body -->
         <main class="flex-1 overflow-y-auto p-3.5 space-y-4">
 
@@ -435,12 +468,18 @@
                     <div class="flex items-center justify-between gap-2 pt-0.5">
                         <span class="opacity-70 flex-shrink-0">Device GPS:</span>
                         <div class="flex items-center gap-1.5 min-w-0">
-                            <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase truncate"
-                                  :class="gpsStatusBadgeClass"
-                                  x-text="gpsStatusLabel"></span>
-                            <button type="button" @click="refreshDeviceGps()"
-                                    class="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-[9px] font-bold">
-                                Refresh
+                            <button type="button" @click="handleGpsPillClick()"
+                                    class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase truncate text-left"
+                                    :class="gpsStatusBadgeClass"
+                                    x-text="gpsStatusLabel"></button>
+                            <button type="button"
+                                    @click="gpsQualityTier === 'blocked' ? openGpsHelpSheet() : refreshDeviceGps()"
+                                    :disabled="gpsRefreshing"
+                                    class="px-1.5 py-0.5 rounded text-[9px] font-bold flex-shrink-0 transition disabled:opacity-60"
+                                    :class="gpsQualityTier === 'blocked'
+                                        ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                                        : 'bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700'">
+                                <span x-text="gpsRefreshing ? '...' : (gpsQualityTier === 'blocked' ? 'Enable' : 'Refresh GPS')"></span>
                             </button>
                         </div>
                     </div>
@@ -579,9 +618,17 @@
                 <div class="rounded-xl overflow-hidden border relative" :class="isDark ? 'bg-black border-slate-800' : 'bg-slate-900 border-slate-300'">
                     <div class="p-2 bg-slate-900/90 text-white text-xs border-b border-slate-800 flex items-center justify-between gap-2">
                         <span class="font-bold text-blue-200 truncate" x-text="selectedSlot.code + ': ' + selectedSlot.label"></span>
-                        <span class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold flex-shrink-0"
-                              :class="gpsStatusBadgeClass"
-                              x-text="gpsShortLabel"></span>
+                        <div class="flex items-center gap-1.5 flex-shrink-0">
+                            <button type="button" @click="handleGpsPillClick()"
+                                    class="px-1.5 py-0.5 rounded text-[9px] font-mono font-black flex-shrink-0"
+                                    :class="gpsStatusBadgeClass"
+                                    x-text="gpsShortLabel"></button>
+                            <button type="button"
+                                    @click="gpsQualityTier === 'blocked' ? openGpsHelpSheet() : refreshDeviceGps()"
+                                    :disabled="gpsRefreshing"
+                                    class="px-1.5 py-0.5 rounded text-[9px] font-black bg-white/15 hover:bg-white/25 text-white border border-white/20 disabled:opacity-50"
+                                    x-text="gpsRefreshing ? '...' : (gpsQualityTier === 'blocked' ? 'Enable' : '↻ Refresh GPS')"></button>
+                        </div>
                     </div>
                     <canvas id="watermarkCanvas" class="hidden"></canvas>
                     <div class="aspect-[4/3] relative flex items-center justify-center bg-black">
@@ -898,6 +945,66 @@
                 </form>
             </div>
         </div>
+
+        <!-- GPS PERMISSION & LOCATION HELP MOBILE SHEET -->
+        <div x-show="gpsHelpSheetOpen" x-cloak class="absolute inset-0 z-50 flex flex-col justify-end bg-slate-950/65 backdrop-blur-xs">
+            <div class="rounded-t-2xl shadow-2xl border-t max-h-[88%] flex flex-col overflow-hidden"
+                 :class="isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'">
+                <div class="px-4 py-3 bg-gradient-to-r from-rose-600 to-amber-600 text-white flex items-center justify-between">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="text-base leading-none">📍</span>
+                        <div class="min-w-0">
+                            <div class="text-xs font-black uppercase tracking-wider">Enable High-Accuracy GPS</div>
+                            <div class="text-[10px] text-rose-100 truncate">Required for live DepEd POD photo watermarks</div>
+                        </div>
+                    </div>
+                    <button type="button" @click="gpsHelpSheetOpen = false" class="p-1.5 rounded-lg hover:bg-white/15">
+                        <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                </div>
+
+                <div class="p-4 space-y-3 overflow-y-auto text-xs">
+                    <div class="p-2.5 rounded-xl border text-[11px] font-semibold"
+                         :class="gpsQualityTier === 'blocked'
+                            ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-900 dark:text-rose-100'
+                            : 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-100'">
+                        <div class="font-black" x-text="'Current GPS Status: ' + gpsPillText"></div>
+                        <div x-show="gpsErrorMessage" class="mt-0.5 opacity-90" x-text="gpsErrorMessage"></div>
+                        <div class="mt-1 opacity-85">
+                            Without live GPS, photo watermarks will stamp <span class="font-black">School Pin Fallback</span> coordinates instead of <span class="font-black">Device GPS (±Xm)</span>.
+                        </div>
+                    </div>
+
+                    <div class="space-y-2">
+                        <div class="text-[11px] font-black uppercase tracking-wider text-royal-600 dark:text-blue-300">
+                            How to Allow Location in Chrome / Android
+                        </div>
+                        <ol class="space-y-1.5 text-[11px] list-decimal list-inside leading-relaxed"
+                            :class="isDark ? 'text-slate-300' : 'text-slate-700'">
+                            <li>Tap the <strong>Tune / Lock icon</strong> on the left side of Chrome&rsquo;s address bar.</li>
+                            <li>Tap <strong>Permissions</strong> &rarr; <strong>Location</strong> and switch it to <strong>Allow</strong>.</li>
+                            <li>Open Android <strong>Settings &rarr; Location</strong> and make sure <strong>Use Location</strong> &amp; <strong>Google Location Accuracy</strong> are turned ON.</li>
+                            <li>Step near an open window or outdoors, then tap <strong>Retry / Enable GPS Now</strong> below.</li>
+                        </ol>
+                        <div class="text-[10px] opacity-75 pt-1">
+                            <strong>iPhone / Safari:</strong> Settings &rarr; Privacy &amp; Security &rarr; Location Services &rarr; Safari Websites &rarr; <em>While Using the App</em> + <em>Precise Location</em>.
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-2 pt-2">
+                        <button type="button" @click="gpsHelpSheetOpen = false"
+                                class="px-4 py-2.5 rounded-xl border font-bold text-xs"
+                                :class="isDark ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-700'">
+                            Close
+                        </button>
+                        <button type="button" @click="requestGpsAccess()" :disabled="gpsRefreshing"
+                                class="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-royal-600 hover:from-emerald-500 hover:to-royal-500 disabled:opacity-50 text-white font-black text-xs shadow-sm transition">
+                            <span x-text="gpsRefreshing ? 'Requesting High-Accuracy GPS...' : '📍 Retry / Enable GPS Now'"></span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <script>
@@ -1199,7 +1306,11 @@
                 routingMode: 'osrm',
                 routeDistanceKm: '0.0',
 
-                // Live Device GPS state with cached GPS & School Pin fallback
+                // Live Device GPS state with permission tracking & School Pin fallback
+                gpsPermissionState: 'prompt', // 'granted' | 'prompt' | 'denied' | 'unavailable'
+                gpsErrorMessage: '',
+                gpsRefreshing: false,
+                gpsHelpSheetOpen: false,
                 gpsState: {
                     lat: null,
                     lng: null,
@@ -1348,29 +1459,69 @@
                     };
                 },
 
-                get gpsStatusLabel() {
-                    if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat)) {
-                        const acc = Number.isFinite(this.gpsState.accuracy) ? ` ±${Math.round(this.gpsState.accuracy)}m` : '';
-                        return `Live GPS${acc}`;
+                get hasFreshDeviceGps() {
+                    const tenMinMs = 10 * 60 * 1000;
+                    return this.gpsPermissionState !== 'denied'
+                        && this.gpsPermissionState !== 'unavailable'
+                        && this.gpsState.source === 'device_gps'
+                        && Number.isFinite(this.gpsState.lat)
+                        && Number.isFinite(this.gpsState.lng)
+                        && (Date.now() - Number(this.gpsState.updatedAt || 0)) <= tenMinMs;
+                },
+                get gpsQualityTier() {
+                    if (this.gpsPermissionState === 'denied' || this.gpsPermissionState === 'unavailable') {
+                        return 'blocked';
+                    }
+                    if (this.hasFreshDeviceGps) {
+                        if (Number.isFinite(this.gpsState.accuracy) && this.gpsState.accuracy > 50) {
+                            return 'weak';
+                        }
+                        return 'live';
                     }
                     if (this.gpsState.source === 'cached_gps' && Number.isFinite(this.gpsState.lat)) {
-                        return 'Cached GPS';
+                        return 'weak';
                     }
-                    return 'School Pin Fallback';
+                    return 'weak';
+                },
+                get gpsPillText() {
+                    if (this.gpsQualityTier === 'blocked') {
+                        return 'GPS BLOCKED — Tap to Enable';
+                    }
+                    if (this.hasFreshDeviceGps) {
+                        const acc = Number.isFinite(this.gpsState.accuracy) ? Math.round(this.gpsState.accuracy) : null;
+                        if (acc !== null && acc > 50) return `GPS WEAK (±${acc}m)`;
+                        return acc !== null ? `GPS LIVE (±${acc}m)` : 'GPS LIVE';
+                    }
+                    if (this.gpsState.source === 'cached_gps' && Number.isFinite(this.gpsState.lat)) {
+                        const acc = Number.isFinite(this.gpsState.accuracy) ? ` ±${Math.round(this.gpsState.accuracy)}m` : '';
+                        return `GPS WEAK (Cached${acc})`;
+                    }
+                    return 'GPS WEAK (Acquiring / School Pin Fallback)';
+                },
+                get gpsStatusLabel() {
+                    return this.gpsPillText;
                 },
                 get gpsShortLabel() {
-                    if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat)) return 'GPS LIVE';
-                    if (this.gpsState.source === 'cached_gps' && Number.isFinite(this.gpsState.lat)) return 'GPS CACHED';
-                    return 'SCHOOL PIN';
-                },
-                get gpsStatusBadgeClass() {
-                    if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat)) {
-                        return 'bg-emerald-100 text-emerald-800';
+                    if (this.gpsQualityTier === 'blocked') return 'GPS BLOCKED — Tap to Enable';
+                    if (this.hasFreshDeviceGps) {
+                        const acc = Number.isFinite(this.gpsState.accuracy) ? Math.round(this.gpsState.accuracy) : null;
+                        if (acc !== null && acc > 50) return `GPS WEAK (±${acc}m)`;
+                        return acc !== null ? `GPS LIVE (±${acc}m)` : 'GPS LIVE';
                     }
                     if (this.gpsState.source === 'cached_gps' && Number.isFinite(this.gpsState.lat)) {
-                        return 'bg-amber-100 text-amber-900';
+                        const acc = Number.isFinite(this.gpsState.accuracy) ? Math.round(this.gpsState.accuracy) : null;
+                        return acc !== null ? `GPS WEAK (±${acc}m)` : 'GPS WEAK';
                     }
-                    return 'bg-slate-200 text-slate-700';
+                    return 'SCHOOL PIN FALLBACK';
+                },
+                get gpsStatusBadgeClass() {
+                    if (this.gpsQualityTier === 'blocked') {
+                        return 'bg-rose-600 text-white';
+                    }
+                    if (this.gpsQualityTier === 'live') {
+                        return 'bg-emerald-100 text-emerald-800';
+                    }
+                    return 'bg-amber-100 text-amber-900';
                 },
 
                 normalizeStatus(st) {
@@ -1422,6 +1573,7 @@
                     // 1. Load & migrate IndexedDB offline queue + per-stop draft photos + cached GPS + offline watermark logo
                     await this.initOfflineStorage();
                     this.preloadWatermarkLogo();
+                    await this.initGpsPermissionWatcher();
                     this.startGeolocation();
 
                     // 2. Debounced reconnect handler (prevents duplicate sync bursts when signal flickers)
@@ -1584,38 +1736,46 @@
                     ctx.restore();
 
                     // Proportional Mini GPS Pin Box (bottom-left)
-                    const boxW = Math.max(112, Math.round(targetW * 0.16));
+                    const boxW = Math.max(122, Math.round(targetW * 0.17));
                     const boxH = Math.round(boxW * 0.68);
                     const mx = pad;
                     const my = targetH - boxH - pad;
                     ctx.save();
                     ctx.fillStyle = 'rgba(255,255,255,0.93)';
                     ctx.fillRect(mx, my, boxW, boxH);
-                    ctx.strokeStyle = '#0e265c';
+                    ctx.strokeStyle = coords.source === 'device_gps' ? '#047857' : '#b45309';
                     ctx.lineWidth = 2;
                     ctx.strokeRect(mx, my, boxW, boxH);
                     ctx.fillStyle = '#bfdbfe';
                     ctx.fillRect(mx + 4, my + 4, boxW - 8, boxH - 22);
-                    ctx.fillStyle = '#ef4444';
+                    ctx.fillStyle = coords.source === 'device_gps' ? '#16a34a' : '#ef4444';
                     ctx.beginPath();
                     ctx.arc(mx + boxW / 2, my + (boxH - 18) / 2, Math.max(4, Math.round(boxW * 0.045)), 0, Math.PI * 2);
                     ctx.fill();
                     ctx.fillStyle = '#0e265c';
-                    ctx.font = `bold ${Math.max(8, Math.round(boxW * 0.072))}px sans-serif`;
+                    ctx.font = `bold ${Math.max(8, Math.round(boxW * 0.068))}px sans-serif`;
                     ctx.textAlign = 'center';
-                    ctx.fillText(`${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`, mx + boxW / 2, my + boxH - 6);
+                    ctx.fillText(`${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}`, mx + boxW / 2, my + boxH - 6);
                     ctx.restore();
 
                     // Proportional Right-Aligned Metadata Watermark (bottom-right)
-                    const fontSize = Math.max(13, Math.round(unit * 0.025));
+                    const fontSize = Math.max(13, Math.round(unit * 0.024));
                     const lineGap = Math.round(fontSize * 1.28);
                     const nowStr = new Date().toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit', hour: 'numeric', minute: '2-digit' });
                     const altStr = `${Math.round(coords.altitude * 10) / 10}msnm`;
+                    const isLiveGps = coords.source === 'device_gps';
+                    const accSuffix = isLiveGps && Number.isFinite(coords.accuracy) ? ` (±${Math.round(coords.accuracy)}m)` : '';
+                    const sourceBadge = coords.sourceLabel || (isLiveGps ? `Device GPS${accSuffix}` : 'School Pin Fallback');
+                    const coordLine = `${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}${accSuffix}`;
+                    const locParts = [
+                        `${this.activeSchool.municipality}${this.activeSchool.province ? ', ' + this.activeSchool.province : ''}`.trim(),
+                        this.activeSchool.region || ''
+                    ].filter(Boolean).join(' • ');
                     const lines = [
                         `[${this.activeSchool.projectCode || 'SME2'}] ${this.activeSchool.school_id} • ${this.activeSchool.name}`.slice(0, 56),
-                        `${nowStr} • ${coords.tag}`,
-                        `${this.activeSchool.municipality}${this.activeSchool.province ? ', ' + this.activeSchool.province : ''}`.trim(),
-                        this.activeSchool.region || '',
+                        `${nowStr} • ${sourceBadge}`,
+                        `GPS: ${coordLine}`,
+                        locParts,
                         `Alt: ${altStr} • ${this.activeSchool.truckPlate || 'GKE'}`
                     ].filter(Boolean);
 
@@ -1700,36 +1860,106 @@
                     }
                 },
 
-                startGeolocation() {
-                    if (!('geolocation' in navigator)) return;
-                    const onPos = (pos) => {
-                        const c = pos.coords;
-                        if (!c || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return;
-                        this.gpsState = {
-                            lat: c.latitude,
-                            lng: c.longitude,
-                            altitude: Number.isFinite(c.altitude) ? c.altitude : null,
-                            accuracy: Number.isFinite(c.accuracy) ? c.accuracy : null,
-                            source: 'device_gps',
-                            updatedAt: Date.now()
-                        };
-                        const persist = {
-                            lat: this.gpsState.lat,
-                            lng: this.gpsState.lng,
-                            altitude: this.gpsState.altitude,
-                            accuracy: this.gpsState.accuracy,
-                            updatedAt: this.gpsState.updatedAt
-                        };
-                        try { localStorage.setItem('gke_driver_last_gps', JSON.stringify(persist)); } catch (_) {}
-                        GkeDriverStore.putCache('last_known_gps', persist);
-                    };
-                    const onErr = () => {
-                        if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat)) {
-                            this.gpsState.source = 'cached_gps';
-                        }
-                    };
-                    const opts = { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 };
+                async initGpsPermissionWatcher() {
+                    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+                        this.gpsPermissionState = 'unavailable';
+                        this.gpsErrorMessage = 'Geolocation is not supported on this browser/device.';
+                        return;
+                    }
+                    if (!navigator.permissions || typeof navigator.permissions.query !== 'function') {
+                        return;
+                    }
                     try {
+                        const status = await navigator.permissions.query({ name: 'geolocation' });
+                        if (status && status.state) {
+                            this.gpsPermissionState = status.state;
+                            if (status.state === 'denied') {
+                                this.gpsErrorMessage = 'Location access is blocked in browser settings.';
+                            }
+                            status.onchange = () => {
+                                this.gpsPermissionState = status.state;
+                                if (status.state === 'granted') {
+                                    this.gpsErrorMessage = '';
+                                    this.gpsHelpSheetOpen = false;
+                                    this.startGeolocation(true);
+                                } else if (status.state === 'denied') {
+                                    this.gpsErrorMessage = 'Location access is blocked in browser settings.';
+                                }
+                            };
+                        }
+                    } catch (_) {
+                        // Fallback cleanly for browsers (e.g., iOS Safari versions) without Permissions API geolocation support
+                    }
+                },
+
+                openGpsHelpSheet() {
+                    this.gpsHelpSheetOpen = true;
+                    this.$nextTick(() => safeCreateIcons());
+                },
+
+                handleGpsPillClick() {
+                    if (this.gpsQualityTier === 'blocked') {
+                        this.openGpsHelpSheet();
+                    } else {
+                        this.refreshDeviceGps();
+                    }
+                },
+
+                applyGpsPosition(pos) {
+                    const c = pos?.coords;
+                    if (!c || !Number.isFinite(c.latitude) || !Number.isFinite(c.longitude)) return false;
+                    this.gpsPermissionState = 'granted';
+                    this.gpsErrorMessage = '';
+                    this.gpsHelpSheetOpen = false;
+                    this.gpsState = {
+                        lat: c.latitude,
+                        lng: c.longitude,
+                        altitude: Number.isFinite(c.altitude) ? c.altitude : null,
+                        accuracy: Number.isFinite(c.accuracy) ? c.accuracy : null,
+                        source: 'device_gps',
+                        updatedAt: Date.now()
+                    };
+                    const persist = {
+                        lat: this.gpsState.lat,
+                        lng: this.gpsState.lng,
+                        altitude: this.gpsState.altitude,
+                        accuracy: this.gpsState.accuracy,
+                        updatedAt: this.gpsState.updatedAt
+                    };
+                    try { localStorage.setItem('gke_driver_last_gps', JSON.stringify(persist)); } catch (_) {}
+                    GkeDriverStore.putCache('last_known_gps', persist);
+                    return true;
+                },
+
+                handleGpsError(err) {
+                    const code = Number(err?.code || 0);
+                    if (code === 1) {
+                        this.gpsPermissionState = 'denied';
+                        this.gpsErrorMessage = err?.message || 'Location permission was denied by the browser.';
+                    } else if (code === 2) {
+                        this.gpsErrorMessage = 'GPS position unavailable — move outdoors with clear sky view.';
+                    } else if (code === 3) {
+                        this.gpsErrorMessage = 'High-accuracy GPS fix timed out — tap Refresh GPS to retry.';
+                    }
+                    if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat)) {
+                        this.gpsState.source = 'cached_gps';
+                    }
+                },
+
+                startGeolocation(forceRestart = false) {
+                    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+                        this.gpsPermissionState = 'unavailable';
+                        this.gpsErrorMessage = 'Geolocation is not supported on this device.';
+                        return;
+                    }
+                    const onPos = (pos) => this.applyGpsPosition(pos);
+                    const onErr = (err) => this.handleGpsError(err);
+                    const opts = { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 };
+                    try {
+                        if (forceRestart && this.gpsWatchId !== null) {
+                            try { navigator.geolocation.clearWatch(this.gpsWatchId); } catch (_) {}
+                            this.gpsWatchId = null;
+                        }
                         navigator.geolocation.getCurrentPosition(onPos, onErr, opts);
                         if (this.gpsWatchId === null) {
                             this.gpsWatchId = navigator.geolocation.watchPosition(onPos, onErr, opts);
@@ -1737,58 +1967,87 @@
                     } catch (_) {}
                 },
 
-                refreshDeviceGps() {
-                    if (!('geolocation' in navigator)) {
-                        this.showBanner('Device GPS not supported — using school pin fallback.', 'warn', 3000);
+                requestGpsAccess() {
+                    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+                        this.gpsPermissionState = 'unavailable';
+                        this.gpsErrorMessage = 'Geolocation is not supported by this browser.';
+                        this.showBanner('Device GPS not supported — watermarks will use School Pin Fallback.', 'warn', 4000);
                         return;
                     }
+                    this.gpsRefreshing = true;
                     navigator.geolocation.getCurrentPosition(
                         (pos) => {
-                            const c = pos.coords;
-                            this.gpsState = {
-                                lat: c.latitude,
-                                lng: c.longitude,
-                                altitude: Number.isFinite(c.altitude) ? c.altitude : null,
-                                accuracy: Number.isFinite(c.accuracy) ? c.accuracy : null,
-                                source: 'device_gps',
-                                updatedAt: Date.now()
-                            };
-                            const persist = { lat: c.latitude, lng: c.longitude, altitude: this.gpsState.altitude, accuracy: this.gpsState.accuracy, updatedAt: this.gpsState.updatedAt };
-                            try { localStorage.setItem('gke_driver_last_gps', JSON.stringify(persist)); } catch (_) {}
-                            GkeDriverStore.putCache('last_known_gps', persist);
-                            this.showBanner(`Live GPS locked (±${Math.round(c.accuracy || 0)}m).`, 'ok', 2500);
+                            this.gpsRefreshing = false;
+                            this.applyGpsPosition(pos);
+                            this.startGeolocation(true);
+                            const acc = Number.isFinite(pos?.coords?.accuracy) ? Math.round(pos.coords.accuracy) : null;
+                            const label = acc !== null && acc > 50 ? `GPS WEAK (±${acc}m)` : (acc !== null ? `GPS LIVE (±${acc}m)` : 'GPS LIVE');
+                            this.showBanner(`${label} locked — photo watermarks will stamp Device GPS.`, acc !== null && acc > 50 ? 'warn' : 'ok', 3500);
                         },
-                        () => {
-                            this.showBanner(
-                                Number.isFinite(this.gpsState.lat) ? 'GPS signal weak — using cached device GPS.' : 'GPS unavailable — using school pin coordinates.',
-                                'warn',
-                                3500
-                            );
+                        (err) => {
+                            this.gpsRefreshing = false;
+                            this.handleGpsError(err);
+                            if (Number(err?.code || 0) === 1) {
+                                this.openGpsHelpSheet();
+                                this.showBanner('Location permission blocked — follow the Chrome/Android steps to enable GPS.', 'error', 5000);
+                            } else {
+                                this.showBanner(this.gpsErrorMessage || 'Could not acquire GPS fix — tap Refresh GPS outdoors.', 'warn', 4000);
+                            }
                         },
-                        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+                        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+                    );
+                },
+
+                refreshDeviceGps() {
+                    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+                        this.gpsPermissionState = 'unavailable';
+                        this.openGpsHelpSheet();
+                        this.showBanner('Device GPS not supported — using School Pin Fallback.', 'warn', 3500);
+                        return;
+                    }
+                    this.gpsRefreshing = true;
+                    navigator.geolocation.getCurrentPosition(
+                        (pos) => {
+                            this.gpsRefreshing = false;
+                            this.applyGpsPosition(pos);
+                            if (this.gpsWatchId === null) this.startGeolocation(false);
+                            const acc = Number.isFinite(pos?.coords?.accuracy) ? Math.round(pos.coords.accuracy) : null;
+                            if (acc !== null && acc > 50) {
+                                this.showBanner(`GPS WEAK (±${acc}m) — move closer to open sky and tap Refresh GPS.`, 'warn', 3500);
+                            } else {
+                                this.showBanner(`GPS LIVE${acc !== null ? ` (±${acc}m)` : ''} locked.`, 'ok', 2800);
+                            }
+                        },
+                        (err) => {
+                            this.gpsRefreshing = false;
+                            this.handleGpsError(err);
+                            if (Number(err?.code || 0) === 1) {
+                                this.openGpsHelpSheet();
+                                this.showBanner('GPS BLOCKED — allow Location access to stamp live Device GPS.', 'error', 4500);
+                            } else {
+                                this.showBanner(
+                                    this.gpsErrorMessage || 'GPS unavailable — watermarks will stamp School Pin Fallback.',
+                                    'warn',
+                                    3500
+                                );
+                            }
+                        },
+                        { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
                     );
                 },
 
                 resolveCaptureCoords() {
-                    const tenMinMs = 10 * 60 * 1000;
-                    if (this.gpsState.source === 'device_gps' && Number.isFinite(this.gpsState.lat) && Number.isFinite(this.gpsState.lng) && (Date.now() - this.gpsState.updatedAt) <= tenMinMs) {
+                    if (this.hasFreshDeviceGps) {
+                        const acc = Number.isFinite(this.gpsState.accuracy) ? Math.round(this.gpsState.accuracy) : null;
+                        const label = acc !== null ? `Device GPS (±${acc}m)` : 'Device GPS';
                         return {
                             lat: this.gpsState.lat,
                             lng: this.gpsState.lng,
                             altitude: Number.isFinite(this.gpsState.altitude) ? this.gpsState.altitude : (parseFloat(this.activeSchool.altitude) || 0),
                             accuracy: this.gpsState.accuracy,
                             source: 'device_gps',
-                            tag: Number.isFinite(this.gpsState.accuracy) ? `GPS ±${Math.round(this.gpsState.accuracy)}m` : 'LIVE GPS'
-                        };
-                    }
-                    if (Number.isFinite(this.gpsState.lat) && Number.isFinite(this.gpsState.lng)) {
-                        return {
-                            lat: this.gpsState.lat,
-                            lng: this.gpsState.lng,
-                            altitude: Number.isFinite(this.gpsState.altitude) ? this.gpsState.altitude : (parseFloat(this.activeSchool.altitude) || 0),
-                            accuracy: this.gpsState.accuracy,
-                            source: 'cached_gps',
-                            tag: 'CACHED GPS'
+                            sourceLabel: label,
+                            tag: label
                         };
                     }
                     return {
@@ -1797,7 +2056,8 @@
                         altitude: parseFloat(this.activeSchool.altitude) || 0,
                         accuracy: null,
                         source: 'school_pin',
-                        tag: 'SCHOOL PIN'
+                        sourceLabel: 'School Pin Fallback',
+                        tag: 'School Pin Fallback'
                     };
                 },
 
