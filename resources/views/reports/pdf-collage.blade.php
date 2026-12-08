@@ -204,39 +204,9 @@
             display: block;
         }
 
-        /* Self-Contained Receiver Strip & Footer (zero Tailwind CDN dependency) */
+        /* Self-Contained Footer (zero Tailwind CDN dependency) */
         .collage-bottom {
             flex: 0 0 auto;
-        }
-        .receiver-strip {
-            padding: 7px 10px;
-            background: #f8fafc;
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 8px;
-            font-size: 10px;
-            color: #1e293b;
-        }
-        .receiver-label {
-            display: block;
-            font-size: 8px;
-            font-weight: 800;
-            text-transform: uppercase;
-            color: #64748b;
-            margin-bottom: 1px;
-        }
-        .receiver-val {
-            font-weight: 800;
-            text-transform: uppercase;
-            word-break: break-word;
-            display: block;
-        }
-        .receiver-mono {
-            font-weight: 700;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-            display: block;
         }
         .collage-footer {
             padding-top: 6px;
@@ -353,31 +323,10 @@
             </div>
         </div>
 
-        <div class="collage-bottom">
-            <div class="receiver-strip">
-                <div>
-                    <span class="receiver-label">Received By</span>
-                    <span class="receiver-val">{{ $receiverName ?? 'BERLYN C. MALONES' }}</span>
-                </div>
-                <div>
-                    <span class="receiver-label">Position</span>
-                    <span class="receiver-val">{{ $receiverPosition ?? 'TEACHER V / SCHOOL HEAD' }}</span>
-                </div>
-                <div>
-                    <span class="receiver-label">Contact No.</span>
-                    <span class="receiver-mono">{{ $receiverContact ?? '0917-474-6258' }}</span>
-                </div>
-                <div>
-                    <span class="receiver-label">Date Received</span>
-                    <span class="receiver-mono">{{ $dateReceived ?? '2026-10-27' }}</span>
-                </div>
-            </div>
-
-            <footer class="collage-footer">
-                <span>GKE TRUCKING SERVICES &bull; {{ $projectCode ?? 'SME2' }} &bull; SIGNATORY &amp; INSPECTOR ID PHOTOS</span>
-                <span>PAGE 2 OF 2 &bull; OFFICIAL PHYSICAL IDS (PRC / UMID / DEPED ID)</span>
-            </footer>
-        </div>
+        <footer class="collage-bottom collage-footer">
+            <span>GKE TRUCKING SERVICES &bull; {{ $projectCode ?? 'SME2' }} &bull; SIGNATORY &amp; INSPECTOR ID PHOTOS</span>
+            <span>PAGE 2 OF 2 &bull; OFFICIAL PHYSICAL IDS (PRC / UMID / DEPED ID)</span>
+        </footer>
     </section>
 
 </body>

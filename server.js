@@ -1671,12 +1671,52 @@ async function handleRequest(req, res) {
                     allDivisions.add(r.division);
                 }
             }
+            const allSchoolRegRows = await db.query(
+                `SELECT DISTINCT region FROM schools WHERE region IS NOT NULL AND region != ''`
+            );
+            const allUserRegRows = await db.query(
+                `SELECT DISTINCT assigned_region FROM users WHERE assigned_region IS NOT NULL AND assigned_region != '' AND assigned_region != 'All Regions'`
+            );
+            const allProjectRegions = sortRegionNames([
+                ...allSchoolRegRows.map(r => r.region),
+                ...allUserRegRows.map(r => r.assigned_region)
+            ]);
+
             return sendJson(res, {
                 project_id: activeProjectId,
                 project: activeProject,
                 regions,
+                all_project_regions: allProjectRegions,
                 divisions: [...allDivisions].sort(),
                 divisions_by_region: divisionsByRegion
+            });
+        }
+
+        // 0C. Live Duplicate DepEd School ID Lookup (Scoped to Active Project)
+        if (pathname === '/api/v1/schools/check-id' && method === 'GET') {
+            const sid = String(url.searchParams.get('school_id') || '').trim();
+            if (!/^\d{6}$/.test(sid)) {
+                return sendJson(res, {
+                    school_id: sid,
+                    project_id: activeProjectId,
+                    valid_format: false,
+                    exists: false,
+                    school: null
+                });
+            }
+            const existing = await db.get(
+                `SELECT id, school_id, school_name, region, division, municipality
+                 FROM schools
+                 WHERE project_id = ? AND school_id = ?
+                 LIMIT 1`,
+                [activeProjectId, sid]
+            );
+            return sendJson(res, {
+                school_id: sid,
+                project_id: activeProjectId,
+                valid_format: true,
+                exists: Boolean(existing),
+                school: existing || null
             });
         }
 
@@ -2562,6 +2602,13 @@ async function handleRequest(req, res) {
         }
 
         // 6C. Maintenance Logs CRUD (/api/v1/maintenance)
+        const computeMaintenanceSummary = (rows = []) => ({
+            total_records: rows.length,
+            active_count: rows.filter(l => l.status !== 'Completed').length,
+            completed_count: rows.filter(l => l.status === 'Completed').length,
+            total_cost: rows.reduce((sum, l) => sum + Number(l.cost_php || 0), 0)
+        });
+
         if (pathname === '/api/v1/maintenance' && method === 'GET') {
             const vParam = url.searchParams.get('vehicle');
             let logs;
@@ -2582,16 +2629,24 @@ async function handleRequest(req, res) {
                      ORDER BY m.id DESC`
                 );
             }
-            return sendJson(res, { logs });
+            return sendJson(res, { logs, summary: computeMaintenanceSummary(logs) });
         }
 
         if (pathname === '/api/v1/maintenance' && method === 'POST') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to log maintenance.' }, 403);
+            }
             const b = await readJsonBody(req);
             if (!b.vehicle_id || !b.service_type || !b.service_date) {
                 return sendJson(res, { error: 'Vehicle, service type, and service date are required.' }, 400);
             }
             const veh = await db.get('SELECT * FROM vehicles WHERE id = ?', [Number(b.vehicle_id)]);
             if (!veh) return sendJson(res, { error: 'Vehicle not found.' }, 404);
+
+            const mileageVal = Number(b.mileage_at_service ?? b.mileage ?? veh.current_mileage ?? 0);
+            const costVal = Number(b.cost_php ?? b.cost ?? 0);
+            const shopVal = String(b.mechanic_shop ?? b.shop_name ?? 'GKE Fleet Workshop').trim() || 'GKE Fleet Workshop';
+            const statusVal = String(b.status || 'Scheduled').trim();
 
             const r = await db.run(
                 `INSERT INTO maintenance_logs (vehicle_id, truck_code, service_type, service_date, mileage_at_service, cost_php, mechanic_shop, status, next_due_date, notes, created_at)
@@ -2601,27 +2656,115 @@ async function handleRequest(req, res) {
                     veh.truck_code,
                     String(b.service_type).trim(),
                     String(b.service_date).trim(),
-                    Number(b.mileage_at_service || veh.current_mileage || 0),
-                    Number(b.cost_php || 0),
-                    b.mechanic_shop || 'GKE Fleet Workshop',
-                    b.status || 'Scheduled',
-                    b.next_due_date || null,
-                    b.notes || '',
+                    Number.isFinite(mileageVal) ? Math.max(0, Math.round(mileageVal)) : 0,
+                    Number.isFinite(costVal) ? Math.max(0, costVal) : 0,
+                    shopVal,
+                    statusVal,
+                    b.next_due_date ? String(b.next_due_date).trim() : null,
+                    String(b.notes ?? '').trim(),
                     new Date().toISOString()
                 ]
             );
-            if (b.status === 'In Progress') {
+            if (statusVal === 'In Progress') {
                 await db.run("UPDATE vehicles SET status = 'In Maintenance' WHERE id = ?", [veh.id]);
-            } else if (b.status === 'Completed') {
-                const svcMileage = Number(b.mileage_at_service || 0);
+            } else if (statusVal === 'Completed') {
+                const svcMileage = Number.isFinite(mileageVal) ? Math.max(0, Math.round(mileageVal)) : 0;
                 await db.run("UPDATE vehicles SET status = 'Active', current_mileage = CASE WHEN current_mileage > ? THEN current_mileage ELSE ? END WHERE id = ?", [svcMileage, svcMileage, veh.id]);
             }
-            const created = await db.get('SELECT * FROM maintenance_logs WHERE id = ?', [r.lastInsertRowid]);
-            return sendJson(res, { ok: true, log: created }, 201);
+            const created = await db.get(
+                `SELECT m.*, v.plate_number, v.truck_model
+                 FROM maintenance_logs m
+                 LEFT JOIN vehicles v ON v.id = m.vehicle_id
+                 WHERE m.id = ?`,
+                [r.lastInsertRowid]
+            );
+            const allLogs = await db.query('SELECT status, cost_php FROM maintenance_logs');
+            return sendJson(res, { ok: true, log: created, summary: computeMaintenanceSummary(allLogs) }, 201);
         }
 
         const maintIdMatch = pathname.match(/^\/api\/v1\/maintenance\/(\d+)$/);
+        if (maintIdMatch && method === 'PUT') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to edit maintenance records.' }, 403);
+            }
+            const logId = Number(maintIdMatch[1]);
+            const existing = await db.get('SELECT * FROM maintenance_logs WHERE id = ?', [logId]);
+            if (!existing) return sendJson(res, { error: 'Maintenance log not found.' }, 404);
+
+            const b = await readJsonBody(req);
+            const nextVehicleId = Number(b.vehicle_id || existing.vehicle_id);
+            const veh = await db.get('SELECT * FROM vehicles WHERE id = ?', [nextVehicleId]);
+            if (!veh) return sendJson(res, { error: 'Selected vehicle not found.' }, 404);
+
+            const nextServiceType = String(b.service_type ?? existing.service_type ?? '').trim();
+            const nextServiceDate = String(b.service_date ?? existing.service_date ?? '').trim();
+            if (!nextServiceType || !nextServiceDate) {
+                return sendJson(res, { error: 'Service type and service date are required.' }, 400);
+            }
+
+            const rawMileage = b.mileage_at_service !== undefined ? b.mileage_at_service : (b.mileage !== undefined ? b.mileage : existing.mileage_at_service);
+            const nextMileage = Number.isFinite(Number(rawMileage)) ? Math.max(0, Math.round(Number(rawMileage))) : 0;
+            const rawCost = b.cost_php !== undefined ? b.cost_php : (b.cost !== undefined ? b.cost : existing.cost_php);
+            const nextCost = Number.isFinite(Number(rawCost)) ? Math.max(0, Number(rawCost)) : 0;
+            const nextShop = String(b.mechanic_shop ?? b.shop_name ?? existing.mechanic_shop ?? 'GKE Fleet Workshop').trim() || 'GKE Fleet Workshop';
+            const nextStatus = String(b.status ?? existing.status ?? 'Scheduled').trim();
+            const nextDueDate = b.next_due_date !== undefined
+                ? (String(b.next_due_date || '').trim() || null)
+                : (existing.next_due_date || null);
+            const nextNotes = b.notes !== undefined ? String(b.notes ?? '').trim() : String(existing.notes ?? '');
+
+            await db.run(
+                `UPDATE maintenance_logs SET
+                    vehicle_id = ?,
+                    truck_code = ?,
+                    service_type = ?,
+                    service_date = ?,
+                    mileage_at_service = ?,
+                    cost_php = ?,
+                    mechanic_shop = ?,
+                    status = ?,
+                    next_due_date = ?,
+                    notes = ?
+                 WHERE id = ?`,
+                [
+                    veh.id,
+                    veh.truck_code,
+                    nextServiceType,
+                    nextServiceDate,
+                    nextMileage,
+                    nextCost,
+                    nextShop,
+                    nextStatus,
+                    nextDueDate,
+                    nextNotes,
+                    logId
+                ]
+            );
+
+            if (nextStatus === 'In Progress') {
+                await db.run("UPDATE vehicles SET status = 'In Maintenance' WHERE id = ?", [veh.id]);
+            } else if (nextStatus === 'Completed') {
+                await db.run(
+                    "UPDATE vehicles SET status = 'Active', current_mileage = CASE WHEN current_mileage > ? THEN current_mileage ELSE ? END WHERE id = ?",
+                    [nextMileage, nextMileage, veh.id]
+                );
+            }
+
+            const updated = await db.get(
+                `SELECT m.*, v.plate_number, v.truck_model
+                 FROM maintenance_logs m
+                 LEFT JOIN vehicles v ON v.id = m.vehicle_id
+                 WHERE m.id = ?`,
+                [logId]
+            );
+            const allLogs = await db.query('SELECT status, cost_php FROM maintenance_logs');
+            return sendJson(res, { ok: true, log: updated, summary: computeMaintenanceSummary(allLogs) });
+        }
+
         if (maintIdMatch && method === 'PATCH') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to update maintenance records.' }, 403);
+            }
             const logId = Number(maintIdMatch[1]);
             const b = await readJsonBody(req);
             const log = await db.get('SELECT * FROM maintenance_logs WHERE id = ?', [logId]);
@@ -2630,8 +2773,23 @@ async function handleRequest(req, res) {
             await db.run('UPDATE maintenance_logs SET status = ? WHERE id = ?', [nextStatus, logId]);
             if (nextStatus === 'Completed') {
                 await db.run("UPDATE vehicles SET status = 'Active' WHERE id = ?", [log.vehicle_id]);
+            } else if (nextStatus === 'In Progress') {
+                await db.run("UPDATE vehicles SET status = 'In Maintenance' WHERE id = ?", [log.vehicle_id]);
             }
-            return sendJson(res, { ok: true });
+            const allLogs = await db.query('SELECT status, cost_php FROM maintenance_logs');
+            return sendJson(res, { ok: true, summary: computeMaintenanceSummary(allLogs) });
+        }
+
+        if (maintIdMatch && method === 'DELETE') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to delete maintenance records.' }, 403);
+            }
+            const logId = Number(maintIdMatch[1]);
+            const existing = await db.get('SELECT * FROM maintenance_logs WHERE id = ?', [logId]);
+            if (!existing) return sendJson(res, { error: 'Maintenance log not found.' }, 404);
+            await db.run('DELETE FROM maintenance_logs WHERE id = ?', [logId]);
+            const allLogs = await db.query('SELECT status, cost_php FROM maintenance_logs');
+            return sendJson(res, { ok: true, deleted_id: logId, summary: computeMaintenanceSummary(allLogs) });
         }
 
         // 6D. Drivers CRUD & Driver-Specific School Manifest + Multi-School Assignment (Scoped to Active Project + Staff RBAC)
@@ -3668,15 +3826,15 @@ async function handleRequest(req, res) {
         }
 
         // -----------------------------------------------------------------
-        // SUPER ADMIN ONLY: Users & In-Browser Database Explorer/Editor
+        // SUPER ADMIN ONLY: Users (/api/v1/admin/users & /api/v1/users) & DB Explorer
         // -----------------------------------------------------------------
-        if (pathname.startsWith('/api/v1/admin/')) {
+        if (pathname.startsWith('/api/v1/admin/') || pathname === '/api/v1/users' || pathname.startsWith('/api/v1/users/')) {
             if (authUser.role !== 'Super Admin') {
                 return sendJson(res, { error: 'Super Admin access required.' }, 403);
             }
 
-            // Users CRUD
-            if (pathname === '/api/v1/admin/users' && method === 'GET') {
+            // Users CRUD (supports both /api/v1/admin/users and /api/v1/users)
+            if ((pathname === '/api/v1/admin/users' || pathname === '/api/v1/users') && method === 'GET') {
                 const rows = await db.query(
                     `SELECT u.id, u.name, u.email, u.role, u.project_id, u.allowed_projects, u.assigned_region, u.phone, u.license_no, u.truck_plate, u.status, u.last_login_at, u.created_at,
                             p.code as project_code, p.name as project_name
@@ -3687,35 +3845,37 @@ async function handleRequest(req, res) {
                 return sendJson(res, { users: rows });
             }
 
-            if (pathname === '/api/v1/admin/users' && method === 'POST') {
+            if ((pathname === '/api/v1/admin/users' || pathname === '/api/v1/users') && method === 'POST') {
                 const b = await readJsonBody(req);
                 if (!b.name || !b.email || !b.password) return sendJson(res, { error: 'Name, email, and password are required.' }, 400);
                 try {
+                    const assignedRegion = String(b.assigned_region ?? '').trim() || 'All Regions';
                     const r = await db.run(
                         `INSERT INTO users (name, email, password_hash, role, project_id, allowed_projects, assigned_region, phone, license_no, truck_plate, status, created_at)
                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                         [
-                            b.name,
-                            b.email.trim().toLowerCase(),
+                            String(b.name).trim(),
+                            String(b.email).trim().toLowerCase(),
                             hashPassword(b.password),
                             b.role || 'Field Driver',
                             Number(b.project_id || activeProjectId || 1),
                             b.allowed_projects || 'ALL',
-                            b.assigned_region || 'All Regions',
-                            b.phone || '',
-                            b.license_no || '',
-                            b.truck_plate || '',
+                            assignedRegion,
+                            String(b.phone || '').trim(),
+                            String(b.license_no || '').trim(),
+                            String(b.truck_plate || '').trim(),
                             b.status || 'Active',
                             new Date().toISOString()
                         ]
                     );
-                    return sendJson(res, { ok: true, id: r.lastInsertRowid }, 201);
+                    const createdUser = sanitizeUser(await db.get('SELECT * FROM users WHERE id = ?', [r.lastInsertRowid]));
+                    return sendJson(res, { ok: true, id: r.lastInsertRowid, user: createdUser }, 201);
                 } catch (err) {
                     return sendJson(res, { error: err.message }, 400);
                 }
             }
 
-            const userResetMatch = pathname.match(/^\/api\/v1\/admin\/users\/(\d+)\/reset-password$/);
+            const userResetMatch = pathname.match(/^\/api\/v1\/(?:admin\/)?users\/(\d+)\/reset-password$/);
             if (userResetMatch && method === 'POST') {
                 const uid = Number(userResetMatch[1]);
                 const b = await readJsonBody(req);
@@ -3724,26 +3884,32 @@ async function handleRequest(req, res) {
                 return sendJson(res, { ok: true });
             }
 
-            const userIdMatch = pathname.match(/^\/api\/v1\/admin\/users\/(\d+)$/);
+            const userIdMatch = pathname.match(/^\/api\/v1\/(?:admin\/)?users\/(\d+)$/);
             if (userIdMatch && method === 'PUT') {
                 const uid = Number(userIdMatch[1]);
                 const b = await readJsonBody(req);
+                const existing = await db.get('SELECT * FROM users WHERE id = ?', [uid]);
+                if (!existing) return sendJson(res, { error: 'User not found.' }, 404);
+                const assignedRegion = b.assigned_region !== undefined
+                    ? (String(b.assigned_region ?? '').trim() || 'All Regions')
+                    : (existing.assigned_region || 'All Regions');
                 await db.run(
                     `UPDATE users SET name = ?, email = ?, role = ?, project_id = ?, allowed_projects = ?, assigned_region = ?, phone = ?, truck_plate = ?, status = ? WHERE id = ?`,
                     [
-                        b.name,
-                        b.email,
-                        b.role,
-                        Number(b.project_id || 1),
-                        b.allowed_projects || 'ALL',
-                        b.assigned_region || 'All Regions',
-                        b.phone || '',
-                        b.truck_plate || '',
-                        b.status || 'Active',
+                        String(b.name ?? existing.name).trim(),
+                        String(b.email ?? existing.email).trim().toLowerCase(),
+                        b.role ?? existing.role,
+                        Number(b.project_id || existing.project_id || 1),
+                        b.allowed_projects || existing.allowed_projects || 'ALL',
+                        assignedRegion,
+                        b.phone !== undefined ? String(b.phone || '').trim() : (existing.phone || ''),
+                        b.truck_plate !== undefined ? String(b.truck_plate || '').trim() : (existing.truck_plate || ''),
+                        b.status || existing.status || 'Active',
                         uid
                     ]
                 );
-                return sendJson(res, { ok: true });
+                const updatedUser = sanitizeUser(await db.get('SELECT * FROM users WHERE id = ?', [uid]));
+                return sendJson(res, { ok: true, user: updatedUser });
             }
             if (userIdMatch && method === 'DELETE') {
                 const uid = Number(userIdMatch[1]);

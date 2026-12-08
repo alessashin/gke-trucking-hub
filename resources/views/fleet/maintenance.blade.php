@@ -121,12 +121,22 @@
                                       }"
                                       x-text="l.status"></span>
                             </td>
-                            <td class="py-3 px-4 text-right">
-                                <button x-show="l.status !== 'Completed'" @click="markCompleted(l)"
-                                        class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold text-[10px]">
-                                    Mark Completed
-                                </button>
-                                <span x-show="l.status === 'Completed'" class="text-[10px] text-emerald-600 font-bold">✓ Done</span>
+                            <td class="py-3 px-4 text-right whitespace-nowrap">
+                                <div class="inline-flex items-center justify-end gap-1.5">
+                                    <button type="button" @click="openEditModal(l)"
+                                            class="px-2.5 py-1 bg-royal-50 hover:bg-royal-100 text-royal-800 border border-royal-200 rounded font-bold text-[10px] transition">
+                                        Edit
+                                    </button>
+                                    <button x-show="l.status !== 'Completed'" type="button" @click="markCompleted(l)"
+                                            class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-bold text-[10px] transition">
+                                        Mark Completed
+                                    </button>
+                                    <span x-show="l.status === 'Completed'" class="text-[10px] text-emerald-600 font-bold px-1">✓ Done</span>
+                                    <button type="button" @click="deleteLog(l)" title="Delete service record"
+                                            class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded font-bold text-[10px] transition">
+                                        Del
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                     </template>
@@ -135,15 +145,16 @@
         </div>
     </div>
 
-    <!-- MODAL: + LOG SERVICE -->
-    <div x-show="logModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
-        <div class="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+    <!-- MODAL: + LOG / EDIT SERVICE -->
+    <div x-show="logModalOpen" x-cloak @keydown.escape.window="if (logModalOpen) closeLogModal()"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+        <div @click.away="closeLogModal()" class="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
             <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between">
                 <div class="flex items-center gap-2">
                     <i data-lucide="wrench" class="w-5 h-5 text-amber-300"></i>
-                    <h3 class="text-sm font-bold">Log Vehicle Maintenance / Service</h3>
+                    <h3 class="text-sm font-bold" x-text="editingLogId ? ('Edit Maintenance Record #' + editingLogId) : 'Log Vehicle Maintenance / Service'"></h3>
                 </div>
-                <button @click="logModalOpen = false" class="text-blue-200 hover:text-white text-lg">&times;</button>
+                <button type="button" @click="closeLogModal()" class="text-blue-200 hover:text-white text-lg">&times;</button>
             </div>
             <form @submit.prevent="submitLog()" class="p-6 space-y-4 text-xs">
                 <div class="grid grid-cols-2 gap-3">
@@ -207,9 +218,9 @@
                 </div>
 
                 <div class="pt-3 border-t flex justify-end gap-2">
-                    <button type="button" @click="logModalOpen = false" class="px-4 py-2 bg-slate-100 rounded-lg font-bold text-slate-700">Cancel</button>
-                    <button type="submit" :disabled="saving" class="px-5 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-lg font-bold shadow-xs">
-                        <span x-text="saving ? 'Saving...' : 'Save Service Log'"></span>
+                    <button type="button" @click="closeLogModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg font-bold text-slate-700 transition">Cancel</button>
+                    <button type="submit" :disabled="saving" class="px-5 py-2 bg-royal-600 hover:bg-royal-700 disabled:opacity-50 text-white rounded-lg font-bold shadow-xs transition">
+                        <span x-text="saving ? 'Saving...' : (editingLogId ? 'Update Service Log' : 'Save Service Log')"></span>
                     </button>
                 </div>
             </form>
@@ -225,6 +236,7 @@ function maintenanceApp() {
         logs: [],
         vehicleFilter: '',
         logModalOpen: false,
+        editingLogId: null,
         saving: false,
         toast: '',
         form: {
@@ -271,6 +283,7 @@ function maintenanceApp() {
             }
         },
         openLogModal() {
+            this.editingLogId = null;
             const preVeh = this.selectedVehicle || this.vehicles[0];
             this.form = {
                 vehicle_id: preVeh ? String(preVeh.id) : '',
@@ -286,27 +299,61 @@ function maintenanceApp() {
             this.logModalOpen = true;
             this.$nextTick(() => lucide.createIcons());
         },
+        openEditModal(log) {
+            this.editingLogId = Number(log.id);
+            this.form = {
+                vehicle_id: String(log.vehicle_id || ''),
+                service_type: log.service_type || '',
+                service_date: (log.service_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10),
+                mileage_at_service: Number(log.mileage_at_service || 0),
+                cost_php: Number(log.cost_php || 0),
+                mechanic_shop: log.mechanic_shop || 'GKE Central Fleet Workshop',
+                status: log.status || 'Scheduled',
+                next_due_date: (log.next_due_date || '').slice(0, 10),
+                notes: log.notes || ''
+            };
+            this.logModalOpen = true;
+            this.$nextTick(() => lucide.createIcons());
+        },
+        closeLogModal() {
+            this.logModalOpen = false;
+            this.editingLogId = null;
+        },
         syncVehicleMileage() {
+            if (this.editingLogId) return;
             const v = this.vehicles.find(x => String(x.id) === String(this.form.vehicle_id));
             if (v) this.form.mileage_at_service = Number(v.current_mileage || 0);
         },
         async submitLog() {
             this.saving = true;
             try {
-                const res = await fetch('/api/v1/maintenance', {
-                    method: 'POST',
+                const isEdit = Boolean(this.editingLogId);
+                const url = isEdit ? `/api/v1/maintenance/${this.editingLogId}` : '/api/v1/maintenance';
+                const res = await fetch(url, {
+                    method: isEdit ? 'PUT' : 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(this.form)
                 });
                 const data = await res.json();
                 if (!res.ok) return alert(data.error || 'Failed to save service log');
-                this.logModalOpen = false;
+                this.closeLogModal();
                 await this.loadLogs();
-                this.toast = `Service log saved for ${data.log?.truck_code || 'vehicle'}!`;
+                this.toast = isEdit
+                    ? `Updated service record #${data.log?.id || ''} (${data.log?.truck_code || 'vehicle'})!`
+                    : `Service log saved for ${data.log?.truck_code || 'vehicle'}!`;
                 setTimeout(() => this.toast = '', 4500);
             } finally {
                 this.saving = false;
             }
+        },
+        async deleteLog(log) {
+            if (!confirm(`Delete maintenance record "${log.service_type}" (${log.truck_code || 'VEH-' + log.vehicle_id})?`)) return;
+            const res = await fetch(`/api/v1/maintenance/${log.id}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (!res.ok) return alert(data.error || 'Failed to delete service log');
+            await this.loadLogs();
+            this.toast = `Deleted service record "${log.service_type}".`;
+            setTimeout(() => this.toast = '', 4000);
         },
         async markCompleted(log) {
             const res = await fetch(`/api/v1/maintenance/${log.id}`, {

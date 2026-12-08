@@ -255,27 +255,94 @@
                             <option value="Field Driver">Field Driver</option>
                         </select>
                     </div>
-                    <div>
+                    <div class="relative" @click.away="regionDropdownOpen = false">
                         <label class="block font-bold text-slate-600 mb-1">Assigned Region</label>
-                        <input type="text" list="userDynamicRegionsList" x-model="editingUser.assigned_region"
-                               placeholder="All Regions or type/select region..."
-                               class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
+                        <div class="relative flex items-center">
+                            <input type="text"
+                                   list="userDynamicRegionsList"
+                                   x-model="editingUser.assigned_region"
+                                   @focus="regionDropdownOpen = true"
+                                   @input="regionDropdownOpen = true"
+                                   autocomplete="off"
+                                   placeholder="Type any region (e.g. Region XI, NCR) or All Regions..."
+                                   class="w-full pl-3 pr-14 py-2 border border-slate-300 rounded-lg font-semibold focus:outline-none focus:ring-2 focus:ring-royal-500">
+                            <button type="button"
+                                    x-show="editingUser.assigned_region"
+                                    @click="editingUser.assigned_region = ''; regionDropdownOpen = true"
+                                    title="Clear region to type or pick another"
+                                    class="absolute right-7 text-slate-400 hover:text-slate-700 px-1 text-sm leading-none font-bold">&times;</button>
+                            <button type="button"
+                                    @click="regionDropdownOpen = !regionDropdownOpen"
+                                    title="Show region suggestions"
+                                    class="absolute right-1.5 text-slate-400 hover:text-royal-700 p-1">
+                                <span class="text-[10px] leading-none">▾</span>
+                            </button>
+                        </div>
+
+                        <!-- Always-accessible Region Suggestion Popover (shows ALL regions even when 'All Regions' is filled) -->
+                        <div x-show="regionDropdownOpen" x-cloak
+                             class="absolute left-0 right-0 top-full mt-1 z-30 bg-white border border-slate-200 rounded-xl shadow-xl max-h-48 overflow-y-auto py-1 text-xs">
+                            <button type="button" @click="selectUserRegion('All Regions')"
+                                    class="w-full px-3 py-1.5 text-left hover:bg-royal-50 flex items-center justify-between font-bold text-slate-800"
+                                    :class="editingUser.assigned_region === 'All Regions' ? 'bg-royal-50 text-royal-800' : ''">
+                                <span>All Regions</span>
+                                <span class="text-[9px] text-slate-400 uppercase">Nationwide</span>
+                            </button>
+
+                            <template x-if="selectedProjectRegions.length > 0">
+                                <div>
+                                    <div class="px-3 pt-1.5 pb-0.5 text-[9px] font-black uppercase tracking-wider text-royal-600 border-t border-slate-100">
+                                        Selected Contract Regions (<span x-text="selectedProjectRegions.length"></span>)
+                                    </div>
+                                    <template x-for="reg in filteredSelectedProjectRegions" :key="'proj-' + reg">
+                                        <button type="button" @click="selectUserRegion(reg)"
+                                                class="w-full px-3 py-1.5 text-left hover:bg-royal-50 font-semibold text-slate-700 flex items-center justify-between"
+                                                :class="editingUser.assigned_region === reg ? 'bg-royal-50 text-royal-800 font-bold' : ''">
+                                            <span x-text="reg"></span>
+                                            <span x-show="editingUser.assigned_region === reg" class="text-royal-600 font-black">✓</span>
+                                        </button>
+                                    </template>
+                                </div>
+                            </template>
+
+                            <template x-if="filteredOtherProjectRegions.length > 0">
+                                <div>
+                                    <div class="px-3 pt-1.5 pb-0.5 text-[9px] font-black uppercase tracking-wider text-slate-400 border-t border-slate-100">
+                                        Other Regions Across Projects
+                                    </div>
+                                    <template x-for="reg in filteredOtherProjectRegions" :key="'other-' + reg">
+                                        <button type="button" @click="selectUserRegion(reg)"
+                                                class="w-full px-3 py-1.5 text-left hover:bg-royal-50 font-semibold text-slate-600 flex items-center justify-between"
+                                                :class="editingUser.assigned_region === reg ? 'bg-royal-50 text-royal-800 font-bold' : ''">
+                                            <span x-text="reg"></span>
+                                            <span x-show="editingUser.assigned_region === reg" class="text-royal-600 font-black">✓</span>
+                                        </button>
+                                    </template>
+                                </div>
+                            </template>
+
+                            <div class="px-3 py-1.5 border-t border-slate-100 text-[10px] text-slate-400 bg-slate-50">
+                                Type any custom region name directly in the box above.
+                            </div>
+                        </div>
+
                         <datalist id="userDynamicRegionsList">
                             <option value="All Regions"></option>
-                            <template x-for="reg in regions" :key="reg">
+                            <template x-for="reg in combinedRegionSuggestions" :key="'dl-' + reg">
                                 <option :value="reg"></option>
                             </template>
                         </datalist>
                         <p class="text-[10px] text-slate-400 mt-1"
-                           x-text="regions.length > 0 ? ('Select from ' + regions.length + ' detected region(s) or type a custom region.') : 'No regions loaded yet — you can type a custom region now or upload the Excel file later.'"></p>
+                           x-text="combinedRegionSuggestions.length > 0 ? ('Pick from ' + combinedRegionSuggestions.length + ' region(s) or type any custom region freely.') : 'Type any custom region (e.g. Region XI, NCR, Sample Region) or All Regions.'"></p>
                     </div>
                 </div>
                 <div class="grid grid-cols-2 gap-3">
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Default Project / Contract</label>
-                        <select x-model="editingUser.project_id" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
+                        <select x-model.number="editingUser.project_id" @change="loadRegionsForProject(editingUser.project_id)"
+                                class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
                             <template x-for="p in projects" :key="p.id">
-                                <option :value="p.id" x-text="p.code + ' — ' + p.name"></option>
+                                <option :value="Number(p.id)" x-text="p.code + ' — ' + p.name"></option>
                             </template>
                         </select>
                     </div>
@@ -375,6 +442,9 @@ function adminUsersDbApp() {
         users: [],
         projects: window.__GKE_PROJECTS__ || [],
         regions: [],
+        selectedProjectRegions: [],
+        allProjectRegions: [],
+        regionDropdownOpen: false,
         userSearch: '',
         roleFilter: '',
         userModalOpen: false,
@@ -412,6 +482,29 @@ function adminUsersDbApp() {
         get editableCols() {
             return this.tableColumns.filter(c => !c.pk && c.name !== 'password_hash');
         },
+        get combinedRegionSuggestions() {
+            const set = new Set([...(this.selectedProjectRegions || []), ...(this.allProjectRegions || []), ...(this.regions || [])]);
+            set.delete('All Regions');
+            return [...set].filter(Boolean);
+        },
+        get filteredSelectedProjectRegions() {
+            const raw = String(this.editingUser.assigned_region || '').trim();
+            const q = raw.toLowerCase();
+            if (!q || q === 'all regions' || this.combinedRegionSuggestions.some(r => r.toLowerCase() === q)) {
+                return this.selectedProjectRegions;
+            }
+            return this.selectedProjectRegions.filter(r => r.toLowerCase().includes(q));
+        },
+        get filteredOtherProjectRegions() {
+            const projSet = new Set(this.selectedProjectRegions || []);
+            const others = (this.allProjectRegions || []).filter(r => r && r !== 'All Regions' && !projSet.has(r));
+            const raw = String(this.editingUser.assigned_region || '').trim();
+            const q = raw.toLowerCase();
+            if (!q || q === 'all regions' || this.combinedRegionSuggestions.some(r => r.toLowerCase() === q)) {
+                return others;
+            }
+            return others.filter(r => r.toLowerCase().includes(q));
+        },
 
         async init() {
             await Promise.all([this.loadUsers(), this.loadDbMeta(), this.loadRegionsAndProjects()]);
@@ -419,8 +512,44 @@ function adminUsersDbApp() {
         },
         async loadRegionsAndProjects() {
             const [rRes, pRes] = await Promise.all([fetch('/api/v1/regions'), fetch('/api/v1/projects')]);
-            if (rRes.ok) this.regions = (await rRes.json()).regions || [];
             if (pRes.ok) this.projects = (await pRes.json()).projects || this.projects;
+            if (rRes.ok) {
+                const rData = await rRes.json();
+                this.regions = rData.regions || [];
+                this.selectedProjectRegions = [...this.regions];
+                this.allProjectRegions = rData.all_project_regions || [...this.regions];
+            }
+            this.mergeRegionsFromProjectsCache();
+        },
+        mergeRegionsFromProjectsCache() {
+            const merged = new Set(this.allProjectRegions || []);
+            for (const p of (this.projects || [])) {
+                const list = Array.isArray(p.regions_json) ? p.regions_json : [];
+                for (const r of list) if (r) merged.add(r);
+            }
+            this.allProjectRegions = [...merged].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+        },
+        async loadRegionsForProject(projectId) {
+            const pid = Number(projectId || window.__GKE_PROJECT__?.id || 1);
+            const proj = (this.projects || []).find(p => Number(p.id) === pid);
+            if (proj && Array.isArray(proj.regions_json)) {
+                this.selectedProjectRegions = [...proj.regions_json];
+            }
+            try {
+                const res = await fetch('/api/v1/regions?project_id=' + encodeURIComponent(pid));
+                if (res.ok) {
+                    const data = await res.json();
+                    this.selectedProjectRegions = data.regions || [];
+                    if (Array.isArray(data.all_project_regions)) {
+                        this.allProjectRegions = data.all_project_regions;
+                        this.mergeRegionsFromProjectsCache();
+                    }
+                }
+            } catch (_) {}
+        },
+        selectUserRegion(reg) {
+            this.editingUser.assigned_region = reg;
+            this.regionDropdownOpen = false;
         },
         notify(msg) {
             this.toast = msg;
@@ -452,36 +581,52 @@ function adminUsersDbApp() {
             }
         },
         openCreateUser() {
+            const defaultProjId = Number(window.__GKE_PROJECT__?.id || this.projects[0]?.id || 1);
             this.editingUser = {
                 name: '',
                 email: '',
                 password: '',
                 role: 'Region Coordinator',
-                project_id: window.__GKE_PROJECT__?.id || 1,
+                project_id: defaultProjId,
                 allowed_projects: 'ALL',
                 assigned_region: 'All Regions',
                 phone: '',
                 truck_plate: '',
                 status: 'Active'
             };
+            this.regionDropdownOpen = false;
             this.userModalOpen = true;
+            this.loadRegionsForProject(defaultProjId);
         },
         openEditUser(u) {
-            this.editingUser = { ...u };
+            const projId = Number(u.project_id || window.__GKE_PROJECT__?.id || 1);
+            this.editingUser = {
+                ...u,
+                project_id: projId,
+                assigned_region: u.assigned_region ?? 'All Regions'
+            };
+            this.regionDropdownOpen = false;
             this.userModalOpen = true;
+            this.loadRegionsForProject(projId);
         },
         async saveUser() {
             const isEdit = Boolean(this.editingUser.id);
             const url = isEdit ? `/api/v1/admin/users/${this.editingUser.id}` : '/api/v1/admin/users';
+            const payload = {
+                ...this.editingUser,
+                assigned_region: String(this.editingUser.assigned_region || '').trim() || 'All Regions'
+            };
             const res = await fetch(url, {
                 method: isEdit ? 'PUT' : 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(this.editingUser)
+                body: JSON.stringify(payload)
             });
             const data = await res.json();
             if (!res.ok) return alert(data.error || 'Failed to save user');
             this.userModalOpen = false;
+            this.regionDropdownOpen = false;
             await this.loadUsers();
+            await this.loadRegionsAndProjects();
             await this.loadDbMeta();
             this.notify(isEdit ? 'User account updated.' : 'New user account created.');
         },

@@ -304,14 +304,31 @@
                         <div>
                             <label class="block font-bold text-slate-700 mb-1">DepEd School ID (6 digits) *</label>
                             <input type="text" x-model="addForm.school_id"
-                                   @input="addForm.school_id = addForm.school_id.replace(/\D/g, '').slice(0, 6)"
+                                   @input="onSchoolIdInput()"
+                                   @keyup="onSchoolIdInput()"
                                    inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required
                                    placeholder="e.g. 131234"
-                                   class="w-full px-3 py-2 border rounded-lg font-mono font-bold tracking-wider focus:outline-none focus:ring-2 focus:ring-royal-500"
-                                   :class="addForm.school_id.length === 0 ? 'border-slate-300' : (/^\d{6}$/.test(addForm.school_id) ? 'border-emerald-400 bg-emerald-50/40 text-emerald-900' : 'border-amber-400 bg-amber-50/40 text-amber-900')">
-                            <p class="text-[10px] mt-1"
-                               :class="addForm.school_id.length > 0 && !/^\d{6}$/.test(addForm.school_id) ? 'text-amber-700 font-semibold' : 'text-slate-400'"
-                               x-text="addForm.school_id.length === 6 ? '✓ Valid 6-digit DepEd School ID' : 'Must be exactly 6 numeric digits (' + addForm.school_id.length + '/6)'"></p>
+                                   class="w-full px-3 py-2 border rounded-lg font-mono font-bold tracking-wider focus:outline-none focus:ring-2"
+                                   :class="schoolIdDuplicate
+                                       ? 'border-rose-500 bg-rose-50 text-rose-900 focus:ring-rose-500'
+                                       : (addForm.school_id.length === 0
+                                           ? 'border-slate-300 focus:ring-royal-500'
+                                           : (/^\d{6}$/.test(addForm.school_id)
+                                               ? 'border-emerald-400 bg-emerald-50/40 text-emerald-900 focus:ring-emerald-500'
+                                               : 'border-amber-400 bg-amber-50/40 text-amber-900 focus:ring-amber-500'))">
+                            <p class="text-[10px] mt-1 leading-snug"
+                               :class="schoolIdDuplicate
+                                   ? 'text-rose-600 font-bold'
+                                   : (addForm.school_id.length > 0 && !/^\d{6}$/.test(addForm.school_id)
+                                       ? 'text-amber-700 font-semibold'
+                                       : (/^\d{6}$/.test(addForm.school_id) && !schoolIdChecking ? 'text-emerald-700 font-semibold' : 'text-slate-400'))"
+                               x-text="schoolIdDuplicate
+                                   ? ('⚠ Already assigned to ' + schoolIdDuplicate.school_name + ' in this contract')
+                                   : (schoolIdChecking
+                                       ? 'Checking School ID availability...'
+                                       : (addForm.school_id.length === 6
+                                           ? '✓ Available 6-digit DepEd School ID'
+                                           : 'Must be exactly 6 numeric digits (' + addForm.school_id.length + '/6)'))"></p>
                         </div>
                         <div class="sm:col-span-2">
                             <label class="block font-bold text-slate-700 mb-1">School Name *</label>
@@ -532,8 +549,8 @@
                             class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold transition">
                         Cancel
                     </button>
-                    <button type="submit" :disabled="savingSchool"
-                            class="flex items-center gap-1.5 px-5 py-2 bg-royal-600 hover:bg-royal-700 disabled:opacity-50 text-white rounded-lg font-bold transition shadow-xs">
+                    <button type="submit" :disabled="savingSchool || schoolIdChecking || Boolean(schoolIdDuplicate) || !/^\d{6}$/.test(addForm.school_id)"
+                            class="flex items-center gap-1.5 px-5 py-2 bg-royal-600 hover:bg-royal-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg font-bold transition shadow-xs">
                         <i data-lucide="check-circle-2" class="w-4 h-4"></i>
                         <span x-text="savingSchool ? 'Saving School...' : 'Save School'"></span>
                     </button>
@@ -736,6 +753,10 @@ function schoolsDirectory() {
         addModalOpen: false,
         savingSchool: false,
         addError: '',
+        schoolIdDuplicate: null,
+        schoolIdChecking: false,
+        schoolIdCheckSeq: 0,
+        lastCheckedSchoolId: '',
         showMapPicker: false,
         addMap: null,
         addMapMarker: null,
@@ -836,6 +857,9 @@ function schoolsDirectory() {
         },
         openAddModal() {
             this.addError = '';
+            this.schoolIdDuplicate = null;
+            this.schoolIdChecking = false;
+            this.lastCheckedSchoolId = '';
             const defaultRegion = this.isRegionLocked
                 ? this.authUser.assigned_region
                 : (this.selectedRegion && this.selectedRegion !== 'All Regions' && this.selectedRegion !== 'NATIONWIDE'
@@ -870,7 +894,50 @@ function schoolsDirectory() {
             this.addModalOpen = false;
             this.showMapPicker = false;
             this.addPinWeather = null;
+            this.schoolIdDuplicate = null;
+            this.schoolIdChecking = false;
+            this.lastCheckedSchoolId = '';
             this.destroyAddMap();
+        },
+        async onSchoolIdInput() {
+            const clean = String(this.addForm.school_id || '').replace(/\D/g, '').slice(0, 6);
+            if (clean !== this.addForm.school_id) {
+                this.addForm.school_id = clean;
+            }
+            if (!/^\d{6}$/.test(clean)) {
+                this.schoolIdCheckSeq++;
+                this.schoolIdDuplicate = null;
+                this.schoolIdChecking = false;
+                this.lastCheckedSchoolId = '';
+                return;
+            }
+            if (clean === this.lastCheckedSchoolId) return;
+            this.lastCheckedSchoolId = clean;
+
+            // Instant client-side check against loaded page first
+            const localMatch = (this.schools || []).find(s => String(s.school_id) === clean);
+            if (localMatch) {
+                this.schoolIdDuplicate = { school_id: localMatch.school_id, school_name: localMatch.school_name };
+                this.schoolIdChecking = false;
+                return;
+            }
+
+            // Live lookup against active project via GET /api/v1/schools/check-id
+            const seq = ++this.schoolIdCheckSeq;
+            this.schoolIdDuplicate = null;
+            this.schoolIdChecking = true;
+            try {
+                const res = await fetch('/api/v1/schools/check-id?school_id=' + encodeURIComponent(clean));
+                if (seq !== this.schoolIdCheckSeq) return;
+                if (res.ok) {
+                    const data = await res.json();
+                    this.schoolIdDuplicate = data.exists && data.school ? data.school : null;
+                }
+            } catch (_) {
+                if (seq === this.schoolIdCheckSeq) this.schoolIdDuplicate = null;
+            } finally {
+                if (seq === this.schoolIdCheckSeq) this.schoolIdChecking = false;
+            }
         },
         async fetchWeatherForCoord(lat, lng) {
             const la = Number(lat), ln = Number(lng);
