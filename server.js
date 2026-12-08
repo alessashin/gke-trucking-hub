@@ -18,9 +18,11 @@ import {
     db,
     ALLOWED_TABLES,
     sortRegionNames,
+    normalizeRegionName,
     parseJsonSafe,
     normalizeLotKey,
     sortLotKeys,
+    formatDynamicAssignedLots,
     formatAssignedLots,
     formatUserRoleBadge,
     hashPassword,
@@ -240,6 +242,97 @@ function enrichSchoolDynamicLots(s) {
         lot_allocations: alloc,
         assigned_lots_label: assignedLabel,
         lot_no: assignedLabel
+    };
+}
+
+function parseManualLotsInput(rawLots, totalCartons = 0) {
+    const safeTotal = Number.isFinite(Number(totalCartons)) ? Math.max(0, Math.round(Number(totalCartons))) : 0;
+    if (rawLots && typeof rawLots === 'object' && !Array.isArray(rawLots)) {
+        const alloc = {};
+        let sum = 0;
+        for (const [k, v] of Object.entries(rawLots)) {
+            const key = normalizeLotKey(k);
+            const qty = Math.max(0, Math.round(Number(v || 0)));
+            if (key && qty > 0) {
+                alloc[key] = qty;
+                sum += qty;
+            }
+        }
+        const label = Object.keys(alloc).length > 0 ? formatDynamicAssignedLots(alloc, '') : '';
+        return {
+            lotAllocations: alloc,
+            assignedLotsLabel: label,
+            totalCartons: safeTotal > 0 ? safeTotal : sum
+        };
+    }
+
+    const text = String(rawLots || '').trim();
+    if (!text) {
+        return { lotAllocations: {}, assignedLotsLabel: '', totalCartons: safeTotal };
+    }
+
+    const parts = text.split(/[,;&|\n]+/).map(p => p.trim()).filter(Boolean);
+    const parsedEntries = [];
+    for (const part of parts) {
+        let keyPart = part;
+        let qty = null;
+        const colonMatch = part.match(/^(.+?)\s*[:=]\s*(\d+)\s*(?:ctns?|cartons?|boxes?|pcs?)?$/i);
+        const parenMatch = part.match(/^(.+?)\s*\(\s*(\d+)\s*(?:ctns?|cartons?|boxes?|pcs?)?\s*\)$/i);
+        if (colonMatch) {
+            keyPart = colonMatch[1].trim();
+            qty = Number(colonMatch[2]);
+        } else if (parenMatch) {
+            keyPart = parenMatch[1].trim();
+            qty = Number(parenMatch[2]);
+        }
+        const key = normalizeLotKey(keyPart);
+        if (key) {
+            parsedEntries.push({ key, qty: Number.isFinite(qty) && qty > 0 ? Math.round(qty) : null });
+        }
+    }
+
+    if (parsedEntries.length === 0) {
+        return { lotAllocations: {}, assignedLotsLabel: '', totalCartons: safeTotal };
+    }
+
+    // Deduplicate keys preserving order
+    const uniqueEntries = [];
+    const seen = new Set();
+    for (const entry of parsedEntries) {
+        if (!seen.has(entry.key)) {
+            seen.add(entry.key);
+            uniqueEntries.push(entry);
+        }
+    }
+
+    const hasExplicitQty = uniqueEntries.some(e => e.qty !== null);
+    const alloc = {};
+    let explicitSum = 0;
+
+    if (hasExplicitQty) {
+        for (const e of uniqueEntries) {
+            const q = e.qty !== null ? e.qty : 1;
+            alloc[e.key] = q;
+            explicitSum += q;
+        }
+    } else if (safeTotal >= uniqueEntries.length) {
+        const base = Math.floor(safeTotal / uniqueEntries.length);
+        let rem = safeTotal % uniqueEntries.length;
+        for (const e of uniqueEntries) {
+            alloc[e.key] = base + (rem > 0 ? 1 : 0);
+            if (rem > 0) rem--;
+        }
+    } else {
+        for (const e of uniqueEntries) {
+            alloc[e.key] = 1;
+        }
+    }
+
+    const label = formatDynamicAssignedLots(alloc, text.toUpperCase());
+    return {
+        lotAllocations: alloc,
+        assignedLotsLabel: label,
+        totalCartons: safeTotal > 0 ? safeTotal : explicitSum
     };
 }
 
@@ -1652,6 +1745,12 @@ async function handleRequest(req, res) {
             const divRows = await db.query(`SELECT DISTINCT division FROM schools ${divWhere} ORDER BY division ASC`, divParams);
             const divisions = divRows.map(d => d.division).filter(Boolean);
 
+            const whRows = await db.query(
+                `SELECT DISTINCT warehouse FROM schools WHERE project_id = ? AND warehouse IS NOT NULL AND warehouse != '' ORDER BY warehouse ASC`,
+                [activeProjectId]
+            );
+            const warehouses = whRows.map(w => String(w.warehouse || '').trim()).filter(Boolean);
+
             return sendJson(res, {
                 project: activeProject,
                 schools,
@@ -1659,8 +1758,222 @@ async function handleRequest(req, res) {
                 page,
                 limit,
                 regions,
-                divisions
+                divisions,
+                warehouses
             });
+        }
+
+        // 3B. Manually Add a Single School (Scoped to Active Project + RBAC + Dynamic Region Sync)
+        if (pathname === '/api/v1/schools' && method === 'POST') {
+            const allowedAddRoles = new Set(['Super Admin', 'Region Coordinator', 'Warehouse Supervisor']);
+            if (!allowedAddRoles.has(authUser.role)) {
+                return sendJson(res, { error: 'Only Super Admins, Region Coordinators, and Warehouse Supervisors can add schools.' }, 403);
+            }
+
+            try {
+                const body = await readJsonBody(req);
+                const schoolId = String(body.school_id ?? '').trim();
+                if (!/^\d{6}$/.test(schoolId)) {
+                    return sendJson(res, { error: 'DepEd School ID must be exactly 6 numeric digits (e.g., 123456).' }, 400);
+                }
+
+                const schoolName = String(body.school_name ?? '').trim();
+                if (!schoolName) {
+                    return sendJson(res, { error: 'School Name is required.' }, 400);
+                }
+
+                const rawRegionInput = String(
+                    body.region === '__NEW__'
+                        ? (body.new_region ?? '')
+                        : (body.new_region ? body.new_region : (body.region ?? ''))
+                ).trim();
+                const normalizedInputRegion = normalizeRegionName(rawRegionInput);
+                const isLockedRegionCoord = authUser.role === 'Region Coordinator' && authUser.assigned_region && authUser.assigned_region !== 'All Regions';
+                const effectiveReg = getEffectiveRegion(normalizedInputRegion);
+
+                if (isLockedRegionCoord && normalizedInputRegion && normalizedInputRegion.toLowerCase() !== effectiveReg.toLowerCase()) {
+                    return sendJson(res, {
+                        error: `Access denied: Region Coordinators can only add schools within their assigned region (${effectiveReg}).`
+                    }, 403);
+                }
+
+                const region = isLockedRegionCoord ? effectiveReg : normalizedInputRegion;
+                if (!region || region === 'All Regions' || region === 'NATIONWIDE' || region === '__NEW__') {
+                    return sendJson(res, { error: 'Region is required. Select an existing region or enter a new region name.' }, 400);
+                }
+
+                const division = String(body.division ?? '').trim();
+                if (!division) {
+                    return sendJson(res, { error: 'Division is required.' }, 400);
+                }
+
+                const municipality = String(body.municipality ?? '').trim();
+                if (!municipality) {
+                    return sendJson(res, { error: 'Municipality is required.' }, 400);
+                }
+
+                const barangay = String(body.barangay ?? '').trim() || 'Poblacion';
+                const completeAddress = String(body.complete_address ?? '').trim()
+                    || [barangay, municipality, division, region].filter(Boolean).join(', ');
+
+                const hasLat = body.latitude !== undefined && body.latitude !== null && String(body.latitude).trim() !== '';
+                const hasLng = body.longitude !== undefined && body.longitude !== null && String(body.longitude).trim() !== '';
+                if (hasLat !== hasLng) {
+                    return sendJson(res, { error: 'Please provide both Latitude and Longitude, or leave both blank.' }, 400);
+                }
+
+                let latitude = 10.3157;
+                let longitude = 123.8854;
+                let pinVerified = 0;
+                if (hasLat && hasLng) {
+                    const latNum = Number(body.latitude);
+                    const lngNum = Number(body.longitude);
+                    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum) || latNum < -90 || latNum > 90 || lngNum < -180 || lngNum > 180) {
+                        return sendJson(res, { error: 'Valid Latitude (-90 to 90) and Longitude (-180 to 180) are required.' }, 400);
+                    }
+                    latitude = Number(latNum.toFixed(6));
+                    longitude = Number(lngNum.toFixed(6));
+                    pinVerified = 1;
+                }
+
+                const contactPerson = String(body.contact_person ?? '').trim();
+                const contactNumber = String(body.contact_number ?? '').trim();
+                const warehouse = String(body.warehouse ?? '').trim() || 'Cebu Hub';
+
+                const rawStatus = String(body.delivery_status ?? 'Pending').trim();
+                const validStatuses = ['Pending', 'In-Transit', 'Done', 'Rejected'];
+                const deliveryStatus = validStatuses.find(s => s.toLowerCase() === rawStatus.toLowerCase()) || 'Pending';
+                const today = new Date().toISOString().slice(0, 10);
+                const dateReceived = deliveryStatus === 'Done' ? (String(body.date_received ?? '').trim() || today) : '';
+                const remarks = String(body.remarks ?? '').trim() || (deliveryStatus === 'Done' ? 'Delivered' : '');
+
+                const rawTotalCartons = body.total_cartons !== undefined && body.total_cartons !== null && String(body.total_cartons).trim() !== ''
+                    ? Number(body.total_cartons)
+                    : 0;
+                if (!Number.isFinite(rawTotalCartons) || rawTotalCartons < 0) {
+                    return sendJson(res, { error: 'Total Cartons must be a non-negative number.' }, 400);
+                }
+
+                const lotsInput = body.lot_allocations !== undefined ? body.lot_allocations : (body.assigned_lots ?? body.lot_no ?? '');
+                const { lotAllocations, assignedLotsLabel, totalCartons } = parseManualLotsInput(lotsInput, rawTotalCartons);
+                const lot2Carton = Number(lotAllocations['LOT 2'] || 0);
+                const lot9Carton = Number(lotAllocations['LOT 9'] || 0);
+                const lot11Carton = Number(lotAllocations['LOT 11'] || 0);
+
+                // Enforce unique (project_id, school_id) with a friendly duplicate error message
+                const duplicate = await db.get(
+                    'SELECT id, school_name, region FROM schools WHERE project_id = ? AND school_id = ?',
+                    [activeProjectId, schoolId]
+                );
+                if (duplicate) {
+                    return sendJson(res, {
+                        error: `Duplicate School ID: "${schoolId}" already exists in ${activeProject.name} (${duplicate.school_name}, ${duplicate.region}). Each DepEd School ID must be unique per project.`
+                    }, 409);
+                }
+
+                // Check whether this region already exists in the active project
+                const existingRegionRow = await db.get(
+                    'SELECT 1 as found FROM schools WHERE project_id = ? AND region = ? LIMIT 1',
+                    [activeProjectId, region]
+                );
+                const isNewRegion = !existingRegionRow;
+
+                const ins = await db.run(
+                    `INSERT INTO schools (
+                        project_id, school_id, school_name, region, division, municipality, barangay, complete_address,
+                        latitude, longitude, contract_no, lot_no, contact_person, contact_number,
+                        lot2_carton, lot9_carton, lot11_carton,
+                        lot_allocations, assigned_lots_label, total_cartons, warehouse,
+                        delivery_status, date_received, remarks, in_target_region, pin_verified
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+                    [
+                        activeProjectId,
+                        schoolId,
+                        schoolName,
+                        region,
+                        division,
+                        municipality,
+                        barangay,
+                        completeAddress,
+                        latitude,
+                        longitude,
+                        String(activeProject.contract_no || '').trim(),
+                        assignedLotsLabel,
+                        contactPerson,
+                        contactNumber,
+                        lot2Carton,
+                        lot9Carton,
+                        lot11Carton,
+                        JSON.stringify(lotAllocations),
+                        assignedLotsLabel,
+                        totalCartons,
+                        warehouse,
+                        deliveryStatus,
+                        dateReceived,
+                        remarks,
+                        pinVerified
+                    ]
+                );
+
+                if (isNewRegion) {
+                    await db.syncProjectRegionsJson(activeProjectId);
+                    await db.ensureProjectChatChannels(activeProjectId);
+                }
+
+                const createdRow = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [ins.lastInsertRowid, activeProjectId]);
+                const enriched = enrichSchoolDynamicLots(createdRow);
+
+                return sendJson(res, {
+                    ok: true,
+                    school: {
+                        ...enriched,
+                        project_code: activeProject.code,
+                        project_name: activeProject.name,
+                        remarks: createdRow?.remarks || '',
+                        authorization: createdRow?.authorization || ''
+                    },
+                    region_added: isNewRegion
+                }, 201);
+            } catch (err) {
+                const msg = String(err?.message || '');
+                if (/UNIQUE constraint failed|duplicate key|ER_DUP_ENTRY/i.test(msg)) {
+                    return sendJson(res, {
+                        error: `Duplicate School ID: this DepEd School ID already exists in ${activeProject.name}.`
+                    }, 409);
+                }
+                return sendJson(res, { error: msg || 'Failed to add school.' }, 400);
+            }
+        }
+
+        // 3C. Delete a School (Scoped to Active Project + Staff RBAC + Dynamic Region Cleanup)
+        const deleteSchoolMatch = pathname.match(/^\/api\/v1\/schools\/(\d+)$/);
+        if (deleteSchoolMatch && method === 'DELETE') {
+            const allowedDeleteRoles = new Set(['Super Admin', 'Region Coordinator', 'Warehouse Supervisor']);
+            if (!allowedDeleteRoles.has(authUser.role)) {
+                return sendJson(res, { error: 'Only Super Admins, Region Coordinators, and Warehouse Supervisors can delete schools.' }, 403);
+            }
+            const schoolDbId = Number(deleteSchoolMatch[1]);
+            const existing = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
+            if (!existing) {
+                return sendJson(res, { error: 'School not found in active project.' }, 404);
+            }
+            if (authUser.role === 'Region Coordinator' && authUser.assigned_region && authUser.assigned_region !== 'All Regions' && existing.region !== authUser.assigned_region) {
+                return sendJson(res, { error: 'Access denied: school is outside your assigned region.' }, 403);
+            }
+
+            await db.run('DELETE FROM route_stops WHERE school_id = ?', [schoolDbId]);
+            await db.run('DELETE FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
+
+            const remainingInRegion = await db.get(
+                'SELECT 1 as found FROM schools WHERE project_id = ? AND region = ? LIMIT 1',
+                [activeProjectId, existing.region]
+            );
+            if (!remainingInRegion) {
+                await db.syncProjectRegionsJson(activeProjectId);
+                await db.ensureProjectChatChannels(activeProjectId);
+            }
+
+            return sendJson(res, { ok: true, deleted_id: schoolDbId, school_id: existing.school_id });
         }
 
         // 4. Pin-Drop Editor: Save Updated School Coordinates (Scoped to Active Project + Staff RBAC)

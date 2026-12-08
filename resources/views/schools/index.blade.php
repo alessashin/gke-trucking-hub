@@ -19,6 +19,11 @@
             </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
+            <button x-show="canAddSchool" x-cloak type="button" @click="openAddModal()"
+                    class="flex items-center gap-1.5 px-3 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-lg text-xs font-bold transition shadow-xs">
+                <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                <span>+ Add School</span>
+            </button>
             <label class="cursor-pointer flex items-center gap-1.5 px-3 py-2 bg-royal-50 hover:bg-royal-100 text-royal-800 border border-royal-200 rounded-lg text-xs font-bold transition">
                 <i data-lucide="upload" class="w-4 h-4"></i>
                 <span x-text="uploading ? 'Importing...' : 'Upload Excel (.xlsx)'"></span>
@@ -40,8 +45,8 @@
     <!-- Empty Contract Notice (when no Excel uploaded yet) -->
     <div x-show="!loading && regions.length === 0 && total === 0" x-cloak
          class="p-5 bg-blue-50/70 border border-dashed border-royal-300 rounded-xl text-center space-y-1.5">
-        <div class="text-xs font-black text-royal-900">No regions loaded yet &mdash; Upload this contract's Excel file to populate its regions and schools</div>
-        <p class="text-[11px] text-slate-500">Click <strong>Upload Excel (.xlsx)</strong> above to automatically detect every worksheet's regions, divisions, lots, and schools for <strong x-text="activeProject?.name || 'this workspace'"></strong>.</p>
+        <div class="text-xs font-black text-royal-900">No regions loaded yet &mdash; Upload this contract's Excel file or add a school manually</div>
+        <p class="text-[11px] text-slate-500">Click <strong>+ Add School</strong> or <strong>Upload Excel (.xlsx)</strong> above to populate regions, divisions, lots, and schools for <strong x-text="activeProject?.name || 'this workspace'"></strong>.</p>
     </div>
 
     <!-- Filters Bar (Search + Region + Division + Status + Remarks/Authorization) -->
@@ -251,6 +256,276 @@
         </div>
     </div>
 
+    <!-- MODAL: + ADD SCHOOL MANUALLY -->
+    <div x-show="addModalOpen" x-cloak @keydown.escape.window="if (addModalOpen) closeAddModal()"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+        <div @click.away="closeAddModal()"
+             class="w-full max-w-3xl max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+            <!-- Modal Header -->
+            <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between flex-shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <div class="p-2 rounded-lg bg-blue-500/25 border border-blue-400/30 text-blue-200">
+                        <i data-lucide="school" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-sm font-black">+ Add Beneficiary School Manually</h3>
+                        <p class="text-[11px] text-blue-200">
+                            Scoped to <strong x-text="activeProject?.name || 'Active Project'"></strong>
+                            <span x-show="isRegionLocked"> &bull; Locked to <strong x-text="authUser?.assigned_region"></strong></span>
+                        </p>
+                    </div>
+                </div>
+                <button type="button" @click="closeAddModal()" class="text-blue-200 hover:text-white text-xl leading-none px-1">&times;</button>
+            </div>
+
+            <!-- Modal Form Body -->
+            <form x-ref="addFormBody" @submit.prevent="submitAddSchool()" class="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+                <div x-show="addError" x-cloak class="p-3 bg-rose-50 border border-rose-300 text-rose-800 rounded-xl font-bold flex items-start gap-2">
+                    <i data-lucide="alert-circle" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
+                    <span x-text="addError"></span>
+                </div>
+
+                <!-- Section 1: School Identity -->
+                <div class="space-y-3">
+                    <div class="text-[10px] font-black uppercase tracking-wider text-royal-700 border-b border-slate-100 pb-1">
+                        1. School Identity
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">DepEd School ID (6 digits) *</label>
+                            <input type="text" x-model="addForm.school_id"
+                                   @input="addForm.school_id = addForm.school_id.replace(/\D/g, '').slice(0, 6)"
+                                   inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required
+                                   placeholder="e.g. 131234"
+                                   class="w-full px-3 py-2 border rounded-lg font-mono font-bold tracking-wider focus:outline-none focus:ring-2 focus:ring-royal-500"
+                                   :class="addForm.school_id.length === 0 ? 'border-slate-300' : (/^\d{6}$/.test(addForm.school_id) ? 'border-emerald-400 bg-emerald-50/40 text-emerald-900' : 'border-amber-400 bg-amber-50/40 text-amber-900')">
+                            <p class="text-[10px] mt-1"
+                               :class="addForm.school_id.length > 0 && !/^\d{6}$/.test(addForm.school_id) ? 'text-amber-700 font-semibold' : 'text-slate-400'"
+                               x-text="addForm.school_id.length === 6 ? '✓ Valid 6-digit DepEd School ID' : 'Must be exactly 6 numeric digits (' + addForm.school_id.length + '/6)'"></p>
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block font-bold text-slate-700 mb-1">School Name *</label>
+                            <input type="text" x-model="addForm.school_name" required
+                                   placeholder="e.g. Koronadal Central Elementary School"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Section 2: Geographic Location -->
+                <div class="space-y-3">
+                    <div class="text-[10px] font-black uppercase tracking-wider text-royal-700 border-b border-slate-100 pb-1">
+                        2. Geographic Location &amp; Address
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">
+                                Region *
+                                <span x-show="isRegionLocked" class="ml-1 px-1.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[9px] font-bold">Region Locked</span>
+                            </label>
+                            <select x-model="addForm.region" :disabled="isRegionLocked" required
+                                    class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-royal-500 disabled:bg-slate-100 disabled:text-slate-500">
+                                <option value="" disabled>-- Select Region --</option>
+                                <template x-if="isRegionLocked && !regions.includes(authUser?.assigned_region)">
+                                    <option :value="authUser?.assigned_region" x-text="authUser?.assigned_region"></option>
+                                </template>
+                                <template x-for="reg in regions" :key="reg">
+                                    <option :value="reg" x-text="reg"></option>
+                                </template>
+                                <template x-if="!isRegionLocked">
+                                    <option value="__NEW__">+ Other / Type New Region...</option>
+                                </template>
+                            </select>
+
+                            <div x-show="!isRegionLocked && addForm.region === '__NEW__'" x-cloak class="mt-2">
+                                <input type="text" x-model="addForm.new_region"
+                                       :required="!isRegionLocked && addForm.region === '__NEW__'"
+                                       placeholder="Type new region (e.g. Region IV-A, NCR, BARMM)"
+                                       class="w-full px-3 py-2 border border-royal-300 bg-blue-50/40 rounded-lg font-semibold focus:bg-white focus:outline-none focus:ring-2 focus:ring-royal-500">
+                                <p class="text-[10px] text-royal-700 mt-1 font-medium">
+                                    Automatically registers this region in the active project &amp; creates its Regional Group Chat channel.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Division *</label>
+                            <input type="text" x-model="addForm.division" list="addDivisionPresets" required
+                                   placeholder="e.g. South Cotabato / Cebu Province"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                            <datalist id="addDivisionPresets">
+                                <template x-for="div in divisions" :key="div">
+                                    <option :value="div"></option>
+                                </template>
+                            </datalist>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Municipality / City *</label>
+                            <input type="text" x-model="addForm.municipality" required
+                                   placeholder="e.g. Koronadal City"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Barangay</label>
+                            <input type="text" x-model="addForm.barangay"
+                                   placeholder="e.g. Poblacion (default if blank)"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Complete Address</label>
+                        <input type="text" x-model="addForm.complete_address"
+                               placeholder="Street / Sitio, Barangay, Municipality, Province (auto-built if left blank)"
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                </div>
+
+                <!-- Section 3: GPS Coordinates & Interactive Map Pin-Drop -->
+                <div class="space-y-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <div class="text-[11px] font-black text-slate-800 flex items-center gap-1.5">
+                                <i data-lucide="map-pin" class="w-3.5 h-3.5 text-royal-600"></i>
+                                <span>GPS Coordinates &amp; Interactive Pin-Drop (Optional)</span>
+                            </div>
+                            <p class="text-[10px] text-slate-500">
+                                Enter coordinates or click on the map to pin the exact school gate. Custom pins are automatically marked <strong>GPS Verified</strong>.
+                            </p>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <button type="button" x-show="addForm.latitude !== '' || addForm.longitude !== ''" x-cloak
+                                    @click="clearAddMapPin()"
+                                    class="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 rounded-lg text-[11px] font-bold transition">
+                                Clear Pin
+                            </button>
+                            <button type="button" @click="toggleAddMapPicker()"
+                                    class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition border"
+                                    :class="showMapPicker ? 'bg-royal-600 text-white border-royal-600' : 'bg-white hover:bg-royal-50 text-royal-700 border-royal-300'">
+                                <i data-lucide="map" class="w-3.5 h-3.5"></i>
+                                <span x-text="showMapPicker ? 'Hide Map Picker' : 'Pick on Map (Pin-Drop)'"></span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Latitude</label>
+                            <input type="number" step="any" min="-90" max="90" x-model="addForm.latitude"
+                                   @change="syncMapFromCoords()"
+                                   placeholder="e.g. 10.315700"
+                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Longitude</label>
+                            <input type="number" step="any" min="-180" max="180" x-model="addForm.longitude"
+                                   @change="syncMapFromCoords()"
+                                   placeholder="e.g. 123.885400"
+                                   class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        </div>
+                    </div>
+
+                    <div x-show="addForm.latitude !== '' && addForm.longitude !== ''" x-cloak
+                         class="text-[10px] font-bold text-emerald-700 flex items-center gap-1">
+                        <span>✓ Custom GPS coordinates set (<span x-text="addForm.latitude"></span>, <span x-text="addForm.longitude"></span>) &mdash; will be saved with Verified GPS Pin</span>
+                    </div>
+
+                    <div x-show="showMapPicker" x-cloak class="space-y-1.5 pt-1">
+                        <div id="addSchoolPinMap" class="w-full h-56 rounded-xl border border-slate-300 shadow-inner z-0"></div>
+                        <p class="text-[10px] text-slate-500">
+                            Click anywhere on the map to drop a pin, or drag the marker to fine-tune the school's exact coordinates.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Section 4: School Contact & Logistics Allocation -->
+                <div class="space-y-3">
+                    <div class="text-[10px] font-black uppercase tracking-wider text-royal-700 border-b border-slate-100 pb-1">
+                        3. Contact Person &amp; Delivery Allocation
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Contact Person (Principal / Custodian)</label>
+                            <input type="text" x-model="addForm.contact_person"
+                                   placeholder="e.g. Maria Clara Santos"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Mobile Number</label>
+                            <input type="text" x-model="addForm.contact_number"
+                                   placeholder="e.g. 0917-123-4567"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div class="sm:col-span-2">
+                            <label class="block font-bold text-slate-700 mb-1">Assigned Lots / Packages</label>
+                            <input type="text" x-model="addForm.assigned_lots"
+                                   placeholder="e.g. LOT 2, LOT 9 (or LOT 2: 5, LOT 9: 3)"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
+                            <div x-show="projectLotKeys.length > 0" class="flex flex-wrap items-center gap-1 mt-1.5">
+                                <span class="text-[10px] text-slate-400 mr-1">Quick add:</span>
+                                <template x-for="lk in projectLotKeys" :key="lk">
+                                    <button type="button" @click="toggleLotChip(lk)"
+                                            class="px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold transition"
+                                            :class="hasLotChip(lk) ? 'bg-royal-600 text-white border-royal-600' : 'bg-slate-50 hover:bg-royal-50 text-slate-700 border-slate-200'"
+                                            x-text="lk"></button>
+                                </template>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Total Cartons</label>
+                            <input type="number" min="0" step="1" x-model="addForm.total_cartons"
+                                   placeholder="0"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Warehouse / Staging Hub</label>
+                            <input type="text" x-model="addForm.warehouse" list="addWarehousePresets"
+                                   placeholder="e.g. Cebu Hub, Davao, Manila Hub"
+                                   class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
+                            <datalist id="addWarehousePresets">
+                                <template x-for="wh in warehouseOptions" :key="wh">
+                                    <option :value="wh"></option>
+                                </template>
+                            </datalist>
+                        </div>
+                        <div>
+                            <label class="block font-bold text-slate-700 mb-1">Initial Delivery Status</label>
+                            <select x-model="addForm.delivery_status"
+                                    class="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-royal-500">
+                                <option value="Pending">Pending</option>
+                                <option value="In-Transit">In-Transit</option>
+                                <option value="Done">Done</option>
+                                <option value="Rejected">Rejected</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Modal Footer Actions -->
+                <div class="pt-3 border-t border-slate-200 flex items-center justify-end gap-2">
+                    <button type="button" @click="closeAddModal()"
+                            class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold transition">
+                        Cancel
+                    </button>
+                    <button type="submit" :disabled="savingSchool"
+                            class="flex items-center gap-1.5 px-5 py-2 bg-royal-600 hover:bg-royal-700 disabled:opacity-50 text-white rounded-lg font-bold transition shadow-xs">
+                        <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+                        <span x-text="savingSchool ? 'Saving School...' : 'Save School'"></span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
 </div>
 
 <script>
@@ -261,6 +536,7 @@ function schoolsDirectory() {
         schools: [],
         regions: [],
         divisions: [],
+        warehouses: [],
         total: 0,
         page: 1,
         limit: 50,
@@ -273,6 +549,47 @@ function schoolsDirectory() {
         loading: false,
         uploading: false,
         toast: '',
+
+        // Add School Modal State
+        addModalOpen: false,
+        savingSchool: false,
+        addError: '',
+        showMapPicker: false,
+        addMap: null,
+        addMapMarker: null,
+        addForm: {
+            school_id: '',
+            school_name: '',
+            region: '',
+            new_region: '',
+            division: '',
+            municipality: '',
+            barangay: '',
+            complete_address: '',
+            latitude: '',
+            longitude: '',
+            contact_person: '',
+            contact_number: '',
+            assigned_lots: '',
+            total_cartons: 0,
+            warehouse: 'Cebu Hub',
+            delivery_status: 'Pending'
+        },
+
+        get canAddSchool() {
+            const role = this.authUser?.role || '';
+            return ['Super Admin', 'Region Coordinator', 'Warehouse Supervisor'].includes(role);
+        },
+
+        get projectLotKeys() {
+            const schema = Array.isArray(this.activeProject?.lot_schema) ? this.activeProject.lot_schema : [];
+            return schema.map(d => d?.key || d?.label).filter(Boolean);
+        },
+
+        get warehouseOptions() {
+            const defaults = ['Cebu Hub', 'Cebu', 'Davao', 'Manila Hub', 'Iloilo Hub', 'Cagayan de Oro Hub'];
+            return [...new Set([...(this.warehouses || []), ...defaults])];
+        },
 
         normalizeStatus(st) {
             const s = String(st || 'Pending').toLowerCase();
@@ -315,9 +632,218 @@ function schoolsDirectory() {
                     this.total = data.total || 0;
                     this.regions = data.regions || [];
                     this.divisions = data.divisions || [];
+                    this.warehouses = data.warehouses || [];
                 }
             } finally {
                 this.loading = false;
+            }
+        },
+        openAddModal() {
+            this.addError = '';
+            const defaultRegion = this.isRegionLocked
+                ? this.authUser.assigned_region
+                : (this.selectedRegion && this.selectedRegion !== 'All Regions' && this.selectedRegion !== 'NATIONWIDE'
+                    ? this.selectedRegion
+                    : (this.regions.length > 0 ? this.regions[0] : '__NEW__'));
+            const defaultWarehouse = (this.warehouses && this.warehouses.length > 0) ? this.warehouses[0] : 'Cebu Hub';
+            this.addForm = {
+                school_id: '',
+                school_name: '',
+                region: defaultRegion,
+                new_region: '',
+                division: this.selectedDivision || '',
+                municipality: '',
+                barangay: '',
+                complete_address: '',
+                latitude: '',
+                longitude: '',
+                contact_person: '',
+                contact_number: '',
+                assigned_lots: '',
+                total_cartons: 0,
+                warehouse: defaultWarehouse,
+                delivery_status: 'Pending'
+            };
+            this.showMapPicker = false;
+            this.destroyAddMap();
+            this.addModalOpen = true;
+            this.$nextTick(() => lucide.createIcons());
+        },
+        closeAddModal() {
+            this.addModalOpen = false;
+            this.showMapPicker = false;
+            this.destroyAddMap();
+        },
+        destroyAddMap() {
+            if (this.addMap) {
+                try { this.addMap.remove(); } catch (_) {}
+                this.addMap = null;
+                this.addMapMarker = null;
+            }
+        },
+        toggleAddMapPicker() {
+            this.showMapPicker = !this.showMapPicker;
+            if (this.showMapPicker) {
+                this.$nextTick(() => {
+                    this.initAddMap();
+                    setTimeout(() => { if (this.addMap) this.addMap.invalidateSize(); }, 120);
+                });
+            }
+        },
+        initAddMap() {
+            if (typeof L === 'undefined') return;
+            const container = document.getElementById('addSchoolPinMap');
+            if (!container) return;
+
+            const hasCoords = this.addForm.latitude !== '' && this.addForm.longitude !== ''
+                && Number.isFinite(Number(this.addForm.latitude)) && Number.isFinite(Number(this.addForm.longitude));
+            const initLat = hasCoords ? Number(this.addForm.latitude) : 10.3157;
+            const initLng = hasCoords ? Number(this.addForm.longitude) : 123.8854;
+            const initZoom = hasCoords ? 14 : 6;
+
+            if (!this.addMap) {
+                this.addMap = L.map(container).setView([initLat, initLng], initZoom);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '&copy; OpenStreetMap contributors',
+                    maxZoom: 19
+                }).addTo(this.addMap);
+
+                this.addMap.on('click', (e) => {
+                    this.setAddMapPin(e.latlng.lat, e.latlng.lng, false);
+                });
+            } else {
+                this.addMap.setView([initLat, initLng], initZoom);
+            }
+
+            if (hasCoords) {
+                this.setAddMapPin(initLat, initLng, false);
+            }
+        },
+        setAddMapPin(lat, lng, pan = true) {
+            const fixedLat = Number(lat).toFixed(6);
+            const fixedLng = Number(lng).toFixed(6);
+            this.addForm.latitude = fixedLat;
+            this.addForm.longitude = fixedLng;
+
+            if (!this.addMap) return;
+            if (!this.addMapMarker) {
+                this.addMapMarker = L.marker([Number(fixedLat), Number(fixedLng)], { draggable: true }).addTo(this.addMap);
+                this.addMapMarker.on('dragend', (ev) => {
+                    const pos = ev.target.getLatLng();
+                    this.addForm.latitude = Number(pos.lat).toFixed(6);
+                    this.addForm.longitude = Number(pos.lng).toFixed(6);
+                });
+            } else {
+                this.addMapMarker.setLatLng([Number(fixedLat), Number(fixedLng)]);
+            }
+            if (pan) {
+                this.addMap.setView([Number(fixedLat), Number(fixedLng)], Math.max(this.addMap.getZoom(), 13));
+            }
+        },
+        syncMapFromCoords() {
+            const lat = Number(this.addForm.latitude);
+            const lng = Number(this.addForm.longitude);
+            if (this.addForm.latitude !== '' && this.addForm.longitude !== '' && Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+                if (this.addMap) this.setAddMapPin(lat, lng, true);
+            }
+        },
+        clearAddMapPin() {
+            this.addForm.latitude = '';
+            this.addForm.longitude = '';
+            if (this.addMapMarker && this.addMap) {
+                this.addMap.removeLayer(this.addMapMarker);
+                this.addMapMarker = null;
+            }
+        },
+        hasLotChip(lotKey) {
+            const list = String(this.addForm.assigned_lots || '').split(/[,;&|\n]+/).map(s => s.trim().toUpperCase());
+            const target = String(lotKey || '').trim().toUpperCase();
+            return list.some(item => item === target || item.startsWith(target + ':') || item.startsWith(target + ' '));
+        },
+        toggleLotChip(lotKey) {
+            const target = String(lotKey || '').trim().toUpperCase();
+            const parts = String(this.addForm.assigned_lots || '').split(/[,;&|\n]+/).map(s => s.trim()).filter(Boolean);
+            const idx = parts.findIndex(p => {
+                const up = p.toUpperCase();
+                return up === target || up.startsWith(target + ':') || up.startsWith(target + ' ');
+            });
+            if (idx >= 0) {
+                parts.splice(idx, 1);
+            } else {
+                parts.push(target);
+            }
+            this.addForm.assigned_lots = parts.join(', ');
+        },
+        async submitAddSchool() {
+            this.addError = '';
+            const sid = String(this.addForm.school_id || '').trim();
+            if (!/^\d{6}$/.test(sid)) {
+                this.addError = 'DepEd School ID must be exactly 6 numeric digits (e.g., 123456).';
+                this.$refs.addFormBody?.scrollTo({ top: 0, behavior: 'smooth' });
+                return;
+            }
+            const resolvedRegion = this.isRegionLocked
+                ? this.authUser.assigned_region
+                : (this.addForm.region === '__NEW__' ? String(this.addForm.new_region || '').trim() : String(this.addForm.region || '').trim());
+            if (!resolvedRegion) {
+                this.addError = 'Please select an existing region or enter a new region name.';
+                this.$refs.addFormBody?.scrollTo({ top: 0, behavior: 'smooth' });
+                return;
+            }
+            if ((this.addForm.latitude !== '') !== (this.addForm.longitude !== '')) {
+                this.addError = 'Please enter both Latitude and Longitude, or clear both to use default coordinates.';
+                this.$refs.addFormBody?.scrollTo({ top: 0, behavior: 'smooth' });
+                return;
+            }
+
+            this.savingSchool = true;
+            try {
+                const payload = {
+                    school_id: sid,
+                    school_name: String(this.addForm.school_name || '').trim(),
+                    region: this.isRegionLocked ? this.authUser.assigned_region : this.addForm.region,
+                    new_region: (!this.isRegionLocked && this.addForm.region === '__NEW__') ? String(this.addForm.new_region || '').trim() : '',
+                    division: String(this.addForm.division || '').trim(),
+                    municipality: String(this.addForm.municipality || '').trim(),
+                    barangay: String(this.addForm.barangay || '').trim(),
+                    complete_address: String(this.addForm.complete_address || '').trim(),
+                    latitude: this.addForm.latitude === '' ? '' : Number(this.addForm.latitude),
+                    longitude: this.addForm.longitude === '' ? '' : Number(this.addForm.longitude),
+                    contact_person: String(this.addForm.contact_person || '').trim(),
+                    contact_number: String(this.addForm.contact_number || '').trim(),
+                    assigned_lots: String(this.addForm.assigned_lots || '').trim(),
+                    total_cartons: Number(this.addForm.total_cartons || 0),
+                    warehouse: String(this.addForm.warehouse || '').trim(),
+                    delivery_status: this.addForm.delivery_status || 'Pending'
+                };
+
+                const res = await fetch('/api/v1/schools', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    this.addError = data.error || 'Failed to add school.';
+                    this.$refs.addFormBody?.scrollTo({ top: 0, behavior: 'smooth' });
+                    return;
+                }
+
+                const created = data.school;
+                this.closeAddModal();
+                this.page = 1;
+                if (!this.isRegionLocked && this.selectedRegion !== 'All Regions' && created?.region && this.selectedRegion !== created.region) {
+                    this.selectedRegion = created.region;
+                    this.selectedDivision = '';
+                }
+                await this.loadSchools();
+                const regionMsg = data.region_added ? ` New region "${created.region}" & its Regional Chat channel were created automatically!` : '';
+                this.toast = `Added ${created.school_name} (${created.school_id}) to ${created.region}.${regionMsg}`;
+                setTimeout(() => this.toast = '', 6000);
+            } catch (err) {
+                this.addError = 'Network error while saving school. Please try again.';
+            } finally {
+                this.savingSchool = false;
             }
         },
         async updateSchoolField(school, payload) {
