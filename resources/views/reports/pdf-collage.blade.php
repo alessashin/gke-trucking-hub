@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" href="/images/cleangkelogo.png">
     <title>{{ $schoolName ?? 'DEPED 2-PAGE COLLAGE' }} (ID: {{ $schoolId ?? '130774' }}) - Printable Collage</title>
     <style>
         @page {
@@ -114,16 +115,54 @@
             overflow: hidden;
         }
 
-        /* 5-Line Bold Centered Uppercase Header (word-wrapped safely for long school names / multi-lots) */
+        /* 5-Line Bold Centered Uppercase Header with Official GKE Logo (balanced 3-col grid keeps text perfectly centered) */
         .collage-header {
             flex: 0 0 auto;
+            display: grid;
+            grid-template-columns: 60px minmax(0, 1fr) 60px;
+            align-items: center;
+            gap: 10px;
+            padding-bottom: 7px;
+            border-bottom: 2px solid #0f172a;
+        }
+        .collage-header-logo {
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            border: 2px solid #0e265c;
+            background: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            padding: 0;
+        }
+        .collage-header-logo img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            border-radius: 50%;
+            display: block;
+        }
+        .collage-header-logo-fallback {
+            display: none;
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            background: #0e265c;
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 900;
+            align-items: center;
+            justify-content: center;
+            letter-spacing: 0.04em;
+        }
+        .collage-header-text {
             text-align: center;
             text-transform: uppercase;
             font-weight: 900;
             color: #000000;
             line-height: 1.24;
-            padding-bottom: 7px;
-            border-bottom: 2px solid #0f172a;
             overflow-wrap: anywhere;
             word-break: break-word;
         }
@@ -341,11 +380,19 @@
     <!-- ========================================================================= -->
     <section class="collage-sheet page-break">
         <header class="collage-header">
-            <div class="line-1">{{ $line1 ?? 'NEW BUENAVISTA ELEMENTARY SCHOOL' }}</div>
-            <div class="line-2">{{ $line2 ?? 'SCHOOL ID: 130774' }}</div>
-            <div class="line-3">{{ $line3 ?? 'REGION: REGION XII (SURALLAH, SOUTH COTABATO)' }}</div>
-            <div class="line-4">{{ $line4 ?? 'CONTRACT NO.: 2025-BLR4(001)-BVI-CB002-C171, C173 & C174' }}</div>
-            <div class="line-5">{{ $line5 ?? 'LOT NO. 2, 9 & 11' }}</div>
+            <div class="collage-header-logo">
+                <img src="{{ $logoDataUri ?? '/images/cleangkelogo.png' }}" alt="GKE Trucking Services Logo"
+                     onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                <span class="collage-header-logo-fallback">GKE</span>
+            </div>
+            <div class="collage-header-text">
+                <div class="line-1">{{ $line1 ?? 'NEW BUENAVISTA ELEMENTARY SCHOOL' }}</div>
+                <div class="line-2">{{ $line2 ?? 'SCHOOL ID: 130774' }}</div>
+                <div class="line-3">{{ $line3 ?? 'REGION: REGION XII (SURALLAH, SOUTH COTABATO)' }}</div>
+                <div class="line-4">{{ $line4 ?? 'CONTRACT NO.: 2025-BLR4(001)-BVI-CB002-C171, C173 & C174' }}</div>
+                <div class="line-5">{{ $line5 ?? 'LOT NO. 2, 9 & 11' }}</div>
+            </div>
+            <div></div>
         </header>
 
         <div class="collage-body">
@@ -365,11 +412,19 @@
     <!-- ========================================================================= -->
     <section class="collage-sheet last-page">
         <header class="collage-header">
-            <div class="line-1">{{ $line1 ?? 'NEW BUENAVISTA ELEMENTARY SCHOOL' }}</div>
-            <div class="line-2">{{ $line2 ?? 'SCHOOL ID: 130774' }}</div>
-            <div class="line-3">{{ $line3 ?? 'REGION: REGION XII (SURALLAH, SOUTH COTABATO)' }}</div>
-            <div class="line-4">{{ $line4 ?? 'CONTRACT NO.: 2025-BLR4(001)-BVI-CB002-C171, C173 & C174' }}</div>
-            <div class="line-5">{{ $line5 ?? 'LOT NO. 2, 9 & 11' }}</div>
+            <div class="collage-header-logo">
+                <img src="{{ $logoDataUri ?? '/images/cleangkelogo.png' }}" alt="GKE Trucking Services Logo"
+                     onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                <span class="collage-header-logo-fallback">GKE</span>
+            </div>
+            <div class="collage-header-text">
+                <div class="line-1">{{ $line1 ?? 'NEW BUENAVISTA ELEMENTARY SCHOOL' }}</div>
+                <div class="line-2">{{ $line2 ?? 'SCHOOL ID: 130774' }}</div>
+                <div class="line-3">{{ $line3 ?? 'REGION: REGION XII (SURALLAH, SOUTH COTABATO)' }}</div>
+                <div class="line-4">{{ $line4 ?? 'CONTRACT NO.: 2025-BLR4(001)-BVI-CB002-C171, C173 & C174' }}</div>
+                <div class="line-5">{{ $line5 ?? 'LOT NO. 2, 9 & 11' }}</div>
+            </div>
+            <div></div>
         </header>
 
         <div class="collage-body">

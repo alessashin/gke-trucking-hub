@@ -43,6 +43,42 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+let cachedGkeLogo = { path: '', mtimeMs: 0, dataUri: '' };
+
+function locateGkeLogoPath() {
+    const candidates = [
+        path.join(__dirname, 'public', 'images', 'cleangkelogo.png'),
+        path.join(__dirname, 'public', 'cleangkelogo.png'),
+        path.join(__dirname, 'cleangkelogo.png'),
+        path.join(__dirname, 'public', 'images', 'gkelogo.jpg'),
+        path.join(__dirname, 'public', 'gkelogo.jpg'),
+        path.join(__dirname, 'gkelogo.jpg')
+    ];
+    for (const p of candidates) {
+        if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
+    }
+    return null;
+}
+
+function getGkeLogoDataUri() {
+    const filePath = locateGkeLogoPath();
+    if (!filePath) return '';
+    try {
+        const stat = fs.statSync(filePath);
+        if (cachedGkeLogo.path === filePath && cachedGkeLogo.mtimeMs === stat.mtimeMs && cachedGkeLogo.dataUri) {
+            return cachedGkeLogo.dataUri;
+        }
+        const buf = fs.readFileSync(filePath);
+        const ext = path.extname(filePath).toLowerCase();
+        const mime = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
+        const dataUri = `data:${mime};base64,${buf.toString('base64')}`;
+        cachedGkeLogo = { path: filePath, mtimeMs: stat.mtimeMs, dataUri };
+        return dataUri;
+    } catch (_) {
+        return '';
+    }
+}
+
 const PORT = Number(process.env.PORT || 8000);
 const HOST = process.env.HOST || '0.0.0.0';
 const MAX_POD_PHOTO_BYTES = 5 * 1024 * 1024; // 5 MB safety cap per compressed POD photo
@@ -944,6 +980,7 @@ async function buildCollageViewData(idParam, activeProjectId = 1) {
         projectCode: escHtml(projectCode),
         projectName: escHtml(projectName),
         clientName: escHtml(clientName),
+        logoDataUri: getGkeLogoDataUri() || '/images/cleangkelogo.png',
         line1: escHtml(schoolName),
         line2: escHtml(`SCHOOL ID: ${schoolId}`),
         line3: escHtml(`REGION: ${regionStr} (${muniStr}, ${divStr})`),
@@ -1002,9 +1039,21 @@ async function handleRequest(req, res) {
     }
 
     // ---------------------------------------------------------------------
-    // Static Assets (/assets/* and /uploads/*)
+    // Static Brand Logo & Public Images (/images/cleangkelogo.png, /cleangkelogo.png, /images/*, /assets/*, /uploads/*)
     // ---------------------------------------------------------------------
-    if (pathname.startsWith('/assets/') || pathname.startsWith('/uploads/')) {
+    if ((pathname === '/images/cleangkelogo.png' || pathname === '/cleangkelogo.png' || pathname === '/gkelogo.jpg' || pathname === '/images/gkelogo.jpg') && method === 'GET') {
+        const logoPath = locateGkeLogoPath();
+        if (logoPath) {
+            const ext = path.extname(logoPath).toLowerCase();
+            const mime = ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg');
+            res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'public, max-age=86400' });
+            return fs.createReadStream(logoPath).pipe(res);
+        }
+        res.writeHead(404);
+        return res.end('Logo not found');
+    }
+
+    if (pathname.startsWith('/assets/') || pathname.startsWith('/uploads/') || pathname.startsWith('/images/')) {
         const safeRel = path.normalize(pathname).replace(/^(\.\.(\/|\\|$))+/, '');
         const filePath = path.join(__dirname, 'public', safeRel);
         if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {

@@ -6,13 +6,15 @@
  * - Never intercepts non-GET mutations or SSE streams (handled by IndexedDB queues)
  */
 
-const SHELL_CACHE = 'gke-driver-shell-v3';
-const RUNTIME_CACHE = 'gke-driver-runtime-v3';
-const TILE_CACHE = 'gke-driver-tiles-v3';
+const SHELL_CACHE = 'gke-driver-shell-v4';
+const RUNTIME_CACHE = 'gke-driver-runtime-v4';
+const TILE_CACHE = 'gke-driver-tiles-v4';
 const ALL_CACHES = [SHELL_CACHE, RUNTIME_CACHE, TILE_CACHE];
 
 const PRECACHE_CORE = [
     '/manifest.webmanifest',
+    '/images/cleangkelogo.png',
+    '/cleangkelogo.png',
     '/driver/login'
 ];
 
@@ -68,7 +70,7 @@ function isCacheableApiGet(pathname) {
 
 function isStaticAsset(url) {
     const p = url.pathname;
-    if (p.startsWith('/assets/') || p.startsWith('/uploads/') || p === '/manifest.webmanifest') {
+    if (p.startsWith('/assets/') || p.startsWith('/uploads/') || p.startsWith('/images/') || p === '/cleangkelogo.png' || p === '/gkelogo.jpg' || p === '/manifest.webmanifest') {
         return true;
     }
     return (

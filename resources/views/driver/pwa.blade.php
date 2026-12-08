@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="theme-color" content="#0e265c">
+    <link rel="icon" type="image/png" href="/images/cleangkelogo.png">
+    <link rel="apple-touch-icon" href="/images/cleangkelogo.png">
     <link rel="manifest" href="/manifest.webmanifest">
     <title>GKE Field Driver PWA - DepEd Delivery, OSRM &amp; Live Dispatch</title>
     <script src="https://cdn.tailwindcss.com"></script>
@@ -49,8 +51,11 @@
         <!-- Top Header Status Bar -->
         <header class="p-3 bg-gradient-to-r from-royal-950 via-royal-900 to-indigo-900 text-white flex items-center justify-between border-b border-blue-900 shadow-sm">
             <div class="flex items-center gap-2 min-w-0">
-                <div class="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-black text-xs shadow-inner border border-blue-400 flex-shrink-0">
-                    GKE
+                <div class="w-9 h-9 rounded-full bg-white flex items-center justify-center shadow-sm border border-white/40 flex-shrink-0 overflow-hidden">
+                    <img src="/images/cleangkelogo.png" alt="GKE Logo"
+                         class="w-full h-full object-cover rounded-full"
+                         onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                    <span class="hidden w-full h-full rounded-full bg-blue-600 text-white font-black text-[10px] items-center justify-center">GKE</span>
                 </div>
                 <div class="min-w-0">
                     <h1 class="text-xs font-black tracking-tight leading-tight truncate">GKE Field Driver PWA</h1>
@@ -977,6 +982,7 @@
                 selectedSlot: null,
                 map: null,
                 routeLayer: null,
+                watermarkLogoImg: null,
 
                 showBanner(msg, type = 'ok', ms = 4500) {
                     this.statusBanner = msg;
@@ -1092,8 +1098,9 @@
                     this.selectedSlot = this.deliverySlots[0];
                     this.registerServiceWorker();
 
-                    // 1. Load & migrate IndexedDB offline queue + per-stop draft photos + cached GPS
+                    // 1. Load & migrate IndexedDB offline queue + per-stop draft photos + cached GPS + offline watermark logo
                     await this.initOfflineStorage();
+                    this.preloadWatermarkLogo();
                     this.startGeolocation();
 
                     // 2. Debounced reconnect handler (prevents duplicate sync bursts when signal flickers)
@@ -1153,6 +1160,162 @@
                     try {
                         navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
                     } catch (_) {}
+                },
+
+                async preloadWatermarkLogo() {
+                    const LOGO_CACHE_KEY = 'gke_clean_logo_data_uri_v2';
+                    const loadFromSrc = (src) => {
+                        if (!src || typeof Image === 'undefined') return;
+                        try {
+                            const im = new Image();
+                            im.onload = () => { this.watermarkLogoImg = im; };
+                            im.src = src;
+                        } catch (_) {}
+                    };
+
+                    // 1. Hydrate instantly from IndexedDB / localStorage cache for zero-signal offline watermarking
+                    try {
+                        let cachedUri = await GkeDriverStore.getCache(LOGO_CACHE_KEY);
+                        if (!cachedUri) {
+                            try { cachedUri = localStorage.getItem(LOGO_CACHE_KEY); } catch (_) {}
+                        }
+                        if (cachedUri && String(cachedUri).startsWith('data:image/')) {
+                            loadFromSrc(cachedUri);
+                        }
+                    } catch (_) {}
+
+                    // 2. Refresh in background when online, downscaling to a crisp 192x192 PNG for lightweight offline caching
+                    if (!this.isOnline) return;
+                    try {
+                        const res = await fetch('/images/cleangkelogo.png');
+                        if (!res.ok) return;
+                        const blob = await res.blob();
+                        const objUrl = URL.createObjectURL(blob);
+                        const compactUri = await new Promise((resolve) => {
+                            const tmp = new Image();
+                            tmp.onload = () => {
+                                try {
+                                    URL.revokeObjectURL(objUrl);
+                                    const size = 192;
+                                    const c = document.createElement('canvas');
+                                    c.width = size;
+                                    c.height = size;
+                                    const cctx = c.getContext('2d');
+                                    const sc = Math.max(size / (tmp.naturalWidth || size), size / (tmp.naturalHeight || size));
+                                    const dw = (tmp.naturalWidth || size) * sc;
+                                    const dh = (tmp.naturalHeight || size) * sc;
+                                    cctx.drawImage(tmp, (size - dw) / 2, (size - dh) / 2, dw, dh);
+                                    const uri = c.toDataURL('image/png');
+                                    c.width = 1;
+                                    c.height = 1;
+                                    resolve(uri);
+                                } catch (_) {
+                                    resolve('');
+                                }
+                            };
+                            tmp.onerror = () => { URL.revokeObjectURL(objUrl); resolve(''); };
+                            tmp.src = objUrl;
+                        });
+                        if (compactUri && compactUri.startsWith('data:image/')) {
+                            loadFromSrc(compactUri);
+                            await GkeDriverStore.putCache(LOGO_CACHE_KEY, compactUri);
+                            try { localStorage.setItem(LOGO_CACHE_KEY, compactUri); } catch (_) {}
+                        }
+                    } catch (_) {}
+                },
+
+                drawWatermark(ctx, targetW, targetH, coords) {
+                    const unit = Math.min(targetW, targetH);
+                    const pad = Math.round(unit * 0.03);
+
+                    // Proportional GKE circular emblem (top-right) using preloaded cleangkelogo.png (zero square edges)
+                    const radius = Math.max(30, Math.round(unit * 0.07));
+                    const ex = targetW - radius - pad;
+                    const ey = radius + pad;
+                    const logoImg = this.watermarkLogoImg;
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(ex, ey, radius, 0, Math.PI * 2);
+                    if (logoImg && logoImg.complete && logoImg.naturalWidth > 0) {
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fill();
+                        ctx.save();
+                        ctx.clip();
+                        const diam = radius * 2;
+                        const imgScale = Math.max(diam / logoImg.naturalWidth, diam / logoImg.naturalHeight);
+                        const drawW = logoImg.naturalWidth * imgScale;
+                        const drawH = logoImg.naturalHeight * imgScale;
+                        ctx.drawImage(logoImg, ex - drawW / 2, ey - drawH / 2, drawW, drawH);
+                        ctx.restore();
+                        ctx.lineWidth = Math.max(2.5, Math.round(radius * 0.075));
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.stroke();
+                    } else {
+                        ctx.fillStyle = '#0e265c';
+                        ctx.fill();
+                        ctx.lineWidth = Math.max(2, Math.round(radius * 0.07));
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.stroke();
+                        ctx.fillStyle = '#ffffff';
+                        ctx.textAlign = 'center';
+                        ctx.font = `bold ${Math.round(radius * 0.36)}px sans-serif`;
+                        ctx.fillText('GKE', ex, ey - Math.round(radius * 0.08));
+                        ctx.font = `bold ${Math.max(7, Math.round(radius * 0.16))}px sans-serif`;
+                        ctx.fillStyle = '#93c5fd';
+                        ctx.fillText('TRUCKING', ex, ey + Math.round(radius * 0.22));
+                    }
+                    ctx.restore();
+
+                    // Proportional Mini GPS Pin Box (bottom-left)
+                    const boxW = Math.max(112, Math.round(targetW * 0.16));
+                    const boxH = Math.round(boxW * 0.68);
+                    const mx = pad;
+                    const my = targetH - boxH - pad;
+                    ctx.save();
+                    ctx.fillStyle = 'rgba(255,255,255,0.93)';
+                    ctx.fillRect(mx, my, boxW, boxH);
+                    ctx.strokeStyle = '#0e265c';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(mx, my, boxW, boxH);
+                    ctx.fillStyle = '#bfdbfe';
+                    ctx.fillRect(mx + 4, my + 4, boxW - 8, boxH - 22);
+                    ctx.fillStyle = '#ef4444';
+                    ctx.beginPath();
+                    ctx.arc(mx + boxW / 2, my + (boxH - 18) / 2, Math.max(4, Math.round(boxW * 0.045)), 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = '#0e265c';
+                    ctx.font = `bold ${Math.max(8, Math.round(boxW * 0.072))}px sans-serif`;
+                    ctx.textAlign = 'center';
+                    ctx.fillText(`${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`, mx + boxW / 2, my + boxH - 6);
+                    ctx.restore();
+
+                    // Proportional Right-Aligned Metadata Watermark (bottom-right)
+                    const fontSize = Math.max(13, Math.round(unit * 0.025));
+                    const lineGap = Math.round(fontSize * 1.28);
+                    const nowStr = new Date().toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit', hour: 'numeric', minute: '2-digit' });
+                    const altStr = `${Math.round(coords.altitude * 10) / 10}msnm`;
+                    const lines = [
+                        `[${this.activeSchool.projectCode || 'SME2'}] ${this.activeSchool.school_id} • ${this.activeSchool.name}`.slice(0, 56),
+                        `${nowStr} • ${coords.tag}`,
+                        `${this.activeSchool.municipality}${this.activeSchool.province ? ', ' + this.activeSchool.province : ''}`.trim(),
+                        this.activeSchool.region || '',
+                        `Alt: ${altStr} • ${this.activeSchool.truckPlate || 'GKE'}`
+                    ].filter(Boolean);
+
+                    ctx.save();
+                    ctx.textAlign = 'right';
+                    ctx.font = `bold ${fontSize}px sans-serif`;
+                    const maxTextW = targetW - (mx + boxW + pad * 2);
+                    let y = targetH - pad - (lines.length - 1) * lineGap;
+                    lines.forEach(line => {
+                        ctx.strokeStyle = 'rgba(0,0,0,0.88)';
+                        ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.22));
+                        ctx.strokeText(line, targetW - pad, y, Math.max(160, maxTextW));
+                        ctx.fillStyle = '#ffffff';
+                        ctx.fillText(line, targetW - pad, y, Math.max(160, maxTextW));
+                        y += lineGap;
+                    });
+                    ctx.restore();
                 },
 
                 async initOfflineStorage() {
@@ -1795,80 +1958,7 @@
                             ctx.drawImage(img, 0, 0, targetW, targetH);
 
                             if (isDeliverySection) {
-                                const unit = Math.min(targetW, targetH);
-                                const pad = Math.round(unit * 0.03);
-
-                                // Proportional GKE circular emblem (top-right)
-                                const radius = Math.max(28, Math.round(unit * 0.065));
-                                const ex = targetW - radius - pad;
-                                const ey = radius + pad;
-                                ctx.save();
-                                ctx.beginPath();
-                                ctx.arc(ex, ey, radius, 0, Math.PI * 2);
-                                ctx.fillStyle = '#0e265c';
-                                ctx.fill();
-                                ctx.lineWidth = Math.max(2, Math.round(radius * 0.07));
-                                ctx.strokeStyle = '#ffffff';
-                                ctx.stroke();
-                                ctx.fillStyle = '#ffffff';
-                                ctx.textAlign = 'center';
-                                ctx.font = `bold ${Math.round(radius * 0.36)}px sans-serif`;
-                                ctx.fillText('GKE', ex, ey - Math.round(radius * 0.08));
-                                ctx.font = `bold ${Math.max(7, Math.round(radius * 0.16))}px sans-serif`;
-                                ctx.fillStyle = '#93c5fd';
-                                ctx.fillText('TRUCKING', ex, ey + Math.round(radius * 0.22));
-                                ctx.restore();
-
-                                // Proportional Mini GPS Pin Box (bottom-left)
-                                const boxW = Math.max(112, Math.round(targetW * 0.16));
-                                const boxH = Math.round(boxW * 0.68);
-                                const mx = pad;
-                                const my = targetH - boxH - pad;
-                                ctx.save();
-                                ctx.fillStyle = 'rgba(255,255,255,0.93)';
-                                ctx.fillRect(mx, my, boxW, boxH);
-                                ctx.strokeStyle = '#0e265c';
-                                ctx.lineWidth = 2;
-                                ctx.strokeRect(mx, my, boxW, boxH);
-                                ctx.fillStyle = '#bfdbfe';
-                                ctx.fillRect(mx + 4, my + 4, boxW - 8, boxH - 22);
-                                ctx.fillStyle = '#ef4444';
-                                ctx.beginPath();
-                                ctx.arc(mx + boxW / 2, my + (boxH - 18) / 2, Math.max(4, Math.round(boxW * 0.045)), 0, Math.PI * 2);
-                                ctx.fill();
-                                ctx.fillStyle = '#0e265c';
-                                ctx.font = `bold ${Math.max(8, Math.round(boxW * 0.072))}px sans-serif`;
-                                ctx.textAlign = 'center';
-                                ctx.fillText(`${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`, mx + boxW / 2, my + boxH - 6);
-                                ctx.restore();
-
-                                // Proportional Right-Aligned Metadata Watermark (bottom-right)
-                                const fontSize = Math.max(13, Math.round(unit * 0.025));
-                                const lineGap = Math.round(fontSize * 1.28);
-                                const nowStr = new Date().toLocaleString('en-US', { month: '2-digit', day: '2-digit', year: '2-digit', hour: 'numeric', minute: '2-digit' });
-                                const altStr = `${Math.round(coords.altitude * 10) / 10}msnm`;
-                                const lines = [
-                                    `[${this.activeSchool.projectCode || 'SME2'}] ${this.activeSchool.school_id} • ${this.activeSchool.name}`.slice(0, 56),
-                                    `${nowStr} • ${coords.tag}`,
-                                    `${this.activeSchool.municipality}${this.activeSchool.province ? ', ' + this.activeSchool.province : ''}`.trim(),
-                                    this.activeSchool.region || '',
-                                    `Alt: ${altStr} • ${this.activeSchool.truckPlate || 'GKE'}`
-                                ].filter(Boolean);
-
-                                ctx.save();
-                                ctx.textAlign = 'right';
-                                ctx.font = `bold ${fontSize}px sans-serif`;
-                                const maxTextW = targetW - (mx + boxW + pad * 2);
-                                let y = targetH - pad - (lines.length - 1) * lineGap;
-                                lines.forEach(line => {
-                                    ctx.strokeStyle = 'rgba(0,0,0,0.88)';
-                                    ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.22));
-                                    ctx.strokeText(line, targetW - pad, y, Math.max(160, maxTextW));
-                                    ctx.fillStyle = '#ffffff';
-                                    ctx.fillText(line, targetW - pad, y, Math.max(160, maxTextW));
-                                    y += lineGap;
-                                });
-                                ctx.restore();
+                                this.drawWatermark(ctx, targetW, targetH, coords);
                             }
 
                             const compressedUri = canvas.toDataURL('image/jpeg', 0.72);

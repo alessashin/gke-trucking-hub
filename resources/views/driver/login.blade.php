@@ -3,6 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#0e265c">
+    <link rel="icon" type="image/png" href="/images/cleangkelogo.png">
+    <link rel="apple-touch-icon" href="/images/cleangkelogo.png">
+    <link rel="manifest" href="/manifest.webmanifest">
     <title>Driver Sign In | GKE Field Delivery App</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -40,14 +44,17 @@
             <div class="absolute -right-8 -top-8 w-36 h-36 rounded-full bg-blue-500/15"></div>
             <div class="absolute -left-10 -bottom-12 w-32 h-32 rounded-full bg-indigo-400/15"></div>
 
-            <div class="relative z-10 flex items-center justify-between mb-6">
-                <div class="flex items-center gap-2.5">
-                    <div class="w-11 h-11 rounded-2xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center shadow-lg">
-                        <i data-lucide="truck" class="w-6 h-6 text-white"></i>
+            <div class="relative z-10 flex items-start justify-between mb-5">
+                <div class="flex flex-col items-start gap-2.5">
+                    <div class="w-14 h-14 rounded-full bg-white border-2 border-white/40 flex items-center justify-center shadow-lg overflow-hidden">
+                        <img src="/images/cleangkelogo.png" alt="GKE Trucking Services Logo"
+                             class="w-full h-full object-cover rounded-full"
+                             onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                        <span class="hidden w-full h-full rounded-full bg-gradient-to-br from-blue-600 to-indigo-800 text-white font-black text-sm items-center justify-center">GKE</span>
                     </div>
                     <div>
-                        <div class="text-sm font-black tracking-tight leading-none">GKE FIELD APP</div>
-                        <div class="text-[10px] text-blue-200 font-semibold mt-0.5">DepEd SME Delivery PWA</div>
+                        <div class="text-sm font-black tracking-tight leading-none">GKE TRUCKING SERVICES</div>
+                        <div class="text-[10px] text-blue-200 font-semibold mt-0.5">Field Driver Delivery PWA</div>
                     </div>
                 </div>
                 <span class="px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold flex items-center gap-1.5">
@@ -109,6 +116,11 @@
                     <span x-text="submitting ? 'Signing In...' : 'Sign In to Driver App'"></span>
                 </button>
             </form>
+
+            <div class="pt-4 border-t border-slate-100 flex items-center justify-between text-[10px] font-semibold text-slate-400">
+                <span>Cebu City HQ &bull; Brgy. Tiguman, Digos City Hub</span>
+                <span>Role-Based Access</span>
+            </div>
         </div>
     </div>
 

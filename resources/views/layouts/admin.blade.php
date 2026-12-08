@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" href="/images/cleangkelogo.png">
     <title>@yield('title', 'Dashboard') | GKE Logistics Hub</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -53,8 +54,11 @@
         <aside class="flex flex-col flex-shrink-0 w-64 text-white transition-all duration-300 bg-royal-sidebar shadow-xl">
             <!-- Brand Logo -->
             <div class="flex items-center gap-3 px-5 py-4 border-b border-blue-900/60 bg-royal-950/40">
-                <div class="flex items-center justify-center w-10 h-10 font-black tracking-wider text-white rounded-lg shadow-inner bg-gradient-to-br from-blue-500 to-indigo-700">
-                    <i data-lucide="truck" class="w-6 h-6"></i>
+                <div class="flex items-center justify-center w-10 h-10 rounded-full bg-white shadow-sm border border-white/35 overflow-hidden flex-shrink-0">
+                    <img src="/images/cleangkelogo.png" alt="GKE Trucking Logo"
+                         class="w-full h-full object-cover rounded-full"
+                         onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                    <span class="hidden w-full h-full rounded-full bg-gradient-to-br from-blue-500 to-indigo-700 text-white font-black text-xs items-center justify-center">GKE</span>
                 </div>
                 <div class="min-w-0">
                     <h1 class="text-base font-bold tracking-tight text-white leading-tight">GKE Trucking</h1>

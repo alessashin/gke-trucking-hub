@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" href="/images/cleangkelogo.png">
     <title>Sign In | GKE Logistics Hub • DepEd Fulfillment Portal</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -40,13 +41,16 @@
             <div class="absolute -left-24 -bottom-24 w-96 h-96 rounded-full bg-indigo-500/15 blur-3xl pointer-events-none"></div>
 
             <div class="relative z-10">
-                <div class="flex items-center gap-3">
-                    <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-700 border border-white/25 shadow-lg flex items-center justify-center">
-                        <i data-lucide="truck" class="w-7 h-7 text-white"></i>
+                <div class="flex flex-col items-start gap-3">
+                    <div class="w-16 h-16 rounded-full bg-white border-2 border-white/40 shadow-xl flex items-center justify-center overflow-hidden">
+                        <img src="/images/cleangkelogo.png" alt="GKE Trucking Services Logo"
+                             class="w-full h-full object-cover rounded-full"
+                             onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                        <span class="hidden w-full h-full rounded-full bg-gradient-to-br from-blue-600 to-indigo-800 text-white font-black text-base items-center justify-center">GKE</span>
                     </div>
                     <div>
                         <h1 class="text-xl font-black tracking-tight leading-none">GKE Trucking Services</h1>
-                        <p class="text-xs text-blue-200 font-semibold mt-0.5">Logistics Hub &bull; DepEd 2026 Fulfillment</p>
+                        <p class="text-xs text-blue-200 font-semibold mt-1">Logistics Hub &bull; DepEd 2026 Fulfillment</p>
                     </div>
                 </div>
 
@@ -73,7 +77,7 @@
             </div>
 
             <div class="relative z-10 mt-10 pt-6 border-t border-white/15 flex items-center justify-between text-xs text-blue-200/80">
-                <span>Cebu Central Hub &bull; Bais City HQ</span>
+                <span>Cebu City HQ &bull; Brgy. Tiguman, Digos City Hub</span>
                 <span class="font-mono text-[11px]">GKE TMS v2.5</span>
             </div>
         </div>
@@ -87,7 +91,7 @@
                             <span class="text-[11px] font-black uppercase tracking-wider text-royal-700 bg-royal-50 px-2.5 py-1 rounded-md border border-royal-100">
                                 Secure Portal Login
                             </span>
-                            <span class="text-[11px] font-semibold text-slate-400">ISO 25010 Auth</span>
+                            <span class="text-[11px] font-semibold text-slate-400">Role-Based Access</span>
                         </div>
                         <h3 class="text-2xl font-black text-slate-900 mt-3">Sign in to your account</h3>
                         <p class="text-xs text-slate-500 mt-1">
