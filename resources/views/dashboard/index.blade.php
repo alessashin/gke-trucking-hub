@@ -169,7 +169,7 @@
                     Reported Weather &amp; Field Delays (<span x-text="activeDelays.length"></span>)
                 </h3>
             </div>
-            <a href="/shipments" class="text-[11px] font-bold text-royal-700 hover:underline">Open Dispatch Monitoring &rarr;</a>
+            <a href="/shipments?tab=Delayed" class="text-[11px] font-bold text-royal-700 hover:underline">Open Dispatch Monitoring &rarr;</a>
         </div>
         <div class="divide-y divide-slate-100 max-h-64 overflow-y-auto">
             <template x-for="dl in activeDelays" :key="dl.id">

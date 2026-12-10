@@ -40,11 +40,13 @@
             <div class="text-2xl font-black text-blue-700" x-text="shipments.filter(s => s.status === 'In-Transit').length">0</div>
             <p class="text-xs font-semibold text-slate-500">In Transit on Route</p>
         </div>
-        <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
+        <button type="button" @click="activeTab = 'Delayed'"
+                class="p-4 bg-white rounded-xl shadow-xs border text-left transition hover:border-rose-300 hover:bg-rose-50/30"
+                :class="activeTab === 'Delayed' ? 'border-rose-400 ring-2 ring-rose-100' : 'border-slate-200/80'">
             <div class="p-2 bg-rose-50 text-rose-600 rounded-lg inline-flex mb-1"><i data-lucide="alert-triangle" class="w-5 h-5"></i></div>
-            <div class="text-2xl font-black text-rose-700" x-text="shipments.filter(s => s.status === 'Delayed').length">0</div>
+            <div class="text-2xl font-black text-rose-700" x-text="delayedAlertCount">0</div>
             <p class="text-xs font-semibold text-slate-500">Delayed / Alert</p>
-        </div>
+        </button>
     </div>
 
     <!-- Filter & Search Toolbar -->
@@ -59,8 +61,13 @@
             <button @click="activeTab = 'Completed'" :class="activeTab === 'Completed' ? 'text-royal-600 border-b-2 border-royal-600 pb-1' : 'text-slate-500'">
                 Delivered / Completed
             </button>
-            <button @click="activeTab = 'Delayed'" :class="activeTab === 'Delayed' ? 'text-royal-600 border-b-2 border-royal-600 pb-1' : 'text-slate-500'">
-                Delayed
+            <button @click="activeTab = 'Delayed'"
+                    class="inline-flex items-center gap-1.5"
+                    :class="activeTab === 'Delayed' ? 'text-rose-700 border-b-2 border-rose-600 pb-1' : 'text-slate-500 hover:text-rose-700'">
+                <span>Delayed</span>
+                <span x-show="delayedAlertCount > 0" x-cloak
+                      class="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black leading-none"
+                      x-text="delayedAlertCount"></span>
             </button>
         </div>
 
@@ -86,8 +93,129 @@
         </div>
     </div>
 
+    <!-- Delayed Schools & Reported Weather / Field Issues Panel (Shown in Delayed tab) -->
+    <div x-show="activeTab === 'Delayed'" x-cloak
+         class="bg-white rounded-xl shadow-xs border border-rose-200 overflow-hidden">
+        <div class="px-5 py-3.5 bg-gradient-to-r from-rose-50 via-amber-50/70 to-white border-b border-rose-200 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+                <span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase">⚠ Delayed Schools</span>
+                <h3 class="text-xs font-black text-rose-950 uppercase tracking-wider">
+                    Reported Weather &amp; Field Issues (<span x-text="filteredFieldDelays.length"></span>)
+                </h3>
+            </div>
+            <div class="flex items-center gap-1.5 text-[11px] font-bold">
+                <button type="button" @click="delayStatusFilter = 'all'"
+                        class="px-2.5 py-1 rounded-lg border transition"
+                        :class="delayStatusFilter === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'">
+                    All (<span x-text="fieldDelays.length"></span>)
+                </button>
+                <button type="button" @click="delayStatusFilter = 'active'"
+                        class="px-2.5 py-1 rounded-lg border transition"
+                        :class="delayStatusFilter === 'active' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'">
+                    Active (<span x-text="activeFieldDelays.length"></span>)
+                </button>
+                <button type="button" @click="delayStatusFilter = 'resolved'"
+                        class="px-2.5 py-1 rounded-lg border transition"
+                        :class="delayStatusFilter === 'resolved' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-emerald-700 border-emerald-200 hover:bg-emerald-50'">
+                    Issue Resolved (<span x-text="resolvedFieldDelays.length"></span>)
+                </button>
+            </div>
+        </div>
+
+        <div x-show="filteredFieldDelays.length === 0" class="p-8 text-center text-xs text-slate-500">
+            <div class="text-2xl mb-1">✅</div>
+            <div class="font-bold text-slate-700">No delayed school reports matching this filter.</div>
+            <p class="text-[11px] text-slate-400 mt-0.5">When a driver submits a weather or field delay from the Driver PWA, the delayed school appears here immediately.</p>
+        </div>
+
+        <div x-show="filteredFieldDelays.length > 0" class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="text-slate-500 uppercase tracking-wider bg-slate-50 border-b border-slate-100 text-[10px]">
+                    <tr>
+                        <th class="py-3 px-4">Delayed School &amp; Region</th>
+                        <th class="py-3 px-4">Reported Issue &amp; Field Note</th>
+                        <th class="py-3 px-4">Driver &amp; Dispatch</th>
+                        <th class="py-3 px-4">Reported At</th>
+                        <th class="py-3 px-4">Status</th>
+                        <th class="py-3 px-4 text-right">Action</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    <template x-for="dl in filteredFieldDelays" :key="dl.id">
+                        <tr class="transition" :class="dl.status === 'Resolved' ? 'bg-emerald-50/25 hover:bg-emerald-50/45' : 'hover:bg-rose-50/30'">
+                            <td class="py-3 px-4">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span x-show="dl.school_code" class="px-1.5 py-0.5 bg-royal-50 text-royal-800 rounded font-mono font-bold text-[10px]" x-text="dl.school_code"></span>
+                                    <span class="font-bold text-slate-900" x-text="dl.school_name || (dl.tracking_number ? ('Shipment ' + dl.tracking_number) : 'Active Field Route')"></span>
+                                </div>
+                                <div class="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-slate-500">
+                                    <span x-show="dl.region" class="px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded font-bold" x-text="dl.region"></span>
+                                    <span x-show="dl.municipality || dl.division" x-text="[dl.municipality, dl.division].filter(Boolean).join(', ')"></span>
+                                </div>
+                            </td>
+                            <td class="py-3 px-4 max-w-xs">
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-black text-[10px]"
+                                      :class="dl.status === 'Resolved' ? 'bg-emerald-100 border-emerald-300 text-emerald-900' : 'bg-rose-100 border-rose-300 text-rose-900'"
+                                      x-text="(dl.icon || '⚠️') + ' ' + dl.category"></span>
+                                <p x-show="dl.notes" class="text-[11px] text-slate-700 mt-1 whitespace-pre-line" x-text="dl.notes"></p>
+                                <div x-show="dl.latitude !== null && dl.longitude !== null" class="text-[10px] font-mono text-slate-400 mt-0.5"
+                                     x-text="'GPS: ' + Number(dl.latitude).toFixed(5) + ', ' + Number(dl.longitude).toFixed(5)"></div>
+                            </td>
+                            <td class="py-3 px-4">
+                                <div class="font-bold text-slate-900" x-text="dl.driver_name || 'Field Driver'"></div>
+                                <div class="text-[10px] font-mono text-slate-500" x-text="dl.truck_plate || 'No plate assigned'"></div>
+                                <div x-show="dl.tracking_number" class="text-[10px] font-mono font-bold text-royal-700 mt-0.5" x-text="dl.tracking_number"></div>
+                                <div x-show="!dl.tracking_number" class="text-[10px] text-slate-400 mt-0.5">Route Dispatch</div>
+                            </td>
+                            <td class="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap"
+                                x-text="(dl.reported_at || '').slice(0, 16).replace('T', ' ')"></td>
+                            <td class="py-3 px-4">
+                                <template x-if="dl.status !== 'Resolved'">
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">
+                                        <span>●</span>
+                                        <span>Delayed</span>
+                                    </span>
+                                </template>
+                                <template x-if="dl.status === 'Resolved'">
+                                    <div class="space-y-0.5">
+                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black">
+                                            <span>✓</span>
+                                            <span>Issue Resolved</span>
+                                        </span>
+                                        <div class="text-[10px] text-emerald-800 font-semibold"
+                                             x-text="(dl.resolved_by_name ? 'By ' + dl.resolved_by_name : 'Resolved') + (dl.resolved_at ? ' • ' + dl.resolved_at.slice(0, 16).replace('T', ' ') : '')"></div>
+                                        <div x-show="dl.resolution_notes" class="text-[10px] text-slate-600 italic max-w-[200px]" x-text="dl.resolution_notes"></div>
+                                    </div>
+                                </template>
+                            </td>
+                            <td class="py-3 px-4 text-right whitespace-nowrap space-x-1">
+                                <button type="button"
+                                        x-show="dl.status !== 'Resolved' && canResolveDelays"
+                                        @click="openResolveModal(dl)"
+                                        class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[10px] shadow-xs transition">
+                                    ✓ Issue Resolved
+                                </button>
+                                <a x-show="dl.school_code"
+                                   :href="'/routes?pin_school=' + encodeURIComponent(dl.school_code)"
+                                   class="px-2 py-1.5 bg-royal-50 hover:bg-royal-100 text-royal-800 rounded-lg font-bold text-[10px] inline-block">
+                                    Route
+                                </a>
+                                <a x-show="dl.school_code"
+                                   :href="'/schools?q=' + encodeURIComponent(dl.school_code)"
+                                   class="px-2 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg font-bold text-[10px] inline-block">
+                                    School
+                                </a>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
     <!-- Shipments Table -->
-    <div class="bg-white rounded-xl shadow-xs border border-slate-200/80 overflow-hidden">
+    <div x-show="activeTab !== 'Delayed' || filteredShipments.length > 0"
+         class="bg-white rounded-xl shadow-xs border border-slate-200/80 overflow-hidden">
         <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
             <h3 class="text-xs font-bold text-slate-800 uppercase tracking-wider">Active DepEd Shipments (<span x-text="filteredShipments.length"></span>)</h3>
         </div>
@@ -269,17 +397,68 @@
         </div>
     </div>
 
+    <!-- MODAL: MARK DELAYED ISSUE RESOLVED -->
+    <div x-show="resolveModalOpen" x-cloak @keydown.escape.window="if (resolveModalOpen) resolveModalOpen = false"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+        <div @click.away="resolveModalOpen = false"
+             class="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="px-5 py-3.5 bg-gradient-to-r from-emerald-700 to-emerald-600 text-white flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="text-base">✅</span>
+                    <h3 class="text-sm font-black">Mark Delay Issue as Resolved</h3>
+                </div>
+                <button type="button" @click="resolveModalOpen = false" class="text-emerald-100 hover:text-white text-xl leading-none">&times;</button>
+            </div>
+            <form @submit.prevent="confirmResolveDelay()" class="p-5 space-y-4 text-xs">
+                <div x-show="resolveError" x-cloak class="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-bold" x-text="resolveError"></div>
+
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                    <div class="font-black text-slate-900"
+                         x-text="(resolvingDelay?.school_name || resolvingDelay?.tracking_number || 'Active Field Route') + (resolvingDelay?.school_code ? ' (' + resolvingDelay.school_code + ')' : '')"></div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 font-black text-[10px]"
+                              x-text="(resolvingDelay?.icon || '⚠️') + ' ' + (resolvingDelay?.category || '')"></span>
+                        <span class="text-slate-600 font-semibold" x-text="resolvingDelay?.driver_name || 'Field Driver'"></span>
+                    </div>
+                    <p x-show="resolvingDelay?.notes" class="text-[11px] text-slate-600 pt-1" x-text="resolvingDelay?.notes"></p>
+                </div>
+
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Resolution Note (Optional)</label>
+                    <textarea x-model="resolutionNotes" rows="3" maxlength="500"
+                              placeholder="e.g. Heavy rain subsided, alternate bridge open — driver resumed school delivery..."
+                              class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+                    <p class="text-[10px] text-slate-400 mt-1">
+                        Confirming will mark this report as <strong>Issue Resolved</strong>, restore the route stop / shipment status, and notify the regional operations chat.
+                    </p>
+                </div>
+
+                <div class="pt-2 border-t border-slate-100 flex justify-end gap-2">
+                    <button type="button" @click="resolveModalOpen = false"
+                            class="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg font-bold text-slate-700">Cancel</button>
+                    <button type="submit" :disabled="resolving"
+                            class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black shadow-xs disabled:opacity-60">
+                        <span x-text="resolving ? 'Saving...' : '✓ Confirm Issue Resolved'"></span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
 </div>
 
 <script>
 function shipmentsApp() {
     return {
+        authUser: window.__GKE_USER__ || null,
         activeProject: window.__GKE_PROJECT__ || null,
         regions: [],
         shipments: [],
+        fieldDelays: [],
         drivers: [],
         vehicles: [],
         activeTab: 'all',
+        delayStatusFilter: 'all',
         searchQuery: '',
         driverFilterId: '',
         filteredDriverName: '',
@@ -287,6 +466,11 @@ function shipmentsApp() {
         saving: false,
         formError: '',
         toast: '',
+        resolveModalOpen: false,
+        resolvingDelay: null,
+        resolutionNotes: '',
+        resolving: false,
+        resolveError: '',
         schoolSearch: '',
         candidateSchools: [],
         form: {
@@ -312,6 +496,43 @@ function shipmentsApp() {
             return '#d97706';
         },
 
+        get canResolveDelays() {
+            const r = String(this.authUser?.role || '').toLowerCase();
+            return !r.includes('driver');
+        },
+
+        get activeFieldDelays() {
+            return this.fieldDelays.filter(d => d.status !== 'Resolved');
+        },
+
+        get resolvedFieldDelays() {
+            return this.fieldDelays.filter(d => d.status === 'Resolved');
+        },
+
+        get delayedAlertCount() {
+            const standaloneDelayedShipments = this.shipments.filter(s => s.status === 'Delayed' && !s.latest_delay).length;
+            return this.activeFieldDelays.length + standaloneDelayedShipments;
+        },
+
+        get filteredFieldDelays() {
+            const q = this.searchQuery.toLowerCase().trim();
+            return this.fieldDelays.filter(d => {
+                if (this.delayStatusFilter === 'active' && d.status === 'Resolved') return false;
+                if (this.delayStatusFilter === 'resolved' && d.status !== 'Resolved') return false;
+                if (!q) return true;
+                return (d.school_name || '').toLowerCase().includes(q)
+                    || (d.school_code || '').toLowerCase().includes(q)
+                    || (d.region || '').toLowerCase().includes(q)
+                    || (d.division || '').toLowerCase().includes(q)
+                    || (d.municipality || '').toLowerCase().includes(q)
+                    || (d.driver_name || '').toLowerCase().includes(q)
+                    || (d.truck_plate || '').toLowerCase().includes(q)
+                    || (d.category || '').toLowerCase().includes(q)
+                    || (d.notes || '').toLowerCase().includes(q)
+                    || (d.tracking_number || '').toLowerCase().includes(q);
+            });
+        },
+
         get filteredShipments() {
             const q = this.searchQuery.toLowerCase().trim();
             return this.shipments.filter(s => {
@@ -331,7 +552,11 @@ function shipmentsApp() {
         async init() {
             const urlP = new URLSearchParams(window.location.search);
             this.driverFilterId = urlP.get('driver_id') || '';
-            await Promise.all([this.loadRegions(), this.loadShipments(), this.loadDrivers(), this.loadVehicles()]);
+            const reqTab = (urlP.get('tab') || '').trim();
+            if (['all', 'In-Transit', 'Completed', 'Delayed'].includes(reqTab)) {
+                this.activeTab = reqTab;
+            }
+            await Promise.all([this.loadRegions(), this.loadShipments(), this.loadFieldDelays(), this.loadDrivers(), this.loadVehicles()]);
             if (this.driverFilterId) {
                 const match = this.drivers.find(d => String(d.id) === String(this.driverFilterId));
                 if (match) this.filteredDriverName = match.name;
@@ -355,6 +580,49 @@ function shipmentsApp() {
             if (res.ok) {
                 const data = await res.json();
                 this.shipments = data.shipments || [];
+            }
+        },
+        async loadFieldDelays() {
+            const p = new URLSearchParams({ status: 'all', limit: '100' });
+            if (this.driverFilterId) p.set('driver_id', this.driverFilterId);
+            const res = await fetch('/api/v1/field-delays?' + p.toString());
+            if (res.ok) {
+                const data = await res.json();
+                this.fieldDelays = data.delays || [];
+            }
+        },
+        openResolveModal(delay) {
+            this.resolvingDelay = delay;
+            this.resolutionNotes = '';
+            this.resolveError = '';
+            this.resolveModalOpen = true;
+        },
+        async confirmResolveDelay() {
+            if (!this.resolvingDelay) return;
+            this.resolving = true;
+            this.resolveError = '';
+            try {
+                const res = await fetch(`/api/v1/field-delays/${encodeURIComponent(this.resolvingDelay.id)}/resolve`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ resolution_notes: this.resolutionNotes })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    this.resolveError = data.error || 'Failed to mark issue as resolved.';
+                    return;
+                }
+                const targetName = this.resolvingDelay.school_name || this.resolvingDelay.tracking_number || 'Field Route';
+                this.resolveModalOpen = false;
+                this.resolvingDelay = null;
+                this.resolutionNotes = '';
+                await Promise.all([this.loadFieldDelays(), this.loadShipments()]);
+                this.toast = `Issue Resolved — ${targetName} delay has been cleared and regional chat notified.`;
+                setTimeout(() => this.toast = '', 6000);
+            } catch (err) {
+                this.resolveError = err?.message || 'Network error while resolving issue.';
+            } finally {
+                this.resolving = false;
             }
         },
         async loadDrivers() {

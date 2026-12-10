@@ -691,15 +691,21 @@
                     </div>
                     <div class="space-y-1.5">
                         <template x-for="dl in inspectDelays" :key="dl.id">
-                            <div class="p-2.5 rounded-lg bg-white border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                            <div class="p-2.5 rounded-lg bg-white border flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+                                 :class="dl.status === 'Resolved' ? 'border-emerald-200 bg-emerald-50/40' : 'border-amber-200'">
                                 <div class="min-w-0">
                                     <div class="flex flex-wrap items-center gap-1.5">
-                                        <span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-900 font-black text-[10px]"
+                                        <span class="px-1.5 py-0.5 rounded font-black text-[10px]"
+                                              :class="dl.status === 'Resolved' ? 'bg-emerald-100 text-emerald-900' : 'bg-rose-100 text-rose-900'"
                                               x-text="(dl.icon || '⚠️') + ' ' + dl.category"></span>
+                                        <span x-show="dl.status === 'Resolved'"
+                                              class="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-black text-[9px] uppercase">✓ Issue Resolved</span>
                                         <span class="text-[11px] font-bold text-slate-700"
                                               x-text="(dl.driver_name || 'Field Driver') + (dl.truck_plate ? ' • ' + dl.truck_plate : '')"></span>
                                     </div>
                                     <p x-show="dl.notes" class="text-[11px] text-slate-600 mt-0.5" x-text="dl.notes"></p>
+                                    <p x-show="dl.status === 'Resolved'" class="text-[10px] text-emerald-800 font-semibold mt-0.5"
+                                       x-text="'Resolved' + (dl.resolved_by_name ? ' by ' + dl.resolved_by_name : '') + (dl.resolved_at ? ' • ' + dl.resolved_at.slice(0, 16).replace('T', ' ') : '') + (dl.resolution_notes ? ' — ' + dl.resolution_notes : '')"></p>
                                 </div>
                                 <div class="text-[10px] font-mono text-slate-500 flex-shrink-0 sm:text-right">
                                     <div x-text="(dl.reported_at || '').slice(0, 16).replace('T', ' ')"></div>
