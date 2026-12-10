@@ -1372,29 +1372,80 @@ async function handleRequest(req, res) {
             let driverCoordinator = null;
             let driverRegionGc = null;
             let groupChannels = [];
+            const isAllRegionsDriver = userIsDriver && (!authUser.assigned_region || authUser.assigned_region === 'All Regions');
 
             if (userIsDriver) {
-                let driverRegion = (authUser.assigned_region && authUser.assigned_region !== 'All Regions')
-                    ? String(authUser.assigned_region).trim()
-                    : '';
-                if (!driverRegion) {
-                    const activeRoute = await db.get('SELECT region FROM routes WHERE driver_id = ? AND region IS NOT NULL AND region != \'\' ORDER BY id DESC LIMIT 1', [authUser.id]);
-                    if (activeRoute?.region && activeRoute.region !== 'All Regions') {
-                        driverRegion = String(activeRoute.region).trim();
-                    }
-                }
-                if (!driverRegion) {
-                    const firstProjReg = await db.get(
-                        `SELECT DISTINCT region FROM schools WHERE project_id = ? AND region IS NOT NULL AND region != '' ORDER BY region ASC LIMIT 1`,
+                if (isAllRegionsDriver) {
+                    // All-Regions drivers can access every Regional Team GC in the active project (never locked to CARAGA)
+                    const rawRegGcs = await db.query(
+                        "SELECT * FROM chat_channels WHERE project_id = ? AND type = 'region_gc' ORDER BY id ASC",
                         [activeProjectId]
                     );
-                    if (firstProjReg?.region) driverRegion = String(firstProjReg.region).trim();
-                }
+                    const regOrder = sortRegionNames(rawRegGcs.map(c => c.region));
+                    const regMap = new Map(rawRegGcs.map(c => [c.region, c]));
+                    const orderedRegGcs = regOrder.map(r => regMap.get(r)).filter(Boolean);
 
-                // Ensure regional GC exists if driver has a resolved region
-                if (driverRegion) {
+                    for (const g of orderedRegGcs) {
+                        const enriched = await enrichChannel(g);
+                        const memberCount = enrichedUsers.filter(u => u.assigned_region === g.region || u.assigned_region === 'All Regions').length;
+                        groupChannels.push({ ...enriched, member_count: memberCount });
+                    }
+
+                    // Prefer active stop/route region in the current project as default selection (not stale cross-project routes)
+                    let preferredRegion = '';
+                    const activeStopReg = await db.get(
+                        `SELECT s.region
+                         FROM route_stops rs
+                         JOIN routes r ON r.id = rs.route_id
+                         JOIN schools s ON s.id = rs.school_id
+                         WHERE r.driver_id = ? AND s.project_id = ?
+                           AND COALESCE(rs.status, 'Pending') NOT IN ('Done', 'Delivered', 'Completed')
+                           AND s.region IS NOT NULL AND s.region != ''
+                         ORDER BY r.id DESC, rs.stop_order ASC LIMIT 1`,
+                        [authUser.id, activeProjectId]
+                    );
+                    if (activeStopReg?.region && activeStopReg.region !== 'All Regions') {
+                        preferredRegion = String(activeStopReg.region).trim();
+                    }
+                    if (!preferredRegion) {
+                        const projRoute = await db.get(
+                            `SELECT region FROM routes
+                             WHERE driver_id = ? AND project_id = ? AND region IS NOT NULL AND region != ''
+                             ORDER BY id DESC LIMIT 1`,
+                            [authUser.id, activeProjectId]
+                        );
+                        if (projRoute?.region && projRoute.region !== 'All Regions') {
+                            preferredRegion = String(projRoute.region).trim();
+                        }
+                    }
+
+                    driverRegionGc = (preferredRegion
+                        ? groupChannels.find(c => String(c.region || '').toLowerCase() === preferredRegion.toLowerCase())
+                        : null) || groupChannels[0] || null;
+
+                    // All-Regions driver DM: prioritize All-Regions Coordinator or HQ Super Admin (not a single-region coordinator)
+                    const coord = enrichedUsers.find(u => u.role === 'Region Coordinator' && (!u.assigned_region || u.assigned_region === 'All Regions'))
+                        || enrichedUsers.find(u => u.role === 'Super Admin' && (String(u.email || '').includes('coord') || String(u.name || '').toLowerCase().includes('steph')))
+                        || enrichedUsers.find(u => u.role === 'Super Admin')
+                        || (preferredRegion ? enrichedUsers.find(u => u.role === 'Region Coordinator' && u.assigned_region === preferredRegion) : null)
+                        || enrichedUsers.find(u => u.role === 'Region Coordinator');
+                    if (coord) {
+                        const dmCh = await findOrCreateDirectChannel(activeProjectId, authUser.id, coord.id);
+                        const enrichedDm = await enrichChannel(dmCh);
+                        driverCoordinator = {
+                            ...coord,
+                            channel_id: enrichedDm.id,
+                            unread_count: enrichedDm.unread_count,
+                            last_message: enrichedDm.last_message,
+                            last_message_at: enrichedDm.last_message_at
+                        };
+                    }
+                } else {
+                    const driverRegion = String(authUser.assigned_region).trim();
+
+                    // Ensure regional GC exists for this driver's assigned region
                     let regGc = await db.get(
-                        "SELECT * FROM chat_channels WHERE project_id = ? AND type = 'region_gc' AND region = ? LIMIT 1",
+                        "SELECT * FROM chat_channels WHERE project_id = ? AND type = 'region_gc' AND LOWER(region) = LOWER(?) LIMIT 1",
                         [activeProjectId, driverRegion]
                     );
                     if (!regGc) {
@@ -1407,24 +1458,24 @@ async function handleRequest(req, res) {
                     }
                     driverRegionGc = await enrichChannel(regGc);
                     groupChannels = [driverRegionGc];
-                }
 
-                // Find assigned Region Coordinator (exact region -> All Regions coordinator -> Super Admin -> any Coordinator)
-                const coord = (driverRegion ? enrichedUsers.find(u => u.role === 'Region Coordinator' && u.assigned_region === driverRegion) : null)
-                    || enrichedUsers.find(u => u.role === 'Region Coordinator' && (!u.assigned_region || u.assigned_region === 'All Regions'))
-                    || enrichedUsers.find(u => u.role === 'Super Admin' && (String(u.email || '').includes('coord') || String(u.name || '').toLowerCase().includes('steph')))
-                    || enrichedUsers.find(u => u.role === 'Super Admin')
-                    || enrichedUsers.find(u => u.role === 'Region Coordinator');
-                if (coord) {
-                    const dmCh = await findOrCreateDirectChannel(activeProjectId, authUser.id, coord.id);
-                    const enrichedDm = await enrichChannel(dmCh);
-                    driverCoordinator = {
-                        ...coord,
-                        channel_id: enrichedDm.id,
-                        unread_count: enrichedDm.unread_count,
-                        last_message: enrichedDm.last_message,
-                        last_message_at: enrichedDm.last_message_at
-                    };
+                    // Find assigned Region Coordinator (exact region -> All Regions coordinator -> Super Admin -> any Coordinator)
+                    const coord = enrichedUsers.find(u => u.role === 'Region Coordinator' && u.assigned_region === driverRegion)
+                        || enrichedUsers.find(u => u.role === 'Region Coordinator' && (!u.assigned_region || u.assigned_region === 'All Regions'))
+                        || enrichedUsers.find(u => u.role === 'Super Admin' && (String(u.email || '').includes('coord') || String(u.name || '').toLowerCase().includes('steph')))
+                        || enrichedUsers.find(u => u.role === 'Super Admin')
+                        || enrichedUsers.find(u => u.role === 'Region Coordinator');
+                    if (coord) {
+                        const dmCh = await findOrCreateDirectChannel(activeProjectId, authUser.id, coord.id);
+                        const enrichedDm = await enrichChannel(dmCh);
+                        driverCoordinator = {
+                            ...coord,
+                            channel_id: enrichedDm.id,
+                            unread_count: enrichedDm.unread_count,
+                            last_message: enrichedDm.last_message,
+                            last_message_at: enrichedDm.last_message_at
+                        };
+                    }
                 }
             } else {
                 // Admin / Coordinator / Warehouse Supervisor: "# All Coordinators & HQ" + all dynamic Regional GCs for active project
@@ -1482,6 +1533,7 @@ async function handleRequest(req, res) {
             return sendJson(res, {
                 me: { ...authUser, role_badge: formatUserRoleBadge(authUser), is_online: true },
                 project: activeProject,
+                is_all_regions: isAllRegionsDriver || (!userIsDriver && (!authUser.assigned_region || authUser.assigned_region === 'All Regions')),
                 online_users: sortedPresence,
                 group_channels: groupChannels,
                 direct_channels: directChannels,

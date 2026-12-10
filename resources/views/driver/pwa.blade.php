@@ -781,7 +781,9 @@
                             <p class="text-[10px] text-blue-200 truncate"
                                x-text="driverChatTab === 'direct'
                                    ? ('Direct DM • ' + (driverCoordChannel?.name || coordinator.name) + (driverCoordChannel?.is_online ? ' (Online)' : ''))
-                                   : ((driverRegionGc?.region || authUser?.assigned_region || 'Region') + ' Team Group Chat')"></p>
+                                   : (driverIsAllRegions
+                                       ? ('All Regions • ' + (activeRegionGc?.region || 'Team') + ' Group Chat')
+                                       : ((activeRegionGc?.region || authUser?.assigned_region || 'Region') + ' Team Group Chat'))"></p>
                         </div>
                     </div>
                     <button @click="chatOpen = false" class="p-1 text-blue-200 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
@@ -808,11 +810,29 @@
                                 ? 'bg-royal-700 text-white shadow-xs'
                                 : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'">
                         <span class="font-black text-sky-400">#</span>
-                        <span class="truncate" x-text="(driverRegionGc?.region || authUser?.assigned_region || 'Regional') + ' Team GC'"></span>
-                        <span x-show="(driverRegionGc?.unread_count || 0) > 0"
+                        <span class="truncate" x-text="driverIsAllRegions ? 'All Regions GC' : ((activeRegionGc?.region || authUser?.assigned_region || 'Regional') + ' Team GC')"></span>
+                        <span x-show="totalGroupUnread > 0"
                               class="px-1.5 rounded-full text-[9px] font-black bg-rose-500 text-white"
-                              x-text="driverRegionGc.unread_count"></span>
+                              x-text="totalGroupUnread"></span>
                     </button>
+                </div>
+
+                <!-- Region Switcher Strip for All-Regions Drivers -->
+                <div x-show="driverChatTab === 'region_gc' && driverGroupChannels.length > 1" x-cloak
+                     class="px-2.5 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto text-[10px]">
+                    <span class="text-[9px] font-black uppercase tracking-wider text-slate-400 flex-shrink-0">Region:</span>
+                    <template x-for="ch in driverGroupChannels" :key="ch.id">
+                        <button type="button" @click="selectDriverRegionGc(ch.id)"
+                                class="px-2.5 py-1 rounded-full font-bold whitespace-nowrap inline-flex items-center gap-1 border transition flex-shrink-0"
+                                :class="Number(activeRegionGc?.id) === Number(ch.id)
+                                    ? 'bg-royal-700 text-white border-royal-700 shadow-xs'
+                                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-royal-400'">
+                            <span x-text="ch.region || ch.name"></span>
+                            <span x-show="(ch.unread_count || 0) > 0"
+                                  class="px-1.5 rounded-full text-[9px] font-black bg-rose-500 text-white"
+                                  x-text="ch.unread_count"></span>
+                        </button>
+                    </template>
                 </div>
 
                 <div id="driverChatFeed" class="flex-1 p-3.5 overflow-y-auto space-y-2.5 bg-slate-50 dark:bg-slate-950">
@@ -848,7 +868,7 @@
 
                 <form @submit.prevent="sendChatMessage()" class="p-3 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2">
                     <input type="text" x-model="newChatText"
-                           :placeholder="driverChatTab === 'direct' ? ('Message ' + (driverCoordChannel?.name || coordinator.name) + '...') : ('Message ' + (driverRegionGc?.region || 'Regional') + ' Team GC...')"
+                           :placeholder="driverChatTab === 'direct' ? ('Message ' + (driverCoordChannel?.name || coordinator.name) + '...') : ('Message ' + (activeRegionGc?.region || 'Regional') + ' Team GC...')"
                            class="flex-1 px-3 py-2 text-xs bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-royal-500">
                     <button type="submit" :disabled="!newChatText.trim() || !activeDriverChannelId" class="px-3.5 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-xl text-xs font-bold disabled:opacity-40">Send</button>
                 </form>
@@ -1326,6 +1346,9 @@
                 driverChatTab: 'direct', // 'direct' | 'region_gc'
                 driverCoordChannel: null,
                 driverRegionGc: null,
+                driverGroupChannels: [],
+                driverIsAllRegions: false,
+                selectedRegionGcId: null,
                 chatTotalUnread: 0,
                 chatMessages: [],
                 newChatText: '',
@@ -1561,9 +1584,22 @@
                     const st = this.stops[this.activeStopIndex];
                     return st ? (st.stop_status || st.delivery_status || 'Pending') : 'Pending';
                 },
+                get activeRegionGc() {
+                    if (this.selectedRegionGcId && this.driverGroupChannels.length > 0) {
+                        const picked = this.driverGroupChannels.find(c => Number(c.id) === Number(this.selectedRegionGcId));
+                        if (picked) return picked;
+                    }
+                    return this.driverRegionGc || this.driverGroupChannels[0] || null;
+                },
+                get totalGroupUnread() {
+                    if (this.driverGroupChannels.length > 0) {
+                        return this.driverGroupChannels.reduce((sum, c) => sum + Number(c.unread_count || 0), 0);
+                    }
+                    return Number(this.driverRegionGc?.unread_count || 0);
+                },
                 get activeDriverChannelId() {
                     if (this.driverChatTab === 'direct') return this.driverCoordChannel?.channel_id || null;
-                    return this.driverRegionGc?.id || null;
+                    return this.activeRegionGc?.id || null;
                 },
 
                 async init() {
@@ -2676,8 +2712,34 @@
                         }
                         if (!res.ok) return;
                         const data = await res.json();
+                        if (data.me) {
+                            this.authUser = { ...(this.authUser || {}), ...data.me };
+                        }
+                        this.driverIsAllRegions = Boolean(
+                            data.is_all_regions
+                            || !this.authUser?.assigned_region
+                            || this.authUser.assigned_region === 'All Regions'
+                        );
+                        const regGroups = Array.isArray(data.group_channels)
+                            ? data.group_channels.filter(c => c.type === 'region_gc')
+                            : [];
+                        this.driverGroupChannels = regGroups.length > 0
+                            ? regGroups
+                            : (data.driver_region_gc ? [data.driver_region_gc] : []);
                         this.driverCoordChannel = data.driver_coordinator || null;
-                        this.driverRegionGc = data.driver_region_gc || null;
+                        this.driverRegionGc = data.driver_region_gc || this.driverGroupChannels[0] || null;
+
+                        // Keep current selection if still valid; otherwise prefer active stop's region or server default
+                        const stillValid = this.selectedRegionGcId
+                            && this.driverGroupChannels.some(c => Number(c.id) === Number(this.selectedRegionGcId));
+                        if (!stillValid) {
+                            const stopReg = String(this.activeSchool?.region || '').trim().toLowerCase();
+                            const stopMatch = stopReg
+                                ? this.driverGroupChannels.find(c => String(c.region || '').trim().toLowerCase() === stopReg)
+                                : null;
+                            this.selectedRegionGcId = (stopMatch?.id || this.driverRegionGc?.id || this.driverGroupChannels[0]?.id || null);
+                        }
+
                         this.chatTotalUnread = Number(data.total_unread || 0);
                         if (this.driverCoordChannel) {
                             this.coordinator = {
@@ -2686,6 +2748,12 @@
                             };
                         }
                     } catch (_) {}
+                },
+                async selectDriverRegionGc(channelId) {
+                    this.selectedRegionGcId = Number(channelId);
+                    this.chatMessages = [];
+                    await this.loadChatMessages(true);
+                    await this.loadDriverChatBootstrap();
                 },
                 async openChat() {
                     this.chatOpen = true;
