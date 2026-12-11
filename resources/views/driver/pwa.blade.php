@@ -1441,8 +1441,33 @@
                 get activeStopKey() {
                     return this.activeDraftKey;
                 },
+                isValidPhotoDataUri(val) {
+                    if (typeof val !== 'string') return false;
+                    const trimmed = val.trim();
+                    return /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]{20,}$/i.test(trimmed);
+                },
+                getMissingRequiredPhotoCodes(deliveryArr, idArr) {
+                    const reqDel = ['DEL-1', 'DEL-2', 'DEL-3', 'DEL-4'];
+                    const reqId = ['ID-1', 'ID-2', 'ID-3'];
+                    const validDel = new Set(
+                        (Array.isArray(deliveryArr) ? deliveryArr : [])
+                            .filter(s => this.isValidPhotoDataUri(s?.photoData || s?.dataUrl))
+                            .map(s => String(s?.code || '').trim().toUpperCase())
+                    );
+                    const validId = new Set(
+                        (Array.isArray(idArr) ? idArr : [])
+                            .filter(s => this.isValidPhotoDataUri(s?.photoData || s?.dataUrl))
+                            .map(s => String(s?.code || '').trim().toUpperCase())
+                    );
+                    return [
+                        ...reqDel.filter(code => !validDel.has(code)),
+                        ...reqId.filter(code => !validId.has(code))
+                    ];
+                },
                 get activeDraftPhotoCount() {
-                    return this.deliverySlots.filter(s => s.photoData).length + this.idSlots.filter(s => s.photoData).length;
+                    const delCnt = this.deliverySlots.filter(s => this.isValidPhotoDataUri(s.photoData)).length;
+                    const idCnt = this.idSlots.filter(s => this.isValidPhotoDataUri(s.photoData)).length;
+                    return delCnt + idCnt;
                 },
                 get completedStops() {
                     return this.stops.filter(s => this.normalizeStatus(s.stop_status || s.delivery_status) === 'Done');
@@ -2906,6 +2931,15 @@
                 },
 
                 async enqueueOfflineDelivery(payload, reasonMsg = '') {
+                    const missingCodes = this.getMissingRequiredPhotoCodes(payload?.delivery_photos, payload?.id_photos);
+                    if (missingCodes.length > 0) {
+                        this.showBanner(
+                            `Cannot queue incomplete POD — missing ${missingCodes.length} required photo(s): ${missingCodes.join(', ')}.`,
+                            'error',
+                            6000
+                        );
+                        return false;
+                    }
                     try {
                         await GkeDriverStore.addQueueItem(payload);
                         this.offlineQueue = await GkeDriverStore.getQueue();
@@ -2953,14 +2987,14 @@
                 },
 
                 async completeDelivery() {
-                    // Enforce mandatory 7-photo DepEd POD verification checklist (4 Delivery + 3 Signatory IDs)
-                    const missingDelivery = this.deliverySlots.filter(s => !s.photoData);
-                    const missingIds = this.idSlots.filter(s => !s.photoData);
-                    if (missingDelivery.length > 0 || missingIds.length > 0) {
-                        const missingCodes = [...missingDelivery, ...missingIds].map(s => s.code);
-                        const firstMissing = missingDelivery[0] || missingIds[0];
-                        this.currentSection = missingDelivery.length > 0 ? 'A' : 'B';
-                        if (firstMissing) this.selectSlot(firstMissing);
+                    // Enforce mandatory 7-photo DepEd POD verification checklist (DEL-1..DEL-4 + ID-1..ID-3 with valid non-empty image data)
+                    const missingCodes = this.getMissingRequiredPhotoCodes(this.deliverySlots, this.idSlots);
+                    if (missingCodes.length > 0) {
+                        const firstCode = missingCodes[0];
+                        const isDelMissing = firstCode.startsWith('DEL-');
+                        this.currentSection = isDelMissing ? 'A' : 'B';
+                        const targetSlot = (isDelMissing ? this.deliverySlots : this.idSlots).find(s => s.code === firstCode);
+                        if (targetSlot) this.selectSlot(targetSlot);
                         this.showBanner(
                             `Mandatory 7-Photo DepEd Checklist incomplete — missing ${missingCodes.length} photo(s): ${missingCodes.join(', ')}. Capture all 4 delivery + 3 signatory ID photos first.`,
                             'error',
@@ -2969,7 +3003,8 @@
                         return;
                     }
 
-                    const activeStopObj = this.stops[this.activeStopIndex] || this.activeSchool;
+                    const activeIdx = this.activeStopIndex;
+                    const activeStopObj = this.stops[activeIdx] || this.activeSchool;
                     const draftKey = this.makeDraftKey(activeStopObj);
                     const completedSchoolName = this.activeSchool.name || activeStopObj?.school_name || 'Assigned School';
                     const fallbackCoords = this.resolveCaptureCoords();
@@ -2996,7 +3031,7 @@
                         recipient_contact: recipientContact,
                         signature_data: sigData,
                         total_cartons: this.activeSchool.cartons,
-                        delivery_photos: this.deliverySlots.filter(s => s.photoData).map(s => ({
+                        delivery_photos: this.deliverySlots.filter(s => this.isValidPhotoDataUri(s.photoData)).map(s => ({
                             code: s.code,
                             label: s.label,
                             dataUrl: s.photoData,
@@ -3006,7 +3041,7 @@
                             gps_source: s.gps_source || fallbackCoords.source,
                             captured_at: s.captured_at || new Date().toISOString()
                         })),
-                        id_photos: this.idSlots.filter(s => s.photoData).map(s => ({
+                        id_photos: this.idSlots.filter(s => this.isValidPhotoDataUri(s.photoData)).map(s => ({
                             code: s.code,
                             label: s.label,
                             dataUrl: s.photoData,
@@ -3020,33 +3055,67 @@
                     const totalPhotosCount = payload.delivery_photos.length + payload.id_photos.length;
                     const hasSignature = Boolean(sigData);
 
-                    if (this.stops[this.activeStopIndex]) {
-                        this.stops[this.activeStopIndex].stop_status = 'Done';
-                        this.stops[this.activeStopIndex].delivery_status = 'Done';
-                        this.stops[this.activeStopIndex].delivered_at = deliveredAtIso;
-                        this.stops[this.activeStopIndex].date_received = payload.date_received;
-                        if (recipientName) {
-                            this.stops[this.activeStopIndex].received_by = recipientName;
-                            this.stops[this.activeStopIndex].delivery_recipient_name = recipientName;
+                    const prevStopState = this.stops[activeIdx] ? {
+                        stop_status: this.stops[activeIdx].stop_status,
+                        delivery_status: this.stops[activeIdx].delivery_status,
+                        delivered_at: this.stops[activeIdx].delivered_at,
+                        date_received: this.stops[activeIdx].date_received,
+                        received_by: this.stops[activeIdx].received_by,
+                        delivery_recipient_name: this.stops[activeIdx].delivery_recipient_name,
+                        photos_count: this.stops[activeIdx].photos_count,
+                        has_signature: this.stops[activeIdx].has_signature
+                    } : null;
+
+                    const revertOptimisticStop = async () => {
+                        if (this.stops[activeIdx] && prevStopState) {
+                            Object.assign(this.stops[activeIdx], prevStopState);
+                            this.drawRouteMap();
+                            await this.persistOfflineRouteCache();
                         }
-                        this.stops[this.activeStopIndex].photos_count = Math.max(Number(this.stops[this.activeStopIndex].photos_count || 0), totalPhotosCount);
-                        this.stops[this.activeStopIndex].has_signature = Boolean(this.stops[this.activeStopIndex].has_signature || hasSignature);
-                        this.drawRouteMap();
-                        await this.persistOfflineRouteCache();
-                    }
+                    };
 
                     // If offline, session expired, or a background sync mutex is already active:
                     // Queue safely in IndexedDB AND keep `draft_pods` intact until server confirms 200 OK!
                     if (!this.isOnline || this.sessionExpired || this.isSyncing) {
-                        await this.enqueueOfflineDelivery(
+                        const queued = await this.enqueueOfflineDelivery(
                             payload,
                             this.sessionExpired
                                 ? 'Session expired — delivery & draft safely saved in IndexedDB. Sign in to sync.'
                                 : (this.isSyncing ? 'Sync already in progress — stop queued in IndexedDB for immediate upload.' : '')
                         );
+                        if (!queued) return;
+                        if (this.stops[activeIdx]) {
+                            this.stops[activeIdx].stop_status = 'Done';
+                            this.stops[activeIdx].delivery_status = 'Done';
+                            this.stops[activeIdx].delivered_at = deliveredAtIso;
+                            this.stops[activeIdx].date_received = payload.date_received;
+                            if (recipientName) {
+                                this.stops[activeIdx].received_by = recipientName;
+                                this.stops[activeIdx].delivery_recipient_name = recipientName;
+                            }
+                            this.stops[activeIdx].photos_count = Math.max(Number(this.stops[activeIdx].photos_count || 0), totalPhotosCount);
+                            this.stops[activeIdx].has_signature = Boolean(this.stops[activeIdx].has_signature || hasSignature);
+                            this.drawRouteMap();
+                            await this.persistOfflineRouteCache();
+                        }
                         if (this.isSyncing && this.isOnline && !this.sessionExpired) this.syncPendingFollowUp = true;
                         this.advanceAfterStopCompleted();
                         return;
+                    }
+
+                    if (this.stops[activeIdx]) {
+                        this.stops[activeIdx].stop_status = 'Done';
+                        this.stops[activeIdx].delivery_status = 'Done';
+                        this.stops[activeIdx].delivered_at = deliveredAtIso;
+                        this.stops[activeIdx].date_received = payload.date_received;
+                        if (recipientName) {
+                            this.stops[activeIdx].received_by = recipientName;
+                            this.stops[activeIdx].delivery_recipient_name = recipientName;
+                        }
+                        this.stops[activeIdx].photos_count = Math.max(Number(this.stops[activeIdx].photos_count || 0), totalPhotosCount);
+                        this.stops[activeIdx].has_signature = Boolean(this.stops[activeIdx].has_signature || hasSignature);
+                        this.drawRouteMap();
+                        await this.persistOfflineRouteCache();
                     }
 
                     this.isSyncing = true;
@@ -3064,6 +3133,16 @@
                                 payload,
                                 'Session expired (401/403) — delivery & photos safely saved in IndexedDB. Sign in to finish sync.'
                             );
+                        } else if (res.status === 400 || res.status === 413) {
+                            // Validation or payload size rejection: do NOT enqueue invalid payload, revert optimistic Done state
+                            let errData = null;
+                            try { errData = await res.json(); } catch (_) {}
+                            await revertOptimisticStop();
+                            this.showBanner(
+                                errData?.error || 'POD upload rejected — ensure all 7 required photos (DEL-1..4 & ID-1..3) are valid and under 5 MB.',
+                                'error',
+                                7000
+                            );
                         } else if (res.ok) {
                             this.sessionExpired = false;
                             let respData = null;
@@ -3072,10 +3151,10 @@
                             await this.clearStopDraft(draftKey);
                             const confirmedCount = Number(respData?.photos_saved?.total ?? totalPhotosCount);
                             const confirmedSig = Boolean(respData?.signature_saved ?? hasSignature);
-                            if (this.stops[this.activeStopIndex]) {
-                                this.stops[this.activeStopIndex].delivered_at = respData?.delivered_at || deliveredAtIso;
-                                this.stops[this.activeStopIndex].photos_count = Math.max(Number(this.stops[this.activeStopIndex].photos_count || 0), confirmedCount);
-                                this.stops[this.activeStopIndex].has_signature = Boolean(this.stops[this.activeStopIndex].has_signature || confirmedSig);
+                            if (this.stops[activeIdx]) {
+                                this.stops[activeIdx].delivered_at = respData?.delivered_at || deliveredAtIso;
+                                this.stops[activeIdx].photos_count = Math.max(Number(this.stops[activeIdx].photos_count || 0), confirmedCount);
+                                this.stops[activeIdx].has_signature = Boolean(this.stops[activeIdx].has_signature || confirmedSig);
                                 await this.persistOfflineRouteCache();
                             }
                             this.setSyncConfirmation(respData?.school_name || completedSchoolName, confirmedCount, confirmedSig, 0);
@@ -3086,7 +3165,7 @@
                             );
                             this.advanceAfterStopCompleted();
                         } else {
-                            // Server error: keep draft_pods intact and queue for auto-sync
+                            // Transient 5xx server error: keep draft_pods intact and queue for auto-sync
                             await this.enqueueOfflineDelivery(payload, 'Server busy — saved to IndexedDB Offline Queue for auto-sync.');
                         }
                     } catch (_) {
@@ -3228,6 +3307,18 @@
                                     this.sessionExpired = true;
                                     authBlocked = true;
                                     break;
+                                }
+                                if (res.status === 400 || res.status === 413) {
+                                    // Permanently invalid/incomplete queued payload: drop from queue but KEEP draft_pods so driver can complete missing photos
+                                    let errData = null;
+                                    try { errData = await res.json(); } catch (_) {}
+                                    await GkeDriverStore.deleteQueueItem(item.queueId);
+                                    this.showBanner(
+                                        errData?.error || `Queued POD for ${item.school_name || item.school_id} was incomplete (<7 photos) — open the stop draft to capture remaining photos.`,
+                                        'error',
+                                        7500
+                                    );
+                                    continue;
                                 }
                                 if (res.ok) {
                                     this.sessionExpired = false;

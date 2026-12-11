@@ -4054,6 +4054,77 @@ async function handleRequest(req, res) {
                 }
             }
 
+            // Server-side Mandatory 7-Photo Validation (DEL-1..DEL-4 + ID-1..ID-3) BEFORE mutating any DB state!
+            const REQUIRED_DELIVERY_SLOTS = ['DEL-1', 'DEL-2', 'DEL-3', 'DEL-4'];
+            const REQUIRED_ID_SLOTS = ['ID-1', 'ID-2', 'ID-3'];
+            const ALLOWED_DELIVERY_SET = new Set(REQUIRED_DELIVERY_SLOTS);
+            const ALLOWED_ID_SET = new Set(REQUIRED_ID_SLOTS);
+
+            const validateIncomingPhotos = (arr, section, allowedSet) => {
+                const validBySlot = new Map();
+                if (!Array.isArray(arr)) return validBySlot;
+                for (const p of arr) {
+                    const code = String(p?.code || '').trim().toUpperCase();
+                    if (!allowedSet.has(code)) continue;
+                    if (!p?.dataUrl || typeof p.dataUrl !== 'string' || !p.dataUrl.trim().startsWith('data:image/')) continue;
+                    const parsed = parseImageDataUri(p.dataUrl.trim());
+                    if (!parsed || !parsed.buffer || parsed.buffer.length === 0) continue;
+                    if (parsed.buffer.length > MAX_POD_PHOTO_BYTES) {
+                        const err = new Error(`Photo ${code} exceeds 5 MB limit (${Math.round(parsed.buffer.length / 1024)} KB). Please capture a compressed photo.`);
+                        err.statusCode = 413;
+                        throw err;
+                    }
+                    validBySlot.set(code, {
+                        code,
+                        section,
+                        label: String(p.label || code).trim(),
+                        normalizedUri: parsed.normalizedUri,
+                        captureLat: Number.isFinite(Number(p.capture_lat)) ? Number(p.capture_lat) : school.latitude,
+                        captureLng: Number.isFinite(Number(p.capture_lng)) ? Number(p.capture_lng) : school.longitude,
+                        captureAlt: Number.isFinite(Number(p.altitude_msnm)) ? Number(p.altitude_msnm) : (school.altitude_m || 0),
+                        capturedAtVal: p.captured_at && String(p.captured_at).trim() ? String(p.captured_at).trim() : now
+                    });
+                }
+                return validBySlot;
+            };
+
+            let validatedDeliveryMap;
+            let validatedIdMap;
+            try {
+                validatedDeliveryMap = validateIncomingPhotos(body.delivery_photos, 'delivery', ALLOWED_DELIVERY_SET);
+                validatedIdMap = validateIncomingPhotos(body.id_photos, 'signatory_id', ALLOWED_ID_SET);
+            } catch (photoErr) {
+                return sendJson(res, { error: photoErr.message }, photoErr.statusCode || 413);
+            }
+
+            // Look up existing delivery & any already-saved non-rejected POD photos (so single-slot re-takes still work cleanly)
+            let del = await db.get('SELECT * FROM deliveries WHERE school_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [school.id, schoolProjectId]);
+            const existingValidSlots = new Set();
+            if (del) {
+                const storedPhotos = await db.query(
+                    `SELECT slot_code, watermarked_path, audit_status FROM pod_photos WHERE delivery_id = ?`,
+                    [del.id]
+                );
+                for (const sp of storedPhotos) {
+                    const code = String(sp.slot_code || '').trim().toUpperCase();
+                    const wp = String(sp.watermarked_path || '').trim();
+                    if (wp && sp.audit_status !== 'Rejected') {
+                        existingValidSlots.add(code);
+                    }
+                }
+            }
+
+            const missingDeliverySlots = REQUIRED_DELIVERY_SLOTS.filter(c => !validatedDeliveryMap.has(c) && !existingValidSlots.has(c));
+            const missingIdSlots = REQUIRED_ID_SLOTS.filter(c => !validatedIdMap.has(c) && !existingValidSlots.has(c));
+            const missingSlots = [...missingDeliverySlots, ...missingIdSlots];
+            if (missingSlots.length > 0) {
+                return sendJson(res, {
+                    error: `Mandatory 7-Photo DepEd POD Checklist incomplete — missing ${missingSlots.length} required photo(s): ${missingSlots.join(', ')}. Capture all 4 delivery photos (DEL-1..DEL-4) and 3 signatory ID photos (ID-1..ID-3) before syncing.`,
+                    missing_slots: missingSlots,
+                    required_slots: [...REQUIRED_DELIVERY_SLOTS, ...REQUIRED_ID_SLOTS]
+                }, 400);
+            }
+
             await db.run(
                 `UPDATE schools SET
                     delivery_status = 'Done',
@@ -4068,7 +4139,6 @@ async function handleRequest(req, res) {
             await db.run("UPDATE route_stops SET status = 'Done' WHERE school_id = ?", [school.id]);
 
             // Create or update delivery record with receiver details (link ONLY to a shipment in the same project, NEVER hardcoded shipment_id=1!)
-            let del = await db.get('SELECT * FROM deliveries WHERE school_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [school.id, schoolProjectId]);
             let deliveryId;
             if (!del) {
                 const matchingShip = await db.get(
@@ -4090,36 +4160,23 @@ async function handleRequest(req, res) {
                 );
             }
 
-            // Persist compressed POD & Signatory ID photos directly in PostgreSQL / SQLite as Base64 data URIs (Render-safe; zero local disk writes)
-            const savePhotos = async (arr, section) => {
-                if (!Array.isArray(arr)) return 0;
+            // Persist validated POD & Signatory ID photos directly in PostgreSQL / SQLite as Base64 data URIs (Render-safe; zero local disk writes)
+            const persistValidatedPhotos = async (photoMap) => {
                 let savedCount = 0;
-                for (const p of arr) {
-                    if (!p?.dataUrl || !String(p.dataUrl).startsWith('data:image/')) continue;
-                    const parsed = parseImageDataUri(p.dataUrl);
-                    if (!parsed) continue;
-                    if (parsed.buffer.length > MAX_POD_PHOTO_BYTES) {
-                        throw new Error(`Photo ${p.code || section} exceeds 5 MB limit (${Math.round(parsed.buffer.length / 1024)} KB). Please capture a compressed photo.`);
-                    }
-                    const persistedDataUri = parsed.normalizedUri;
-                    const captureLat = Number.isFinite(Number(p.capture_lat)) ? Number(p.capture_lat) : school.latitude;
-                    const captureLng = Number.isFinite(Number(p.capture_lng)) ? Number(p.capture_lng) : school.longitude;
-                    const captureAlt = Number.isFinite(Number(p.altitude_msnm)) ? Number(p.altitude_msnm) : (school.altitude_m || 0);
-                    const capturedAtVal = p.captured_at && String(p.captured_at).trim() ? String(p.captured_at).trim() : now;
-
+                for (const p of photoMap.values()) {
                     const existingPhoto = await db.get('SELECT id FROM pod_photos WHERE delivery_id = ? AND slot_code = ?', [deliveryId, p.code]);
                     if (existingPhoto) {
                         await db.run(
                             `UPDATE pod_photos
                              SET project_id = ?, watermarked_path = ?, capture_lat = ?, capture_lng = ?, altitude_msnm = ?, captured_at = ?, audit_status = 'Pending', rejection_reason = NULL
                              WHERE id = ?`,
-                            [schoolProjectId, persistedDataUri, captureLat, captureLng, captureAlt, capturedAtVal, existingPhoto.id]
+                            [schoolProjectId, p.normalizedUri, p.captureLat, p.captureLng, p.captureAlt, p.capturedAtVal, existingPhoto.id]
                         );
                     } else {
                         await db.run(
                             `INSERT INTO pod_photos (project_id, delivery_id, section, slot_code, slot_label, watermarked_path, capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status)
                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Pending')`,
-                            [schoolProjectId, deliveryId, section, p.code, p.label || p.code, persistedDataUri, captureLat, captureLng, captureAlt, capturedAtVal]
+                            [schoolProjectId, deliveryId, p.section, p.code, p.label, p.normalizedUri, p.captureLat, p.captureLng, p.captureAlt, p.capturedAtVal]
                         );
                     }
                     savedCount++;
@@ -4127,14 +4184,8 @@ async function handleRequest(req, res) {
                 return savedCount;
             };
 
-            let deliverySaved = 0;
-            let idSaved = 0;
-            try {
-                deliverySaved = await savePhotos(body.delivery_photos, 'delivery');
-                idSaved = await savePhotos(body.id_photos, 'signatory_id');
-            } catch (photoErr) {
-                return sendJson(res, { error: photoErr.message }, 413);
-            }
+            const deliverySaved = await persistValidatedPhotos(validatedDeliveryMap);
+            const idSaved = await persistValidatedPhotos(validatedIdMap);
 
             // Auto-register Stage 1 physical IAR custody record for this delivery if not yet logged
             try {
