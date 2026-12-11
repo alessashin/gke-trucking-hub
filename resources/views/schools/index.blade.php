@@ -19,7 +19,7 @@
             </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-            <button x-show="canAddSchool" x-cloak type="button" @click="openAddModal()"
+            <button x-show="canAddSchool" x-cloak type="button" @click.stop="openAddModal()"
                     class="flex items-center gap-1.5 px-3 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-lg text-xs font-bold transition shadow-xs">
                 <i data-lucide="plus-circle" class="w-4 h-4"></i>
                 <span>+ Add School</span>
@@ -207,7 +207,7 @@
                             </td>
                             <td class="py-3 px-3.5 text-right whitespace-nowrap space-y-1">
                                 <div class="flex items-center justify-end gap-1">
-                                    <button x-show="canAddSchool" type="button" @click="openEditModal(s)"
+                                    <button x-show="canAddSchool" type="button" @click.stop="openEditModal(s)"
                                             class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 rounded font-bold text-[10px]">
                                         Edit
                                     </button>
@@ -270,10 +270,10 @@
         </div>
     </div>
 
-    <!-- MODAL: + ADD SCHOOL MANUALLY -->
-    <div x-show="addModalOpen" x-cloak @keydown.escape.window="if (addModalOpen) closeAddModal()"
+    <!-- MODAL: + ADD SCHOOL MANUALLY (Closes ONLY on Cancel, Close ×, Escape, or Successful Save) -->
+    <div x-show="addModalOpen" x-cloak @keydown.escape.window="if (addModalOpen && !savingSchool) closeAddModal()"
          class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-        <div @click.away="closeAddModal()"
+        <div @click.stop
              class="w-full max-w-3xl max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
             <!-- Modal Header -->
             <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between flex-shrink-0">
@@ -292,8 +292,8 @@
                 <button type="button" @click="closeAddModal()" class="text-blue-200 hover:text-white text-xl leading-none px-1">&times;</button>
             </div>
 
-            <!-- Modal Form Body -->
-            <form x-ref="addFormBody" @submit.prevent="submitAddSchool()" class="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+            <!-- Modal Form Body (Enter inside inputs will not prematurely submit/close modal) -->
+            <form x-ref="addFormBody" @submit.prevent="submitAddSchool()" @keydown.enter.prevent="if ($event.target?.tagName === 'BUTTON') $event.target.click()" class="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
                 <div x-show="addError" x-cloak class="p-3 bg-rose-50 border border-rose-300 text-rose-800 rounded-xl font-bold flex items-start gap-2">
                     <i data-lucide="alert-circle" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
                     <span x-text="addError"></span>
@@ -310,7 +310,6 @@
                             <input type="text" x-model="addForm.school_id"
                                    :readonly="Boolean(editingSchoolId)"
                                    @input="if (!editingSchoolId) onSchoolIdInput()"
-                                   @keyup="if (!editingSchoolId) onSchoolIdInput()"
                                    inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required
                                    placeholder="e.g. 131234"
                                    class="w-full px-3 py-2 border rounded-lg font-mono font-bold tracking-wider focus:outline-none focus:ring-2"
@@ -748,7 +747,7 @@
                     </button>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button x-show="canAddSchool" type="button" @click="const sc = inspectSchool; closeInspectModal(); if (sc) openEditModal(sc);"
+                    <button x-show="canAddSchool" type="button" @click.stop="const sc = inspectSchool; closeInspectModal(); if (sc) openEditModal(sc);"
                             class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition shadow-xs">
                         Edit School Details
                     </button>

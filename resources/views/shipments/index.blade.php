@@ -277,7 +277,7 @@
                                 </template>
                             </td>
                             <td class="py-3 px-4 text-right whitespace-nowrap space-x-1">
-                                <a x-show="s.driver_id" :href="'/drivers/' + s.driver_id + '/shipments'"
+                                <a x-show="s.driver_id" :href="'/drivers/' + s.driver_id + '/shipments?shipment_id=' + s.id"
                                    class="px-2 py-1 bg-royal-50 hover:bg-royal-100 text-royal-800 rounded font-bold text-[10px]">Manifest</a>
                                 <a :href="s.vehicle_id ? ('/tracking?vehicle=' + s.vehicle_id) : '/tracking'"
                                    class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded font-bold text-[10px]">Track</a>

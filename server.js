@@ -3086,9 +3086,33 @@ async function handleRequest(req, res) {
             });
         }
 
-        // Helper: sync a driver's active shipment carton totals & linked deliveries with their latest active route stops
+        // Helper: recalculate a specific shipment's total_cartons from its real linked deliveries + schools
+        const recalcShipmentTotals = async (shipmentId) => {
+            if (!shipmentId) return { school_count: 0, total_cartons: 0 };
+            const agg = await db.get(
+                `SELECT COUNT(DISTINCT d.school_id) as c,
+                        COALESCE(SUM(COALESCE(NULLIF(sc.total_cartons, 0), d.total_cartons, 0)), 0) as ctns
+                 FROM deliveries d
+                 LEFT JOIN schools sc ON sc.id = d.school_id
+                 WHERE d.shipment_id = ?`,
+                [Number(shipmentId)]
+            );
+            const schoolCount = Number(agg?.c || 0);
+            const totalCartons = Number(agg?.ctns || 0);
+            await db.run('UPDATE shipments SET total_cartons = ? WHERE id = ?', [totalCartons, Number(shipmentId)]);
+            return { school_count: schoolCount, total_cartons: totalCartons };
+        };
+
+        // Helper: sync a driver's sole active shipment carton totals & deliveries when driver-wide route stops change
+        // (When a driver has multiple distinct shipments, never merge other shipments' stops into one shipment!)
         const syncDriverActiveShipmentFromRoute = async (driverId, projectId) => {
             if (!driverId) return;
+            const driverShips = await db.query(
+                'SELECT id FROM shipments WHERE project_id = ? AND driver_id = ? ORDER BY id DESC',
+                [Number(projectId), Number(driverId)]
+            );
+            if (driverShips.length !== 1) return;
+            const ship = driverShips[0];
             const route = await db.get(
                 'SELECT * FROM routes WHERE driver_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1',
                 [Number(driverId), Number(projectId)]
@@ -3102,15 +3126,7 @@ async function handleRequest(req, res) {
                  ORDER BY rs.stop_order ASC`,
                 [route.id, Number(projectId)]
             );
-            const ship = await db.get(
-                'SELECT * FROM shipments WHERE project_id = ? AND driver_id = ? ORDER BY id DESC LIMIT 1',
-                [Number(projectId), Number(driverId)]
-            );
-            if (!ship) return;
-            const totalCtns = stops.reduce((sum, st) => sum + Number(st.total_cartons || 0), 0);
-            await db.run('UPDATE shipments SET total_cartons = ? WHERE id = ?', [totalCtns, ship.id]);
 
-            // Ensure each current route stop has a linked delivery row with real school cartons
             const stopSchoolIds = new Set(stops.map(st => Number(st.school_id)));
             for (const st of stops) {
                 const existingDel = await db.get(
@@ -3138,7 +3154,6 @@ async function handleRequest(req, res) {
                     );
                 }
             }
-            // Remove uncompleted deliveries on this shipment that were removed from the active route (never delete Delivered/POD-attached deliveries)
             const shipDels = await db.query('SELECT id, school_id, delivery_status FROM deliveries WHERE shipment_id = ?', [ship.id]);
             for (const d of shipDels) {
                 if (!stopSchoolIds.has(Number(d.school_id)) && !['Delivered', 'Done', 'Completed'].includes(d.delivery_status)) {
@@ -3148,6 +3163,7 @@ async function handleRequest(req, res) {
                     }
                 }
             }
+            await recalcShipmentTotals(ship.id);
         };
 
         if (pathname === '/api/v1/routes' && method === 'GET') {
@@ -3531,27 +3547,16 @@ async function handleRequest(req, res) {
                 return sendJson(res, { error: 'Drivers can only view their own manifest.' }, 403);
             }
             const scopeProject = url.searchParams.get('project_scope') !== '0';
+            const reqShipmentId = Number(url.searchParams.get('shipment_id') || 0) || null;
             const drv = sanitizeUser(await db.get('SELECT * FROM users WHERE id = ?', [drvId]));
             if (!drv) return sendJson(res, { error: 'Driver not found.' }, 404);
+
             const route = scopeProject
                 ? await db.get('SELECT * FROM routes WHERE driver_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [drvId, activeProjectId])
                     || await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId])
                 : await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId]);
-            let stops = [];
-            if (route) {
-                stops = await db.query(
-                    `SELECT s.*, s.id as school_db_id, rs.id as route_stop_id, rs.stop_order, rs.status as stop_status,
-                            p.code as project_code, p.name as project_name, p.contract_no as project_contract_no,
-                            p.cargo_type as project_cargo_type, p.client_name as project_client
-                     FROM route_stops rs
-                     JOIN schools s ON s.id = rs.school_id
-                     LEFT JOIN projects p ON p.id = s.project_id
-                     WHERE rs.route_id = ? ${scopeProject ? 'AND s.project_id = ?' : ''}
-                     ORDER BY rs.stop_order ASC`,
-                    scopeProject ? [route.id, activeProjectId] : [route.id]
-                );
-            }
-            const shipments = scopeProject
+
+            const rawShipments = scopeProject
                 ? await db.query(
                     `SELECT sh.*, p.code as project_code, p.name as project_name
                      FROM shipments sh
@@ -3568,6 +3573,74 @@ async function handleRequest(req, res) {
                      ORDER BY sh.id DESC`,
                     [drvId, drv.name]
                 );
+
+            // Enrich every driver shipment with its exact own school_count & total_cartons
+            const shipments = [];
+            for (const sh of rawShipments) {
+                const agg = await db.get(
+                    `SELECT COUNT(DISTINCT d.school_id) as c,
+                            COALESCE(SUM(COALESCE(NULLIF(sc.total_cartons, 0), d.total_cartons, 0)), 0) as ctns
+                     FROM deliveries d
+                     LEFT JOIN schools sc ON sc.id = d.school_id
+                     WHERE d.shipment_id = ?`,
+                    [sh.id]
+                );
+                const c = Number(agg?.c || 0);
+                shipments.push({
+                    ...sh,
+                    school_count: c,
+                    total_cartons: c > 0 ? Number(agg?.ctns || 0) : Number(sh.total_cartons || 0)
+                });
+            }
+
+            let activeShipment = null;
+            let stops = [];
+            if (reqShipmentId) {
+                activeShipment = shipments.find(s => Number(s.id) === reqShipmentId)
+                    || await db.get(
+                        `SELECT sh.*, p.code as project_code, p.name as project_name
+                         FROM shipments sh
+                         LEFT JOIN projects p ON p.id = sh.project_id
+                         WHERE sh.id = ? ${scopeProject ? 'AND sh.project_id = ?' : ''}`,
+                        scopeProject ? [reqShipmentId, activeProjectId] : [reqShipmentId]
+                    );
+                if (activeShipment) {
+                    stops = await db.query(
+                        `SELECT s.*, s.id as school_db_id, d.id as delivery_id, d.shipment_id,
+                                COALESCE(d.stop_order, 1) as stop_order,
+                                COALESCE(d.delivery_status, s.delivery_status, 'Pending') as stop_status,
+                                COALESCE(NULLIF(s.total_cartons, 0), d.total_cartons, 0) as total_cartons,
+                                p.code as project_code, p.name as project_name, p.contract_no as project_contract_no,
+                                p.cargo_type as project_cargo_type, p.client_name as project_client
+                         FROM deliveries d
+                         JOIN schools s ON s.id = d.school_id
+                         LEFT JOIN projects p ON p.id = s.project_id
+                         WHERE d.shipment_id = ? ${scopeProject ? 'AND s.project_id = ?' : ''}
+                         ORDER BY COALESCE(d.stop_order, 9999) ASC, d.id ASC`,
+                        scopeProject ? [activeShipment.id, activeProjectId] : [activeShipment.id]
+                    );
+                    activeShipment = {
+                        ...activeShipment,
+                        school_count: stops.length,
+                        total_cartons: stops.reduce((sum, st) => sum + Number(st.total_cartons || 0), 0)
+                    };
+                }
+            }
+
+            if (!activeShipment && route) {
+                stops = await db.query(
+                    `SELECT s.*, s.id as school_db_id, rs.id as route_stop_id, rs.stop_order, rs.status as stop_status,
+                            p.code as project_code, p.name as project_name, p.contract_no as project_contract_no,
+                            p.cargo_type as project_cargo_type, p.client_name as project_client
+                     FROM route_stops rs
+                     JOIN schools s ON s.id = rs.school_id
+                     LEFT JOIN projects p ON p.id = s.project_id
+                     WHERE rs.route_id = ? ${scopeProject ? 'AND s.project_id = ?' : ''}
+                     ORDER BY rs.stop_order ASC`,
+                    scopeProject ? [route.id, activeProjectId] : [route.id]
+                );
+            }
+
             const stopDelayMap = new Map();
             if (stops.length > 0) {
                 const stopIds = stops.map(s => Number(s.school_db_id || s.id)).filter(Boolean);
@@ -3591,6 +3664,8 @@ async function handleRequest(req, res) {
             return sendJson(res, {
                 driver: drv,
                 route,
+                active_shipment: activeShipment,
+                shipment_scope: Boolean(activeShipment),
                 stops: stops.map(s => ({
                     ...enrichSchoolDynamicLots(s),
                     latest_delay: stopDelayMap.get(Number(s.school_db_id || s.id)) || null
@@ -3611,6 +3686,7 @@ async function handleRequest(req, res) {
             const b = await readJsonBody(req);
             const schoolIds = Array.isArray(b.school_ids) ? b.school_ids.map(Number).filter(Boolean) : [];
             if (schoolIds.length === 0) return sendJson(res, { error: 'Select at least one school.' }, 400);
+            const targetShipmentId = b.shipment_id ? Number(b.shipment_id) : null;
 
             const route = await getOrCreateDriverRoute(drv);
             const existingStops = await db.query('SELECT school_id, stop_order FROM route_stops WHERE route_id = ?', [route.id]);
@@ -3618,16 +3694,61 @@ async function handleRequest(req, res) {
             let nextOrder = existingStops.reduce((m, x) => Math.max(m, Number(x.stop_order || 0)), 0) + 1;
             let added = 0;
 
+            let targetShip = null;
+            let nextDelOrder = 1;
+            const existingShipSchoolIds = new Set();
+            if (targetShipmentId) {
+                targetShip = await db.get('SELECT * FROM shipments WHERE id = ? AND project_id = ?', [targetShipmentId, activeProjectId]);
+                if (!targetShip) return sendJson(res, { error: 'Target shipment not found in active project.' }, 404);
+                const curDels = await db.query('SELECT school_id, stop_order FROM deliveries WHERE shipment_id = ?', [targetShip.id]);
+                for (const cd of curDels) {
+                    existingShipSchoolIds.add(Number(cd.school_id));
+                    nextDelOrder = Math.max(nextDelOrder, Number(cd.stop_order || 0) + 1);
+                }
+            }
+
             for (const sid of schoolIds) {
-                if (existingSet.has(sid)) continue;
                 const sc = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [sid, activeProjectId]);
                 if (!sc) continue;
                 const st = ['Done', 'Delivered', 'Completed'].includes(sc.delivery_status) ? 'Done' : (sc.delivery_status || 'Pending');
-                await db.run('INSERT INTO route_stops (route_id, school_id, stop_order, status) VALUES (?, ?, ?, ?)', [route.id, sid, nextOrder++, st]);
-                added++;
+
+                // Always keep driver's active route_stops in sync so Driver PWA receives the stop
+                if (!existingSet.has(sid)) {
+                    await db.run('INSERT INTO route_stops (route_id, school_id, stop_order, status) VALUES (?, ?, ?, ?)', [route.id, sid, nextOrder++, st]);
+                    existingSet.add(sid);
+                    if (!targetShip) added++;
+                }
+
+                // When scoped to a specific shipment, add directly to that shipment's deliveries
+                if (targetShip && !existingShipSchoolIds.has(sid)) {
+                    await db.run(
+                        `INSERT INTO deliveries (project_id, shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Assigned via Shipment Manifest')`,
+                        [
+                            sc.project_id || activeProjectId,
+                            targetShip.id,
+                            drv.id,
+                            sc.id,
+                            nextDelOrder++,
+                            `${sc.assigned_lots_label || sc.lot_no || activeProject.cargo_type || 'Cargo'} (${Number(sc.total_cartons || 0)} ctns)`,
+                            st === 'Done' ? 'Delivered' : st,
+                            sc.contact_person || 'Property Custodian',
+                            sc.contact_position || 'Property Custodian',
+                            sc.contact_number || '',
+                            Number(sc.total_cartons || 0)
+                        ]
+                    );
+                    existingShipSchoolIds.add(sid);
+                    added++;
+                }
             }
-            await syncDriverActiveShipmentFromRoute(drv.id, activeProjectId);
-            return sendJson(res, { ok: true, route_id: route.id, added });
+
+            if (targetShip) {
+                await recalcShipmentTotals(targetShip.id);
+            } else {
+                await syncDriverActiveShipmentFromRoute(drv.id, activeProjectId);
+            }
+            return sendJson(res, { ok: true, route_id: route.id, shipment_id: targetShip?.id || null, added });
         }
 
         const drvStopStatusMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/stops\/(\d+)\/status$/);
@@ -3641,7 +3762,9 @@ async function handleRequest(req, res) {
             if (!sc) return sendJson(res, { error: 'School not found in active project.' }, 404);
             const b = await readJsonBody(req);
             const newStatus = String(b.status || 'Pending');
-            const route = await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId]);
+            const targetShipmentId = b.shipment_id ? Number(b.shipment_id) : null;
+            const route = await db.get('SELECT * FROM routes WHERE driver_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [drvId, activeProjectId])
+                || await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId]);
             if (route) {
                 await db.run('UPDATE route_stops SET status = ? WHERE route_id = ? AND school_id = ?', [newStatus, route.id, schoolDbId]);
             }
@@ -3650,7 +3773,12 @@ async function handleRequest(req, res) {
                 `UPDATE schools SET delivery_status = ?, date_received = CASE WHEN ? = 'Done' THEN COALESCE(NULLIF(date_received,''), ?) ELSE date_received END WHERE id = ? AND project_id = ?`,
                 [newStatus, newStatus, today, schoolDbId, activeProjectId]
             );
-            await db.run('UPDATE deliveries SET delivery_status = ? WHERE school_id = ? AND project_id = ?', [newStatus, schoolDbId, activeProjectId]);
+            const delStatus = newStatus === 'Done' ? 'Delivered' : newStatus;
+            if (targetShipmentId) {
+                await db.run('UPDATE deliveries SET delivery_status = ? WHERE shipment_id = ? AND school_id = ?', [delStatus, targetShipmentId, schoolDbId]);
+            } else {
+                await db.run('UPDATE deliveries SET delivery_status = ? WHERE school_id = ? AND project_id = ?', [delStatus, schoolDbId, activeProjectId]);
+            }
             return sendJson(res, { ok: true, status: newStatus });
         }
 
@@ -3661,18 +3789,34 @@ async function handleRequest(req, res) {
             }
             const drvId = Number(drvStopDelMatch[1]);
             const schoolDbId = Number(drvStopDelMatch[2]);
+            const targetShipmentId = Number(url.searchParams.get('shipment_id') || 0) || null;
             const sc = await db.get('SELECT id FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
             if (!sc) return sendJson(res, { error: 'School not found in active project.' }, 404);
             const route = await db.get('SELECT * FROM routes WHERE driver_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [drvId, activeProjectId])
                 || await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [drvId]);
-            if (route) {
+
+            if (targetShipmentId) {
+                // Remove from this specific shipment's deliveries and recalculate its exact total cartons
+                await db.run('DELETE FROM deliveries WHERE shipment_id = ? AND school_id = ?', [targetShipmentId, schoolDbId]);
+                await recalcShipmentTotals(targetShipmentId);
+                // Remove from driver's route_stops only if no other shipment for this driver still includes this school
+                const otherRef = await db.get(
+                    `SELECT COUNT(*) as c FROM deliveries d
+                     JOIN shipments sh ON sh.id = d.shipment_id
+                     WHERE sh.project_id = ? AND sh.driver_id = ? AND d.school_id = ?`,
+                    [activeProjectId, drvId, schoolDbId]
+                );
+                if (route && Number(otherRef?.c || 0) === 0) {
+                    await db.run('DELETE FROM route_stops WHERE route_id = ? AND school_id = ?', [route.id, schoolDbId]);
+                }
+            } else if (route) {
                 await db.run('DELETE FROM route_stops WHERE route_id = ? AND school_id = ?', [route.id, schoolDbId]);
                 await syncDriverActiveShipmentFromRoute(drvId, activeProjectId);
             }
             return sendJson(res, { ok: true });
         }
 
-        // 6E. Shipments CRUD (/api/v1/shipments — Scoped to Active Project & Reconciled with Active Manifests)
+        // 6E. Shipments CRUD (/api/v1/shipments — Scoped to Active Project & Accurate Per-Shipment Counts)
         if (pathname === '/api/v1/shipments' && method === 'GET') {
             const driverIdParam = url.searchParams.get('driver_id');
             let rows;
@@ -3704,7 +3848,14 @@ async function handleRequest(req, res) {
                     [activeProjectId]
                 );
             }
-            const seenDriverLatestShip = new Set();
+            // Count how many shipments each driver has in this project (for legacy 0-delivery fallback only)
+            const driverShipCount = new Map();
+            for (const s of rows) {
+                if (s.live_driver_id) {
+                    const did = Number(s.live_driver_id);
+                    driverShipCount.set(did, (driverShipCount.get(did) || 0) + 1);
+                }
+            }
             const shipments = [];
             for (const s of rows) {
                 const resolvedDriverId = s.live_driver_id ? Number(s.live_driver_id) : null;
@@ -3713,12 +3864,20 @@ async function handleRequest(req, res) {
                     ? `${s.live_veh_plate} (${s.live_veh_code})`
                     : (s.live_driver_plate || s.vehicle_plate || 'Unassigned');
 
-                // Match counts against the driver's latest active route manifest for their latest active shipment
-                let schoolCount = 0;
-                let totalCartons = 0;
-                let usedRouteStops = false;
-                if (resolvedDriverId && !seenDriverLatestShip.has(resolvedDriverId)) {
-                    seenDriverLatestShip.add(resolvedDriverId);
+                // Always compute each shipment's own exact school_count & total_cartons from its own deliveries
+                const cnt = await db.get(
+                    `SELECT COUNT(DISTINCT d.school_id) as c,
+                            COALESCE(SUM(COALESCE(NULLIF(sc.total_cartons, 0), d.total_cartons, 0)), 0) as ctns
+                     FROM deliveries d
+                     LEFT JOIN schools sc ON sc.id = d.school_id
+                     WHERE d.shipment_id = ?`,
+                    [s.id]
+                );
+                let schoolCount = Number(cnt?.c || 0);
+                let totalCartons = schoolCount > 0 ? Number(cnt?.ctns || 0) : 0;
+
+                // Legacy fallback ONLY if this shipment has 0 linked deliveries AND is the driver's sole shipment
+                if (schoolCount === 0 && resolvedDriverId && driverShipCount.get(resolvedDriverId) === 1) {
                     const latestRoute = await db.get(
                         'SELECT id FROM routes WHERE driver_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1',
                         [resolvedDriverId, activeProjectId]
@@ -3734,20 +3893,11 @@ async function handleRequest(req, res) {
                         if (Number(rAgg?.c || 0) > 0) {
                             schoolCount = Number(rAgg.c);
                             totalCartons = Number(rAgg.ctns || 0);
-                            usedRouteStops = true;
                         }
                     }
                 }
-                if (!usedRouteStops) {
-                    const cnt = await db.get(
-                        `SELECT COUNT(*) as c, COALESCE(SUM(COALESCE(NULLIF(sc.total_cartons, 0), d.total_cartons, 0)), 0) as ctns
-                         FROM deliveries d
-                         LEFT JOIN schools sc ON sc.id = d.school_id
-                         WHERE d.shipment_id = ?`,
-                        [s.id]
-                    );
-                    schoolCount = Number(cnt?.c || 0);
-                    totalCartons = schoolCount > 0 ? Number(cnt?.ctns || 0) : Number(s.total_cartons || 0);
+                if (schoolCount === 0 && totalCartons === 0) {
+                    totalCartons = Number(s.total_cartons || 0);
                 }
 
                 const delayRows = await db.query(

@@ -15,24 +15,57 @@
                 <span class="px-2 py-0.5 rounded-full bg-white/15 font-bold text-[10px]" x-text="driver.assigned_region || 'All Regions'"></span>
                 <span class="px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 font-bold text-[10px]" x-text="driver.truck_plate || 'Unassigned Truck'"></span>
             </div>
-            <h1 class="text-2xl font-black mt-1.5" x-text="(driver.name || 'Field Driver') + ' — Assigned School Manifest'"></h1>
+            <h1 class="text-2xl font-black mt-1.5"
+                x-text="activeShipment
+                    ? (activeShipment.tracking_number + ' — Shipment Manifest (' + (driver.name || 'Field Driver') + ')')
+                    : ((driver.name || 'Field Driver') + ' — Assigned School Manifest')"></h1>
             <p class="text-xs text-blue-100/90 mt-0.5">
+                <template x-if="activeShipment">
+                    <span>Batch: <span class="font-mono font-bold text-white" x-text="activeShipment.batch_number"></span> &bull; </span>
+                </template>
                 License: <span class="font-mono font-bold" x-text="driver.license_no || 'N/A'"></span> &bull;
                 Phone: <span class="font-mono font-bold" x-text="driver.phone || '—'"></span> &bull;
-                Total Cartons Assigned: <strong class="text-amber-300" x-text="totalCartons.toLocaleString() + ' ctns'"></strong>
+                Total Cartons: <strong class="text-amber-300" x-text="totalCartons.toLocaleString() + ' ctns'"></strong>
             </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-            <button @click="openAssignModal()"
+            <button type="button" @click="openAssignModal()"
                     class="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl shadow-md flex items-center gap-1.5 transition">
                 <i data-lucide="plus-circle" class="w-4 h-4"></i>
-                <span>+ Assign Schools to Driver</span>
+                <span x-text="activeShipment ? ('+ Add Schools to ' + activeShipment.tracking_number) : '+ Assign Schools to Driver'"></span>
             </button>
             <a :href="'/shipments?driver_id=' + driverId"
                class="px-3.5 py-2.5 bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs rounded-xl transition">
                 View Shipments Table
             </a>
+        </div>
+    </div>
+
+    <!-- Shipment Scope Switcher Bar (Shows active shipment context & lets dispatcher switch shipments or view all driver stops) -->
+    <div x-show="shipments.length > 0 || activeShipment" x-cloak
+         class="bg-white rounded-xl border border-royal-200 bg-royal-50/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase"
+                  :class="activeShipment ? 'bg-royal-700 text-white' : 'bg-slate-700 text-white'"
+                  x-text="activeShipment ? ('Shipment Scope: ' + activeShipment.tracking_number) : 'Scope: All Driver Route Stops'"></span>
+            <span x-show="activeShipment" class="text-slate-600 font-semibold"
+                  x-text="(activeShipment?.region || 'All Regions') + ' • ' + stops.length + ' School(s) • ' + totalCartons.toLocaleString() + ' ctns'"></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" @click="selectShipmentScope('')"
+                    class="px-2.5 py-1 rounded-lg font-bold text-[11px] border transition"
+                    :class="!activeShipmentId ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'">
+                All Driver Stops
+            </button>
+            <template x-for="sh in shipments" :key="sh.id">
+                <button type="button" @click="selectShipmentScope(String(sh.id))"
+                        class="px-2.5 py-1 rounded-lg font-mono font-bold text-[11px] border transition"
+                        :class="String(activeShipmentId) === String(sh.id)
+                            ? 'bg-royal-700 text-white border-royal-700 shadow-xs'
+                            : 'bg-white text-royal-800 border-royal-200 hover:bg-royal-50'"
+                        x-text="sh.tracking_number + ' (' + (sh.school_count || 0) + ' sch • ' + (sh.total_cartons || 0) + ' ctns)'"></button>
+            </template>
         </div>
     </div>
 
@@ -63,8 +96,11 @@
         <!-- Assigned Schools Manifest (7 Cols) -->
         <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200/90 shadow-xs overflow-hidden flex flex-col">
             <div class="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                <h3 class="text-xs font-black uppercase tracking-wider text-slate-700">Assigned DepEd Schools (<span x-text="stops.length"></span>)</h3>
-                <span class="text-[11px] text-slate-500">Status updates sync live to Driver PWA &amp; Map</span>
+                <h3 class="text-xs font-black uppercase tracking-wider text-slate-700">
+                    <span x-text="activeShipment ? ('Shipment ' + activeShipment.tracking_number + ' Schools') : 'Assigned DepEd Schools'"></span>
+                    (<span x-text="stops.length"></span>)
+                </h3>
+                <span class="text-[11px] text-slate-500">Status &amp; stops sync live to Shipments, Driver PWA &amp; Map</span>
             </div>
 
             <div class="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
@@ -227,6 +263,9 @@ function driverManifestApp() {
     return {
         authUser: window.__GKE_USER__ || null,
         driverId: Number('{{ $driverId ?? 5 }}'),
+        activeShipmentId: new URLSearchParams(window.location.search).get('shipment_id') || '',
+        activeShipment: null,
+        shipments: [],
         driver: {},
         stops: [],
         routeDistanceKm: '0.0',
@@ -331,11 +370,23 @@ function driverManifestApp() {
             if (res.ok) this.regions = (await res.json()).regions || [];
         },
 
+        async selectShipmentScope(shipId) {
+            this.activeShipmentId = shipId || '';
+            const nextUrl = this.activeShipmentId
+                ? `/drivers/${this.driverId}/shipments?shipment_id=${encodeURIComponent(this.activeShipmentId)}`
+                : `/drivers/${this.driverId}/shipments`;
+            try { window.history.replaceState({}, '', nextUrl); } catch (_) {}
+            await this.loadManifest();
+        },
+
         async loadManifest() {
-            const res = await fetch(`/api/v1/drivers/${this.driverId}/shipments`);
+            const qs = this.activeShipmentId ? ('?shipment_id=' + encodeURIComponent(this.activeShipmentId)) : '';
+            const res = await fetch(`/api/v1/drivers/${this.driverId}/shipments${qs}`);
             if (res.status === 404) {
                 this.driverNotFound = true;
                 this.driver = {};
+                this.activeShipment = null;
+                this.shipments = [];
                 this.stops = [];
                 return;
             }
@@ -343,6 +394,8 @@ function driverManifestApp() {
                 this.driverNotFound = false;
                 const data = await res.json();
                 this.driver = data.driver || {};
+                this.activeShipment = data.active_shipment || null;
+                this.shipments = data.shipments || [];
                 this.stops = data.stops || [];
                 await this.renderMap();
                 this.fetchWeatherForStops();
@@ -407,7 +460,10 @@ function driverManifestApp() {
             const res = await fetch(`/api/v1/drivers/${this.driverId}/stops/${stop.school_db_id}/status`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status: newStatus })
+                body: JSON.stringify({
+                    status: newStatus,
+                    shipment_id: this.activeShipmentId ? Number(this.activeShipmentId) : null
+                })
             });
             if (res.ok) {
                 stop.stop_status = newStatus;
@@ -419,11 +475,13 @@ function driverManifestApp() {
         },
 
         async removeStop(stop) {
-            if (!confirm(`Remove ${stop.school_name} from ${this.driver.name}'s route?`)) return;
-            const res = await fetch(`/api/v1/drivers/${this.driverId}/stops/${stop.school_db_id}`, { method: 'DELETE' });
+            const scopeLabel = this.activeShipment ? `shipment ${this.activeShipment.tracking_number}` : `${this.driver.name}'s route`;
+            if (!confirm(`Remove ${stop.school_name} from ${scopeLabel}?`)) return;
+            const qs = this.activeShipmentId ? ('?shipment_id=' + encodeURIComponent(this.activeShipmentId)) : '';
+            const res = await fetch(`/api/v1/drivers/${this.driverId}/stops/${stop.school_db_id}${qs}`, { method: 'DELETE' });
             if (res.ok) {
                 await this.loadManifest();
-                this.toast = `Removed ${stop.school_name} from route.`;
+                this.toast = `Removed ${stop.school_name} from ${scopeLabel}.`;
                 setTimeout(() => this.toast = '', 3500);
             }
         },
@@ -462,13 +520,17 @@ function driverManifestApp() {
                 const res = await fetch(`/api/v1/drivers/${this.driverId}/assign-schools`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ school_ids: this.selectedSchoolIds.map(Number) })
+                    body: JSON.stringify({
+                        school_ids: this.selectedSchoolIds.map(Number),
+                        shipment_id: this.activeShipmentId ? Number(this.activeShipmentId) : null
+                    })
                 });
                 const data = await res.json();
                 if (!res.ok) return alert(data.error || 'Assignment failed');
                 this.assignModalOpen = false;
                 await this.loadManifest();
-                this.toast = `Assigned ${data.added || this.selectedSchoolIds.length} school(s) to ${this.driver.name}'s route!`;
+                const scopeLabel = this.activeShipment ? `shipment ${this.activeShipment.tracking_number}` : `${this.driver.name}'s route`;
+                this.toast = `Assigned ${data.added || this.selectedSchoolIds.length} school(s) to ${scopeLabel}!`;
                 setTimeout(() => this.toast = '', 4500);
             } finally {
                 this.assigning = false;
