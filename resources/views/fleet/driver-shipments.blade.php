@@ -38,7 +38,12 @@
 
     <div x-show="toast" x-cloak class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold flex items-center justify-between">
         <span x-text="toast"></span>
-        <button @click="toast = ''">&times;</button>
+        <button type="button" @click="toast = ''">&times;</button>
+    </div>
+
+    <div x-show="driverNotFound" x-cloak class="p-4 bg-rose-50 border border-rose-300 text-rose-900 rounded-xl text-xs font-bold flex items-center justify-between">
+        <span>This driver account no longer exists or has been removed.</span>
+        <a href="/drivers" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold">&larr; Back to Drivers</a>
     </div>
 
     <!-- Status Color Legend & Summary Strip -->
@@ -70,7 +75,7 @@
                     </div>
                 </template>
 
-                <template x-for="(stop, idx) in stops" :key="stop.school_db_id + '-' + idx">
+                <template x-for="(stop, idx) in stops" :key="String(stop.school_db_id || stop.id || stop.school_id)">
                     <div class="p-4 hover:bg-slate-50/90 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div class="flex items-start gap-3 min-w-0">
                             <!-- Status Color-Coded Stop Number Badge -->
@@ -120,10 +125,10 @@
 
                             <a :href="'/reports/pdf-collage/' + encodeURIComponent(stop.school_id)" target="_blank"
                                class="p-1.5 bg-slate-100 hover:bg-royal-100 text-slate-700 hover:text-royal-800 rounded-lg" title="2-Page PDF Collage">
-                                <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
                             </a>
-                            <button @click="removeStop(stop)" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg" title="Remove school from route">
-                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                            <button type="button" @click="removeStop(stop)" class="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg" title="Remove school from route">
+                                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
                             </button>
                         </div>
                     </div>
@@ -196,7 +201,7 @@
                         </div>
                         <div class="text-right flex-shrink-0">
                             <span class="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded font-bold text-[10px]" x-text="s.assigned_lots_label || s.lot_no || '—'"></span>
-                            <div class="text-[10px] font-mono text-slate-500 mt-0.5" x-text="(s.total_cartons || 27) + ' ctns'"></div>
+                            <div class="text-[10px] font-mono text-slate-500 mt-0.5" x-text="Number(s.total_cartons || 0) + ' ctns'"></div>
                         </div>
                     </label>
                 </template>
@@ -227,6 +232,7 @@ function driverManifestApp() {
         routeDistanceKm: '0.0',
         routingMode: 'osrm',
         toast: '',
+        driverNotFound: false,
 
         // Assign Schools modal state
         assignModalOpen: false,
@@ -245,7 +251,7 @@ function driverManifestApp() {
         weatherByCoord: {},
 
         get totalCartons() {
-            return this.stops.reduce((sum, s) => sum + Number(s.total_cartons || 27), 0);
+            return this.stops.reduce((sum, s) => sum + Number(s.total_cartons || 0), 0);
         },
 
         coordWeatherKey(lat, lng) {
@@ -327,7 +333,14 @@ function driverManifestApp() {
 
         async loadManifest() {
             const res = await fetch(`/api/v1/drivers/${this.driverId}/shipments`);
+            if (res.status === 404) {
+                this.driverNotFound = true;
+                this.driver = {};
+                this.stops = [];
+                return;
+            }
             if (res.ok) {
+                this.driverNotFound = false;
                 const data = await res.json();
                 this.driver = data.driver || {};
                 this.stops = data.stops || [];
@@ -356,7 +369,7 @@ function driverManifestApp() {
                     iconAnchor: [15, 15]
                 });
                 L.marker([lat, lng], { icon }).addTo(this.routeLayer)
-                    .bindPopup(`<b>Stop ${idx + 1}: ${s.school_name}</b><br>ID: ${s.school_id}<br>Status: <strong style="color:${color}">${stLabel}</strong><br>${s.lot_no || 'Lot 2, 9 & 11'} (${s.total_cartons || 27} ctns)`);
+                    .bindPopup(`<b>Stop ${idx + 1}: ${s.school_name}</b><br>ID: ${s.school_id}<br>Status: <strong style="color:${color}">${stLabel}</strong><br>${s.assigned_lots_label || s.lot_no || 'Assigned Cargo'} (${Number(s.total_cartons || 0)} ctns)`);
             });
 
             if (latlngs.length === 1) {

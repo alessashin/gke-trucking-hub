@@ -130,7 +130,7 @@
                 <div class="space-y-2.5 pt-1 max-h-[320px] overflow-y-auto pr-1">
                     <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px]">Today's Itinerary Stop Sequence</label>
 
-                    <template x-for="(stop, index) in stops" :key="stop.school_id + '-' + index">
+                    <template x-for="(stop, index) in stops" :key="String(stop.school_db_id || stop.id || stop.school_id)">
                         <div class="p-3 rounded-xl border transition flex items-center justify-between gap-2"
                              :class="editingPinSchool && editingPinSchool.school_id === stop.school_id
                                  ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-200'
@@ -157,7 +157,7 @@
                                             <option value="Delayed" class="bg-white text-slate-900">Delayed</option>
                                             <option value="Rejected" class="bg-white text-slate-900">Rejected</option>
                                         </select>
-                                        <span class="font-bold text-blue-700" x-text="(stop.total_cartons || 27) + ' Ctns'"></span>
+                                        <span class="font-bold text-blue-700" x-text="Number(stop.total_cartons || 0) + ' Ctns'"></span>
                                         <button @click="startPinEdit(stop)" class="text-amber-700 hover:underline font-bold">📍 Pin</button>
                                     </div>
                                     <!-- Destination Weather Badge (Open-Meteo) -->
@@ -193,16 +193,17 @@
                             </div>
 
                             <div class="flex flex-col gap-0.5 flex-shrink-0">
-                                <button @click="moveUp(index)" :disabled="index === 0"
-                                        class="p-1 text-slate-400 hover:text-royal-600 hover:bg-slate-200 rounded disabled:opacity-20">
-                                    <i data-lucide="chevron-up" class="w-3.5 h-3.5"></i>
+                                <button type="button" @click="moveUp(index)" :disabled="index === 0" title="Move stop up" aria-label="Move stop up"
+                                        class="p-1 text-slate-500 hover:text-royal-600 hover:bg-slate-200 rounded disabled:opacity-25 disabled:cursor-not-allowed transition">
+                                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
                                 </button>
-                                <button @click="moveDown(index)" :disabled="index === stops.length - 1"
-                                        class="p-1 text-slate-400 hover:text-royal-600 hover:bg-slate-200 rounded disabled:opacity-20">
-                                    <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                                <button type="button" @click="moveDown(index)" :disabled="index === stops.length - 1" title="Move stop down" aria-label="Move stop down"
+                                        class="p-1 text-slate-500 hover:text-royal-600 hover:bg-slate-200 rounded disabled:opacity-25 disabled:cursor-not-allowed transition">
+                                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
                                 </button>
-                                <button @click="removeStop(index)" class="p-1 text-rose-400 hover:text-rose-700 hover:bg-rose-50 rounded" title="Remove stop">
-                                    <i data-lucide="trash-2" class="w-3 h-3"></i>
+                                <button type="button" @click="removeStop(index)" title="Remove stop" aria-label="Remove stop"
+                                        class="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition">
+                                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>
                                 </button>
                             </div>
                         </div>
@@ -347,7 +348,7 @@
                             </div>
                         </div>
                         <span class="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded font-bold text-[10px] flex-shrink-0"
-                              x-text="(sc.total_cartons || 27) + ' ctns'"></span>
+                              x-text="Number(sc.total_cartons || 0) + ' ctns'"></span>
                     </label>
                 </template>
             </div>
@@ -426,7 +427,7 @@ function routePlannerApp() {
         },
 
         get totalCartons() {
-            return this.stops.reduce((sum, s) => sum + Number(s.total_cartons || 27), 0);
+            return this.stops.reduce((sum, s) => sum + Number(s.total_cartons || 0), 0);
         },
 
         coordWeatherKey(lat, lng) {
@@ -583,8 +584,8 @@ function routePlannerApp() {
         },
 
         addStop(school) {
-            if (!this.stops.some(s => s.school_id === school.school_id)) {
-                this.stops.push({ ...school, school_db_id: school.id, stop_status: school.delivery_status || 'Pending' });
+            if (!this.stops.some(s => String(s.school_id) === String(school.school_id))) {
+                this.stops = [...this.stops, { ...school, school_db_id: school.id, stop_status: school.delivery_status || 'Pending' }];
                 this.renderRouteMap();
                 this.fetchWeatherForCoord(school.latitude, school.longitude);
             }
@@ -592,9 +593,29 @@ function routePlannerApp() {
             this.searchResults = [];
         },
 
-        removeStop(idx) { this.stops.splice(idx, 1); this.renderRouteMap(); },
-        moveUp(i) { if (i > 0) { [this.stops[i-1], this.stops[i]] = [this.stops[i], this.stops[i-1]]; this.renderRouteMap(); } },
-        moveDown(i) { if (i < this.stops.length - 1) { [this.stops[i+1], this.stops[i]] = [this.stops[i], this.stops[i+1]]; this.renderRouteMap(); } },
+        removeStop(idx) {
+            if (idx < 0 || idx >= this.stops.length) return;
+            this.stops = this.stops.filter((_, i) => i !== idx);
+            this.renderRouteMap();
+        },
+        moveUp(i) {
+            if (i <= 0 || i >= this.stops.length) return;
+            const next = [...this.stops];
+            const tmp = next[i - 1];
+            next[i - 1] = next[i];
+            next[i] = tmp;
+            this.stops = next;
+            this.renderRouteMap();
+        },
+        moveDown(i) {
+            if (i < 0 || i >= this.stops.length - 1) return;
+            const next = [...this.stops];
+            const tmp = next[i + 1];
+            next[i + 1] = next[i];
+            next[i] = tmp;
+            this.stops = next;
+            this.renderRouteMap();
+        },
 
         async openAssignModal() {
             this.modalSelectedIds = [];
@@ -719,7 +740,7 @@ function routePlannerApp() {
                 const w = this.getStopWeather(stop);
                 const wLine = w ? `<br>Weather: <strong>${w.current?.icon || ''} ${w.current?.temperature_c ?? '--'}°C (${w.current?.label || ''})</strong> • Rain ${w.current?.rain_probability ?? 0}%${w.advisory?.active ? ` <span style="color:#dc2626;font-weight:900;">⚠ ${w.advisory.title}</span>` : ''}` : '';
                 L.marker([lat, lng], { icon: markerIcon })
-                    .bindPopup(`<b>Stop ${index + 1}: ${stop.school_name}</b><br>ID: ${stop.school_id}<br>Status: <strong style="color:${color}">${stLabel}</strong><br>${stop.municipality}, ${stop.division}<br>Cartons: ${stop.total_cartons || 27}${wLine}`)
+                    .bindPopup(`<b>Stop ${index + 1}: ${stop.school_name}</b><br>ID: ${stop.school_id}<br>Status: <strong style="color:${color}">${stLabel}</strong><br>${stop.municipality}, ${stop.division}<br>Cartons: ${Number(stop.total_cartons || 0)}${wLine}`)
                     .addTo(this.markersLayer);
             });
 

@@ -381,7 +381,7 @@
                                         <span class="block text-[10px] text-slate-500" x-text="sc.municipality + ', ' + sc.division"></span>
                                     </div>
                                 </div>
-                                <span class="text-[10px] font-mono font-bold text-amber-800 flex-shrink-0" x-text="(sc.total_cartons || 27) + ' ctns'"></span>
+                                <span class="text-[10px] font-mono font-bold text-amber-800 flex-shrink-0" x-text="Number(sc.total_cartons || 0) + ' ctns'"></span>
                             </label>
                         </template>
                     </div>

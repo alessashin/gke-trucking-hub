@@ -271,39 +271,42 @@
             </div>
         </template>
 
-        <div x-show="dynamicLots.length > 0" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div x-show="dynamicLots.length > 0"
+             class="grid gap-4"
+             :class="dynamicLots.length === 1 ? 'grid-cols-1' : (dynamicLots.length === 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1 md:grid-cols-3')">
             <template x-for="(lot, idx) in dynamicLots" :key="lot.key">
-                <div class="p-4 rounded-xl border bg-gradient-to-br" :class="lotCardBg(idx)">
-                    <div class="flex items-center justify-between gap-2 mb-2">
-                        <span class="px-2.5 py-0.5 text-white rounded text-[10px] font-black uppercase flex-shrink-0"
-                              :class="lotBadgeBg(idx)"
-                              x-text="lot.label"></span>
-                        <span class="text-[11px] font-bold truncate" :class="lotAccentText(idx)"
-                              x-text="(lot.schools_count || 0).toLocaleString() + ' Schools'"></span>
+                <div class="p-4 rounded-xl border bg-gradient-to-br flex flex-col justify-between" :class="lotCardBg(idx)">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <span class="px-2.5 py-0.5 text-white rounded text-[10px] font-black uppercase flex-shrink-0"
+                                  :class="lotBadgeBg(idx)"
+                                  x-text="lot.label"></span>
+                            <span class="text-[11px] font-bold truncate" :class="lotAccentText(idx)"
+                                  x-text="(lot.schools_count || 0).toLocaleString() + ' Schools'"></span>
+                        </div>
+                        <h3 class="text-sm font-black text-slate-900 mb-3 leading-snug"
+                            x-text="lot.description || (activeProject?.cargo_type || lot.label)"></h3>
                     </div>
-                    <h3 class="text-sm font-black text-slate-900 mb-3 truncate" x-text="lot.description || (activeProject?.cargo_type || lot.label)"></h3>
-                    <div class="grid gap-2 text-xs" :class="(lot.cbm > 0 || lot.gross_wt > 0) ? 'grid-cols-3' : 'grid-cols-2'">
+                    <div class="grid grid-cols-2 gap-2 text-xs">
                         <div class="bg-white p-2.5 rounded-lg border border-slate-200/70">
                             <span class="text-[10px] font-bold text-slate-400 uppercase block">Cartons</span>
                             <span class="text-sm font-black text-slate-900" x-text="(lot.cartons || 0).toLocaleString()">0</span>
                         </div>
+                        <div class="bg-white p-2.5 rounded-lg border border-slate-200/70">
+                            <span class="text-[10px] font-bold text-slate-400 uppercase block">Avg / School</span>
+                            <span class="text-sm font-black text-indigo-700"
+                                  x-text="(lot.avg_per_school !== undefined ? Number(lot.avg_per_school).toFixed(1) : (lot.schools_count > 0 ? (lot.cartons / lot.schools_count).toFixed(1) : '0.0')) + ' ctns'">0.0 ctns</span>
+                        </div>
                         <template x-if="lot.cbm > 0 || lot.gross_wt > 0">
                             <div class="bg-white p-2.5 rounded-lg border border-slate-200/70">
                                 <span class="text-[10px] font-bold text-slate-400 uppercase block">Total CBM</span>
-                                <span class="text-sm font-black text-blue-700" x-text="Number(lot.cbm || 0).toFixed(2)">0.00</span>
+                                <span class="text-sm font-black text-blue-700" x-text="Number(lot.cbm || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' m³'">0.00 m³</span>
                             </div>
                         </template>
                         <template x-if="lot.cbm > 0 || lot.gross_wt > 0">
                             <div class="bg-white p-2.5 rounded-lg border border-slate-200/70">
-                                <span class="text-[10px] font-bold text-slate-400 uppercase block">Gross Wt</span>
+                                <span class="text-[10px] font-bold text-slate-400 uppercase block">Gross WT</span>
                                 <span class="text-sm font-black text-slate-800" x-text="Math.round(lot.gross_wt || 0).toLocaleString() + ' kg'">0 kg</span>
-                            </div>
-                        </template>
-                        <template x-if="!(lot.cbm > 0 || lot.gross_wt > 0)">
-                            <div class="bg-white p-2.5 rounded-lg border border-slate-200/70">
-                                <span class="text-[10px] font-bold text-slate-400 uppercase block">Avg / School</span>
-                                <span class="text-sm font-black text-slate-800"
-                                      x-text="lot.schools_count > 0 ? (lot.cartons / lot.schools_count).toFixed(1) : '0'">0</span>
                             </div>
                         </template>
                     </div>
