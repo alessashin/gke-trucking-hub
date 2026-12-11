@@ -59,14 +59,14 @@
                         Nationwide DepEd School Delivery &amp; Audit Platform
                     </h2>
                     <p class="text-sm text-blue-100/90 leading-relaxed max-w-md">
-                        Unified dispatch, OSRM road-snapped multi-stop routing, field driver POD watermarking, physical IAR chain-of-custody, and 2-page DepEd billing collages across 9,734 schools.
+                        Unified dispatch, OSRM road-snapped multi-stop routing, field driver POD watermarking, physical IAR chain-of-custody, and 2-page DepEd billing collages across nationwide DepEd beneficiary schools.
                     </p>
                 </div>
 
                 <!-- Coverage Summary Badges -->
                 <div class="mt-8 grid grid-cols-2 gap-3 max-w-md">
                     <div class="p-3.5 rounded-xl bg-white/10 border border-white/15 backdrop-blur-xs">
-                        <div class="text-xl font-black text-white" x-text="totalSchoolsCount > 0 ? totalSchoolsCount.toLocaleString() : '9,734'">9,734</div>
+                        <div class="text-xl font-black text-white" x-text="totalSchoolsCount > 0 ? totalSchoolsCount.toLocaleString() : '3,685'">3,685</div>
                         <div class="text-[11px] text-blue-200 font-medium">Indexed Beneficiary Schools</div>
                     </div>
                     <div class="p-3.5 rounded-xl bg-white/10 border border-white/15 backdrop-blur-xs">

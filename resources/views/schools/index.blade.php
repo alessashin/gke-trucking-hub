@@ -736,10 +736,17 @@
 
             <!-- Footer -->
             <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs flex-shrink-0">
-                <a :href="'/routes?pin_school=' + encodeURIComponent(inspectSchool?.school_id || '')"
-                   class="text-royal-700 hover:underline font-bold">
-                    Open in Route Planner &rarr;
-                </a>
+                <div class="flex flex-wrap items-center gap-3">
+                    <a :href="'/routes?pin_school=' + encodeURIComponent(inspectSchool?.school_id || '')"
+                       class="text-royal-700 hover:underline font-bold">
+                        Open in Route Planner &rarr;
+                    </a>
+                    <button type="button" @click="openExternalMap(inspectLat ?? inspectSchool?.latitude, inspectLng ?? inspectSchool?.longitude, inspectSchool?.school_name)"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-lg font-bold transition">
+                        <i data-lucide="navigation" class="w-3.5 h-3.5"></i>
+                        <span>One-Tap Navigate (Maps)</span>
+                    </button>
+                </div>
                 <div class="flex items-center gap-2">
                     <button x-show="canAddSchool" type="button" @click="const sc = inspectSchool; closeInspectModal(); if (sc) openEditModal(sc);"
                             class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition shadow-xs">
@@ -1126,6 +1133,26 @@ function schoolsDirectory() {
             this.inspectLng = Number(Number(lng).toFixed(6));
             if (this.inspectMarker) this.inspectMarker.setLatLng([this.inspectLat, this.inspectLng]);
             this.loadInspectWeather(this.inspectLat, this.inspectLng);
+        },
+        openExternalMap(lat, lng, label) {
+            const latNum = Number(lat);
+            const lngNum = Number(lng);
+            if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) return;
+            const name = String(label || 'DepEd School').trim();
+            const osmFallbackUrl = `https://www.openstreetmap.org/directions?engine=fossgis_osrm_car&route=%3B${latNum}%2C${lngNum}`;
+            const ua = navigator.userAgent || '';
+            if (/Android/i.test(ua)) {
+                window.location.href = `geo:${latNum},${lngNum}?q=${latNum},${lngNum}(${encodeURIComponent(name)})`;
+                setTimeout(() => {
+                    if (!document.hidden) window.open(osmFallbackUrl, '_blank', 'noopener,noreferrer');
+                }, 800);
+                return;
+            }
+            if (/iPhone|iPad|iPod/i.test(ua)) {
+                window.open(`https://maps.apple.com/?daddr=${latNum},${lngNum}&q=${encodeURIComponent(name)}`, '_blank', 'noopener,noreferrer');
+                return;
+            }
+            window.open(osmFallbackUrl, '_blank', 'noopener,noreferrer');
         },
         async saveInspectPin() {
             if (!this.inspectSchool || this.inspectLat === null || this.inspectLng === null) return;

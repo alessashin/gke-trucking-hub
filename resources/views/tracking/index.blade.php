@@ -24,7 +24,7 @@
                     <option :value="reg" x-text="reg"></option>
                 </template>
             </select>
-            <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-[10px]">● GPS Telemetry Live</span>
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-[10px]">● Fleet Last-Known Positions</span>
             <button @click="selectedRegion = ''; renderVehicleMarkers(); fitAllVehicles()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg">Show All Fleet</button>
             <a href="/vehicles" class="px-3 py-1.5 bg-royal-50 hover:bg-royal-100 text-royal-800 font-bold rounded-lg">Fleet Vehicles &rarr;</a>
         </div>
@@ -61,7 +61,7 @@
                     <i data-lucide="truck" class="w-4 h-4 text-royal-600"></i>
                     <span>Live Fleet Roster (<span x-text="filteredVehicles.length"></span>)</span>
                 </div>
-                <span class="px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded">● Live</span>
+                <span class="px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 bg-emerald-100 rounded">● Synced</span>
             </div>
 
             <div class="space-y-2.5 text-xs max-h-[450px] overflow-y-auto pr-1">

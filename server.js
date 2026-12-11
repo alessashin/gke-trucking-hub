@@ -418,6 +418,15 @@ function parseCookies(req) {
     return out;
 }
 
+function isHttpsRequest(req) {
+    const proto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    return proto === 'https' || Boolean(req?.socket?.encrypted);
+}
+
+function cookieSecurityAttr(req) {
+    return isHttpsRequest(req) ? '; Secure' : '';
+}
+
 function readRawBody(req, maxBytes = 35 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
         const chunks = [];
@@ -1136,9 +1145,10 @@ async function handleRequest(req, res) {
             await db.run('UPDATE users SET last_login_at = ?, last_seen_at = ? WHERE id = ?', [now, now, user.id]);
 
             const maxAge = Math.floor(ttlMs / 1000);
+            const secAttr = cookieSecurityAttr(req);
             const cookiesOut = [
-                `gke_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}`,
-                `gke_project_id=${selectedProjectId}; Path=/; SameSite=Lax; Max-Age=${maxAge}`
+                `gke_session=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${secAttr}`,
+                `gke_project_id=${selectedProjectId}; Path=/; SameSite=Lax; Max-Age=${maxAge}${secAttr}`
             ];
             const safe = sanitizeUser(user);
             const dest = userIsDriver ? '/driver/pwa' : '/dashboard';
@@ -1153,7 +1163,8 @@ async function handleRequest(req, res) {
         if (cookies.gke_session) {
             await db.run('DELETE FROM sessions WHERE token = ?', [cookies.gke_session]);
         }
-        return sendJson(res, { ok: true }, 200, { 'Set-Cookie': 'gke_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0' });
+        const secAttr = cookieSecurityAttr(req);
+        return sendJson(res, { ok: true }, 200, { 'Set-Cookie': `gke_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secAttr}` });
     }
 
     if (pathname === '/api/v1/auth/me' && method === 'GET') {
@@ -1782,7 +1793,7 @@ async function handleRequest(req, res) {
                     if (authUser.session_token) {
                         await db.run('UPDATE sessions SET active_project_id = ? WHERE token = ?', [newId, authUser.session_token]);
                     }
-                    extraHeaders['Set-Cookie'] = `gke_project_id=${newId}; Path=/; SameSite=Lax; Max-Age=604800`;
+                    extraHeaders['Set-Cookie'] = `gke_project_id=${newId}; Path=/; SameSite=Lax; Max-Age=604800${cookieSecurityAttr(req)}`;
                 }
 
                 return sendJson(res, {
@@ -1813,7 +1824,7 @@ async function handleRequest(req, res) {
                 res,
                 { ok: true, active_project_id: targetId, active_project: target },
                 200,
-                { 'Set-Cookie': `gke_project_id=${targetId}; Path=/; SameSite=Lax; Max-Age=604800` }
+                { 'Set-Cookie': `gke_project_id=${targetId}; Path=/; SameSite=Lax; Max-Age=604800${cookieSecurityAttr(req)}` }
             );
         }
 
@@ -3812,6 +3823,42 @@ async function handleRequest(req, res) {
                 return sendJson(res, { error: photoErr.message }, 413);
             }
 
+            // Auto-register Stage 1 physical IAR custody record for this delivery if not yet logged
+            try {
+                const existingIar = await db.get('SELECT id FROM iar_documents WHERE delivery_id = ? LIMIT 1', [deliveryId]);
+                if (!existingIar) {
+                    const projRow = await db.get('SELECT code FROM projects WHERE id = ?', [schoolProjectId]);
+                    const projCode = String(projRow?.code || 'DEPED').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                    const yearStr = String(dateReceived || now).slice(0, 4) || '2026';
+                    const uniqSuffix = `${school.school_id}-${deliveryId}`;
+                    const iarNum = `IAR-${yearStr}-${projCode}-${uniqSuffix}`;
+                    const barNum = `BAR-${projCode}-${uniqSuffix}`;
+                    const holderLabel = authUser.truck_plate
+                        ? `${authUser.name} (Driver • ${authUser.truck_plate})`
+                        : `${authUser.name} (Field Driver)`;
+                    const locLabel = authUser.truck_plate
+                        ? `Driver Document Pouch (${authUser.truck_plate})`
+                        : 'Field Driver Document Pouch';
+                    await db.run(
+                        `INSERT INTO iar_documents (
+                            project_id, delivery_id, iar_number, physical_barcode, status, inspection_status,
+                            custodian_name, current_holder_name, current_location, school_signed_date, remarks
+                        ) VALUES (?, ?, ?, ?, 'Signed at School', 'Complete Wet-Ink', ?, ?, ?, ?, ?)`,
+                        [
+                            schoolProjectId,
+                            deliveryId,
+                            iarNum,
+                            barNum,
+                            `${recName} (${recPos})`,
+                            holderLabel,
+                            locLabel,
+                            now,
+                            `[${now}] Auto-logged Stage 1 (Signed at School) upon Driver PWA POD sync.`
+                        ]
+                    );
+                }
+            } catch (_) {}
+
             return sendJson(res, {
                 ok: true,
                 delivery_id: deliveryId,
@@ -4465,11 +4512,77 @@ async function handleRequest(req, res) {
                     await db.run("UPDATE schools SET delivery_status = 'Rejected' WHERE id = ?", [del.school_id]);
                     if (newAuditStatus === 'Rejected' && reason) {
                         const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+                        const nowIso = new Date().toISOString();
+                        const alertText = `🔴 POD RE-TAKE NEEDED [${school?.school_name || 'School'} (ID: ${school?.school_id || 'N/A'}) • ${photo.slot_code}]: ${reason}`;
                         await db.run(
                             `INSERT INTO messages (project_id, sender_type, sender_name, sender_role, driver_id, school_id, region, message, created_at)
                              VALUES (?, 'coordinator', ?, ?, ?, ?, ?, ?, ?)`,
-                            [resolvedPid, authUser.name, authUser.role, del.driver_id || authUser.id, del.school_id, school?.region || 'All Regions', `POD Re-take Needed [${school?.school_name || 'School'} • ${photo.slot_code}]: ${reason}`, now]
+                            [resolvedPid, authUser.name, authUser.role, del.driver_id || authUser.id, del.school_id, school?.region || 'All Regions', alertText, now]
                         );
+
+                        // Also deliver real-time Operations Chat notification (Driver DM + Regional GC) via chat_messages + SSE
+                        try {
+                            await db.ensureProjectChatChannels(resolvedPid);
+                            const postedChannels = new Set();
+                            const postAlertToChannel = async (ch, recipientId = null, participantIds = []) => {
+                                if (!ch || postedChannels.has(Number(ch.id))) return;
+                                postedChannels.add(Number(ch.id));
+                                const msgIns = await db.run(
+                                    `INSERT INTO chat_messages (channel_id, sender_id, recipient_id, message, attachment_url, is_read, created_at)
+                                     VALUES (?, ?, ?, ?, '', 0, ?)`,
+                                    [ch.id, authUser.id, recipientId, alertText, nowIso]
+                                );
+                                broadcastChatEvent('message', {
+                                    channel_id: Number(ch.id),
+                                    channel_type: ch.type,
+                                    project_id: Number(ch.project_id || resolvedPid),
+                                    participant_ids: participantIds,
+                                    message: {
+                                        id: Number(msgIns.lastInsertRowid || 0),
+                                        channel_id: Number(ch.id),
+                                        sender_id: authUser.id,
+                                        recipient_id: recipientId,
+                                        message: alertText,
+                                        attachment_url: '',
+                                        is_read: 0,
+                                        created_at: nowIso,
+                                        sender_name: authUser.name,
+                                        sender_role: authUser.role,
+                                        sender_region: authUser.assigned_region,
+                                        sender_truck_plate: authUser.truck_plate,
+                                        role_badge: formatUserRoleBadge(authUser)
+                                    }
+                                });
+                            };
+
+                            // 1. Direct message to the assigned driver (if known and distinct from reviewer)
+                            let targetDriverId = del.driver_id ? Number(del.driver_id) : null;
+                            if (!targetDriverId && del.shipment_id) {
+                                const sh = await db.get('SELECT driver_id FROM shipments WHERE id = ?', [del.shipment_id]);
+                                if (sh?.driver_id) targetDriverId = Number(sh.driver_id);
+                            }
+                            if (targetDriverId && targetDriverId !== Number(authUser.id)) {
+                                const dmCh = await findOrCreateDirectChannel(resolvedPid, authUser.id, targetDriverId);
+                                await postAlertToChannel(dmCh, targetDriverId, [Number(authUser.id), targetDriverId]);
+                            }
+
+                            // 2. Regional group chat (or HQ fallback) so dispatchers & regional drivers see the alert
+                            const targetRegion = String(school?.region || '').trim();
+                            let regCh = null;
+                            if (targetRegion && targetRegion !== 'All Regions') {
+                                regCh = await db.get(
+                                    `SELECT * FROM chat_channels WHERE project_id = ? AND type = 'region_gc' AND LOWER(region) = LOWER(?) LIMIT 1`,
+                                    [resolvedPid, targetRegion]
+                                );
+                            }
+                            if (!regCh) {
+                                regCh = await db.get(
+                                    `SELECT * FROM chat_channels WHERE project_id = ? AND type = 'all_coordinators' LIMIT 1`,
+                                    [resolvedPid]
+                                );
+                            }
+                            await postAlertToChannel(regCh, null, []);
+                        } catch (_) {}
                     }
                 } else if (allApproved) {
                     await db.run("UPDATE deliveries SET delivery_status = 'Delivered', rejection_remarks = NULL WHERE id = ?", [del.id]);
@@ -4478,6 +4591,258 @@ async function handleRequest(req, res) {
                 }
             }
             return sendJson(res, { ok: true, audit_status: newAuditStatus, rejection_reason: reason });
+        }
+
+        // 9B. Physical IAR / PTR / DR Chain-of-Custody API (Scoped to Active Project + Staff RBAC)
+        const VALID_IAR_STAGES = ['Signed at School', 'In-Transit', 'Received at Warehouse', 'Submitted to DepEd'];
+
+        if (pathname === '/api/v1/iar-documents' && method === 'GET') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin, Coordinator, or Warehouse Supervisor permission required for IAR Custody Tracker.' }, 403);
+            }
+            const reqReg = getEffectiveRegion(url.searchParams.get('region'));
+            const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+            const statusFilter = String(url.searchParams.get('status') || '').trim();
+
+            const where = ['COALESCE(i.project_id, s.project_id, 1) = ?'];
+            const params = [activeProjectId];
+            if (reqReg && reqReg !== 'All Regions' && reqReg !== 'NATIONWIDE') {
+                where.push('s.region = ?');
+                params.push(reqReg);
+            }
+
+            const allRows = await db.query(
+                `SELECT i.*,
+                        d.delivered_at, d.recipient_name, d.recipient_designation, d.delivery_status,
+                        s.id as school_db_id, s.school_id as school_code, s.school_name, s.region, s.division, s.municipality, s.contract_no, s.lot_no
+                 FROM iar_documents i
+                 LEFT JOIN deliveries d ON d.id = i.delivery_id
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 WHERE ${where.join(' AND ')}
+                 ORDER BY i.id DESC`,
+                params
+            );
+
+            const counts = {
+                total: allRows.length,
+                signed: allRows.filter(r => r.status === 'Signed at School').length,
+                in_transit: allRows.filter(r => r.status === 'In-Transit' || r.status === 'In-Transit Custody').length,
+                warehouse: allRows.filter(r => r.status === 'Received at Warehouse').length,
+                submitted: allRows.filter(r => r.status === 'Submitted to DepEd').length
+            };
+
+            const filtered = allRows.filter(r => {
+                if (statusFilter && statusFilter !== 'all') {
+                    if (statusFilter === 'In-Transit') {
+                        if (r.status !== 'In-Transit' && r.status !== 'In-Transit Custody') return false;
+                    } else if (r.status !== statusFilter) {
+                        return false;
+                    }
+                }
+                if (q) {
+                    const hay = [
+                        r.iar_number, r.physical_barcode, r.school_code, r.school_name,
+                        r.region, r.division, r.municipality, r.current_holder_name,
+                        r.current_location, r.status, r.custodian_name, r.remarks
+                    ].map(v => String(v || '').toLowerCase()).join(' ');
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+
+            // Provide recent delivered / project schools for the "Log New IAR / Handoff" selector
+            const schoolWhere = ['project_id = ?'];
+            const schoolParams = [activeProjectId];
+            if (reqReg && reqReg !== 'All Regions' && reqReg !== 'NATIONWIDE') {
+                schoolWhere.push('region = ?');
+                schoolParams.push(reqReg);
+            }
+            const candidateSchools = await db.query(
+                `SELECT id, school_id, school_name, region, division, municipality, delivery_status, received_by, contact_person
+                 FROM schools
+                 WHERE ${schoolWhere.join(' AND ')}
+                 ORDER BY CASE WHEN delivery_status IN ('Done','Delivered','Completed') THEN 0 ELSE 1 END, id ASC
+                 LIMIT 150`,
+                schoolParams
+            );
+
+            return sendJson(res, {
+                project: activeProject,
+                counts,
+                documents: filtered,
+                schools: candidateSchools,
+                stages: VALID_IAR_STAGES
+            });
+        }
+
+        if (pathname === '/api/v1/iar-documents' && method === 'POST') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin, Coordinator, or Warehouse Supervisor permission required to log IAR custody records.' }, 403);
+            }
+            try {
+                const body = await readJsonBody(req);
+                let school = null;
+                if (body.school_db_id) {
+                    school = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [Number(body.school_db_id), activeProjectId]);
+                }
+                if (!school && body.school_id) {
+                    const rawSid = String(body.school_id).trim();
+                    school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, rawSid])
+                        || (/^\d+$/.test(rawSid) ? await db.get('SELECT * FROM schools WHERE project_id = ? AND id = ?', [activeProjectId, Number(rawSid)]) : null);
+                }
+
+                let deliveryId = body.delivery_id ? Number(body.delivery_id) : null;
+                if (deliveryId) {
+                    const delRow = await db.get('SELECT * FROM deliveries WHERE id = ? AND project_id = ?', [deliveryId, activeProjectId]);
+                    if (!delRow) return sendJson(res, { error: 'Linked delivery not found in active project.' }, 404);
+                    if (!school && delRow.school_id) {
+                        school = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [delRow.school_id, activeProjectId]);
+                    }
+                } else if (school) {
+                    let delRow = await db.get('SELECT * FROM deliveries WHERE school_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [school.id, activeProjectId]);
+                    if (!delRow) {
+                        const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+                        const insDel = await db.run(
+                            `INSERT INTO deliveries (project_id, school_id, driver_id, stop_order, cargo_description, delivery_status, delivered_at, recipient_name, recipient_designation, total_cartons, status_details)
+                             VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, 'Linked via IAR Custody Tracker')`,
+                            [
+                                activeProjectId,
+                                school.id,
+                                authUser.id,
+                                `${school.assigned_lots_label || school.lot_no || 'Educational Equipment'} (${Number(school.total_cartons || 0)} cartons)`,
+                                school.delivery_status === 'Done' ? 'Delivered' : (school.delivery_status || 'Delivered'),
+                                nowStr,
+                                school.received_by || school.contact_person || 'Property Custodian',
+                                school.received_position || school.contact_position || 'Property Custodian',
+                                Number(school.total_cartons || 0)
+                            ]
+                        );
+                        deliveryId = insDel.lastInsertRowid;
+                    } else {
+                        deliveryId = delRow.id;
+                    }
+                } else {
+                    return sendJson(res, { error: 'Please select a valid school from the active contract workspace.' }, 400);
+                }
+
+                const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+                const projCode = String(activeProject.code || 'DEPED').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                const suffix = `${school?.school_id || deliveryId}-${String(Date.now()).slice(-4)}`;
+                const iarNumber = String(body.iar_number || '').trim() || `IAR-${nowStr.slice(0, 4)}-${projCode}-${suffix}`;
+                const physicalBarcode = String(body.physical_barcode || '').trim() || `BAR-${projCode}-${suffix}`;
+                const status = VALID_IAR_STAGES.includes(body.status) ? body.status : 'Signed at School';
+                const inspectionStatus = String(body.inspection_status || 'Complete Wet-Ink').trim();
+                const currentHolder = String(body.current_holder_name || authUser.name || 'Warehouse Custodian').trim();
+                const currentLocation = String(body.current_location || 'Brgy. Tiguman, Digos City Staging Hub').trim();
+                const schoolSignedDate = String(body.school_signed_date || nowStr).trim();
+                const inspector1 = String(body.inspector_1_name || '').trim();
+                const inspector2 = String(body.inspector_2_name || '').trim();
+                const custodianName = String(body.custodian_name || school?.received_by || school?.contact_person || '').trim();
+                const userNote = String(body.remarks || '').trim();
+                const remarks = `[${nowStr}] Logged as ${status} by ${authUser.name} (${currentLocation})${userNote ? ' — ' + userNote : ''}`;
+
+                const dup = await db.get(
+                    'SELECT id FROM iar_documents WHERE LOWER(iar_number) = LOWER(?) OR LOWER(physical_barcode) = LOWER(?)',
+                    [iarNumber, physicalBarcode]
+                );
+                if (dup) {
+                    return sendJson(res, { error: 'An IAR document with that IAR Number or Physical Barcode already exists.' }, 409);
+                }
+
+                const ins = await db.run(
+                    `INSERT INTO iar_documents (
+                        project_id, delivery_id, iar_number, physical_barcode, status, inspection_status,
+                        inspector_1_name, inspector_2_name, custodian_name, current_holder_name, current_location,
+                        school_signed_date, remarks
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [
+                        activeProjectId, deliveryId, iarNumber, physicalBarcode, status, inspectionStatus,
+                        inspector1, inspector2, custodianName, currentHolder, currentLocation,
+                        schoolSignedDate, remarks
+                    ]
+                );
+
+                const created = await db.get(
+                    `SELECT i.*, s.school_id as school_code, s.school_name, s.region, s.division, s.municipality
+                     FROM iar_documents i
+                     LEFT JOIN deliveries d ON d.id = i.delivery_id
+                     LEFT JOIN schools s ON s.id = d.school_id
+                     WHERE i.id = ?`,
+                    [ins.lastInsertRowid]
+                );
+                return sendJson(res, { ok: true, document: created }, 201);
+            } catch (err) {
+                const msg = String(err?.message || '');
+                if (/UNIQUE constraint failed|duplicate key|ER_DUP_ENTRY/i.test(msg)) {
+                    return sendJson(res, { error: 'Duplicate IAR Number or Physical Barcode.' }, 409);
+                }
+                return sendJson(res, { error: msg || 'Failed to log IAR document.' }, 400);
+            }
+        }
+
+        const iarIdMatch = pathname.match(/^\/api\/v1\/iar-documents\/(\d+)$/);
+        if (iarIdMatch && (method === 'PATCH' || method === 'PUT')) {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin, Coordinator, or Warehouse Supervisor permission required to transfer IAR custody.' }, 403);
+            }
+            const iarId = Number(iarIdMatch[1]);
+            const existing = await db.get(
+                `SELECT i.*, COALESCE(i.project_id, s.project_id, 1) as resolved_project_id
+                 FROM iar_documents i
+                 LEFT JOIN deliveries d ON d.id = i.delivery_id
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 WHERE i.id = ?`,
+                [iarId]
+            );
+            if (!existing || Number(existing.resolved_project_id) !== activeProjectId) {
+                return sendJson(res, { error: 'IAR document not found in active contract workspace.' }, 404);
+            }
+
+            const body = await readJsonBody(req);
+            const nextStatus = VALID_IAR_STAGES.includes(body.status) ? body.status : existing.status;
+            const nextHolder = String(body.current_holder_name ?? '').trim() || existing.current_holder_name || authUser.name;
+            const nextLocation = String(body.current_location ?? '').trim() || existing.current_location;
+            const nextCondition = String(body.inspection_status ?? '').trim() || existing.inspection_status || 'Complete Wet-Ink';
+            const nextInspector1 = body.inspector_1_name !== undefined ? String(body.inspector_1_name || '').trim() : existing.inspector_1_name;
+            const nextInspector2 = body.inspector_2_name !== undefined ? String(body.inspector_2_name || '').trim() : existing.inspector_2_name;
+            const nextCustodian = body.custodian_name !== undefined ? String(body.custodian_name || '').trim() : existing.custodian_name;
+
+            const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+            const handoffNote = String(body.remarks || '').trim();
+            const trailEntry = `[${nowStr}] ${existing.status} → ${nextStatus} | Holder: ${nextHolder} | Loc: ${nextLocation} | By: ${authUser.name}${handoffNote ? ' — ' + handoffNote : ''}`;
+            const combinedRemarks = existing.remarks ? `${trailEntry}\n${existing.remarks}` : trailEntry;
+
+            await db.run(
+                `UPDATE iar_documents
+                 SET project_id = ?, status = ?, inspection_status = ?, current_holder_name = ?, current_location = ?,
+                     inspector_1_name = ?, inspector_2_name = ?, custodian_name = ?, remarks = ?
+                 WHERE id = ?`,
+                [
+                    activeProjectId, nextStatus, nextCondition, nextHolder, nextLocation,
+                    nextInspector1, nextInspector2, nextCustodian, combinedRemarks, iarId
+                ]
+            );
+
+            const updated = await db.get(
+                `SELECT i.*, s.school_id as school_code, s.school_name, s.region, s.division, s.municipality
+                 FROM iar_documents i
+                 LEFT JOIN deliveries d ON d.id = i.delivery_id
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 WHERE i.id = ?`,
+                [iarId]
+            );
+            return sendJson(res, { ok: true, document: updated });
+        }
+
+        if (iarIdMatch && method === 'DELETE') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to remove IAR records.' }, 403);
+            }
+            const iarId = Number(iarIdMatch[1]);
+            const existing = await db.get('SELECT id, project_id FROM iar_documents WHERE id = ? AND project_id = ?', [iarId, activeProjectId]);
+            if (!existing) return sendJson(res, { error: 'IAR document not found in active project.' }, 404);
+            await db.run('DELETE FROM iar_documents WHERE id = ? AND project_id = ?', [iarId, activeProjectId]);
+            return sendJson(res, { ok: true, deleted_id: iarId });
         }
 
         // 10. Excel (.xlsx) Import & Export (Scoped to Active Project + Staff RBAC)

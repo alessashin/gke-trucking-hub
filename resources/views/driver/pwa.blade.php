@@ -596,6 +596,10 @@
                 </div>
 
                 <div x-show="currentSection === 'B'" class="space-y-2 text-xs">
+                    <div class="p-2.5 rounded-lg border text-[11px] leading-snug"
+                         :class="isDark ? 'bg-blue-950/60 border-blue-800 text-blue-200' : 'bg-blue-50 border-blue-200 text-blue-900'">
+                        <span class="font-black">RA 10173 Data Privacy Notice:</span> Inform the school signatory that their official ID photo is captured solely for DepEd Order No. 41, s. 2021 delivery verification and billing audit.
+                    </div>
                     <p class="text-[11px]" :class="isDark ? 'text-slate-400' : 'text-slate-600'">
                         Capture actual physical Signatory/Inspector Valid IDs (e.g., PRC Teacher ID, DepEd ID, UMID, PhilSys, or Driver's License) for Page 2 of the DepEd Collage.
                     </p>
@@ -717,9 +721,12 @@
             <!-- 6. COMPLETE STOP & SYNC PHOTOS -->
             <button x-show="stops.length > 0 && (remainingStopsCount > 0 || viewingCompletedStop)"
                     @click="completeDelivery()" :disabled="syncing"
-                    class="w-full py-3.5 bg-gradient-to-r from-royal-700 to-indigo-600 hover:from-royal-600 hover:to-indigo-500 text-white font-black text-sm rounded-xl shadow-lg flex items-center justify-center gap-2 transition">
+                    class="w-full py-3.5 text-white font-black text-sm rounded-xl shadow-lg flex items-center justify-center gap-2 transition"
+                    :class="activeDraftPhotoCount >= 7
+                        ? 'bg-gradient-to-r from-emerald-600 to-royal-700 hover:from-emerald-500 hover:to-royal-600'
+                        : 'bg-gradient-to-r from-royal-700 to-indigo-600 hover:from-royal-600 hover:to-indigo-500'">
                 <i data-lucide="check-circle" class="w-5 h-5"></i>
-                <span x-text="syncing ? 'Syncing POD Photos to GKE Server...' : ('Complete Stop ' + (activeStopIndex + 1) + ' & Sync POD Photos')"></span>
+                <span x-text="syncing ? 'Syncing POD Photos to GKE Server...' : ('Complete Stop ' + (activeStopIndex + 1) + ' & Sync (' + activeDraftPhotoCount + '/7 Photos)')"></span>
             </button>
 
             <!-- 7. COMPLETED TODAY / DELIVERED STOPS (✓) LIST -->
@@ -2946,6 +2953,22 @@
                 },
 
                 async completeDelivery() {
+                    // Enforce mandatory 7-photo DepEd POD verification checklist (4 Delivery + 3 Signatory IDs)
+                    const missingDelivery = this.deliverySlots.filter(s => !s.photoData);
+                    const missingIds = this.idSlots.filter(s => !s.photoData);
+                    if (missingDelivery.length > 0 || missingIds.length > 0) {
+                        const missingCodes = [...missingDelivery, ...missingIds].map(s => s.code);
+                        const firstMissing = missingDelivery[0] || missingIds[0];
+                        this.currentSection = missingDelivery.length > 0 ? 'A' : 'B';
+                        if (firstMissing) this.selectSlot(firstMissing);
+                        this.showBanner(
+                            `Mandatory 7-Photo DepEd Checklist incomplete — missing ${missingCodes.length} photo(s): ${missingCodes.join(', ')}. Capture all 4 delivery + 3 signatory ID photos first.`,
+                            'error',
+                            6000
+                        );
+                        return;
+                    }
+
                     const activeStopObj = this.stops[this.activeStopIndex] || this.activeSchool;
                     const draftKey = this.makeDraftKey(activeStopObj);
                     const completedSchoolName = this.activeSchool.name || activeStopObj?.school_name || 'Assigned School';
