@@ -60,12 +60,6 @@
         </a>
     </div>
 
-    <!-- Toast Banner -->
-    <div x-show="toast" x-cloak class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold flex items-center justify-between">
-        <span x-text="toast"></span>
-        <button @click="toast = ''">&times;</button>
-    </div>
-
     <!-- Main 2-Column Workspace -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
@@ -73,7 +67,10 @@
         <div class="lg:col-span-5 space-y-4">
             <div class="bg-white rounded-xl shadow-xs border border-slate-200/80 p-5 space-y-4">
                 <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <h3 class="text-sm font-bold text-slate-800">Route Configuration</h3>
+                    <div>
+                        <h3 class="text-sm font-bold text-slate-800">Route Configuration</h3>
+                        <p class="text-[11px] text-slate-500" x-show="selectedDriverName" x-text="'Showing assigned stops for ' + selectedDriverName"></p>
+                    </div>
                     <span class="text-xs font-bold text-royal-600" x-text="stops.length + ' Schools Assigned'"></span>
                 </div>
 
@@ -102,23 +99,38 @@
                     </div>
                 </div>
 
-                <!-- Quick Search 9,732 Schools to Add Stop or Edit Pin -->
+                <!-- Quick Search Available Schools to Add Stop or Edit Pin -->
                 <div class="space-y-1.5 text-xs">
-                    <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px]">Quick Search School (ID or Name)</label>
+                    <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px]">Quick Search Available School (ID or Name)</label>
                     <div class="flex gap-2">
                         <input type="text" x-model="schoolQuery" @input.debounce.300ms="searchSchools()"
                                placeholder="Search school name or 6-digit ID (e.g. Surallah, Bohol)..."
                                class="flex-1 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
                     </div>
-                    <div x-show="searchResults.length > 0" x-cloak class="max-h-40 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 bg-white shadow-md">
+                    <div x-show="searchResults.length > 0" x-cloak class="max-h-48 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 bg-white shadow-md">
                         <template x-for="res in searchResults" :key="res.id">
                             <div class="p-2 flex items-center justify-between gap-2 hover:bg-blue-50">
                                 <div class="min-w-0">
-                                    <div class="font-bold text-slate-900 truncate" x-text="res.school_name"></div>
+                                    <div class="flex items-center gap-1.5">
+                                        <span class="font-bold text-slate-900 truncate" x-text="res.school_name"></span>
+                                        <span x-show="!res.assigned_driver_id"
+                                              class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold flex-shrink-0">Available</span>
+                                        <span x-show="res.assigned_driver_id && String(res.assigned_driver_id) === String(selectedDriverId)"
+                                              class="px-1.5 py-0.5 rounded bg-royal-50 text-royal-700 border border-royal-200 text-[9px] font-bold flex-shrink-0">On this route</span>
+                                        <span x-show="res.assigned_driver_id && String(res.assigned_driver_id) !== String(selectedDriverId)"
+                                              class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-bold flex-shrink-0"
+                                              x-text="'Assigned: ' + (res.assigned_driver_name || 'Other Driver')"></span>
+                                    </div>
                                     <div class="text-[10px] text-slate-500" x-text="res.school_id + ' • ' + res.municipality + ', ' + res.division + ' (' + res.region + ')'"></div>
                                 </div>
                                 <div class="flex gap-1 flex-shrink-0">
-                                    <button @click="addStop(res)" class="px-2 py-1 bg-royal-600 text-white rounded text-[10px] font-bold hover:bg-royal-700">+ Stop</button>
+                                    <button x-show="!res.assigned_driver_id"
+                                            @click="addStop(res, false)"
+                                            class="px-2 py-1 bg-royal-600 text-white rounded text-[10px] font-bold hover:bg-royal-700">+ Stop</button>
+                                    <button x-show="res.assigned_driver_id && String(res.assigned_driver_id) !== String(selectedDriverId)"
+                                            @click="reassignAndAddStop(res)"
+                                            class="px-2 py-1 bg-amber-600 text-white rounded text-[10px] font-bold hover:bg-amber-700"
+                                            title="Transfer this school from its current driver">Reassign</button>
                                     <button @click="startPinEdit(res)" class="px-2 py-1 bg-amber-100 text-amber-900 rounded text-[10px] font-bold hover:bg-amber-200">Pin</button>
                                 </div>
                             </div>
@@ -128,7 +140,19 @@
 
                 <!-- Stop List Items with Color-Coded Status Badges + Reordering + Adjust Pin -->
                 <div class="space-y-2.5 pt-1 max-h-[320px] overflow-y-auto pr-1">
-                    <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px]">Today's Itinerary Stop Sequence</label>
+                    <div class="flex items-center justify-between">
+                        <label class="block font-bold text-slate-500 uppercase tracking-wider text-[10px]">Assigned Schools / Route Stops</label>
+                        <span x-show="loadingRoute" x-cloak class="text-[10px] font-bold text-royal-600">Loading driver stops...</span>
+                    </div>
+
+                    <div x-show="!loadingRoute && stops.length === 0" x-cloak
+                         class="p-5 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2">
+                        <p class="text-xs font-bold text-slate-700"
+                           x-text="'No schools currently assigned to ' + (selectedDriverName || 'this driver') + '.'"></p>
+                        <p class="text-[11px] text-slate-500">
+                            Click <strong>+ Assign Schools to Driver</strong> or use Quick Search above to add unassigned schools to this driver's route.
+                        </p>
+                    </div>
 
                     <template x-for="(stop, index) in stops" :key="String(stop.school_db_id || stop.id || stop.school_id)">
                         <div class="p-3 rounded-xl border transition flex items-center justify-between gap-2"
@@ -302,47 +326,74 @@
         <div class="w-full max-w-3xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[88vh] flex flex-col">
             <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between">
                 <div>
-                    <h3 class="text-sm font-bold">+ Assign Multiple DepEd Schools to Driver Route</h3>
-                    <p class="text-[11px] text-blue-200">Search by School ID or Name, filter by Region &amp; Division, and check multiple schools.</p>
+                    <h3 class="text-sm font-bold" x-text="'+ Assign Available Schools to ' + (selectedDriverName || 'Driver Route')">+ Assign Available Schools to Driver Route</h3>
+                    <p class="text-[11px] text-blue-200">Showing currently unassigned schools for this contract to prevent accidental double-assignment.</p>
                 </div>
                 <button @click="assignModalOpen = false" class="text-blue-200 hover:text-white text-lg">&times;</button>
             </div>
 
-            <div class="p-4 bg-slate-50 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs">
-                <div class="sm:col-span-5">
-                    <input type="text" x-model="modalSearch" @input.debounce.250ms="searchModalSchools()"
-                           placeholder="Search School ID or Name..."
-                           class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg">
+            <div class="p-4 bg-slate-50 border-b border-slate-200 space-y-2.5 text-xs">
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <div class="sm:col-span-5">
+                        <input type="text" x-model="modalSearch" @input.debounce.250ms="searchModalSchools()"
+                               placeholder="Search School ID or Name..."
+                               class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg">
+                    </div>
+                    <div class="sm:col-span-3">
+                        <select x-model="modalRegion" :disabled="isRegionLocked" @change="modalDivision = ''; loadModalDivisions(); searchModalSchools()"
+                                class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-semibold">
+                            <option value="All Regions">All Regions</option>
+                            <template x-for="reg in regions" :key="reg">
+                                <option :value="reg" x-text="reg"></option>
+                            </template>
+                        </select>
+                    </div>
+                    <div class="sm:col-span-4">
+                        <select x-model="modalDivision" @change="searchModalSchools()"
+                                class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-semibold">
+                            <option value="">All Divisions</option>
+                            <template x-for="dv in modalDivisions" :key="dv">
+                                <option :value="dv" x-text="dv"></option>
+                            </template>
+                        </select>
+                    </div>
                 </div>
-                <div class="sm:col-span-3">
-                    <select x-model="modalRegion" :disabled="isRegionLocked" @change="modalDivision = ''; loadModalDivisions(); searchModalSchools()"
-                            class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-semibold">
-                        <option value="All Regions">All Regions</option>
-                        <template x-for="reg in regions" :key="reg">
-                            <option :value="reg" x-text="reg"></option>
-                        </template>
-                    </select>
-                </div>
-                <div class="sm:col-span-4">
-                    <select x-model="modalDivision" @change="searchModalSchools()"
-                            class="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg font-semibold">
-                        <option value="">All Divisions</option>
-                        <template x-for="dv in modalDivisions" :key="dv">
-                            <option :value="dv" x-text="dv"></option>
-                        </template>
-                    </select>
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span class="px-2 py-0.5 rounded-full font-bold border"
+                          :class="modalShowAssignedToOthers ? 'bg-amber-50 text-amber-900 border-amber-300' : 'bg-emerald-50 text-emerald-800 border-emerald-200'"
+                          x-text="modalShowAssignedToOthers ? 'Showing All Schools (Reassignment Mode)' : 'Available / Unassigned Schools Only'"></span>
+                    <label class="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-600">
+                        <input type="checkbox" x-model="modalShowAssignedToOthers" @change="modalSelectedIds = []; searchModalSchools()"
+                               class="w-3.5 h-3.5 rounded text-amber-600 border-slate-300">
+                        <span>Show schools assigned to other drivers (for explicit reassignment)</span>
+                    </label>
                 </div>
             </div>
 
             <div class="flex-1 overflow-y-auto divide-y divide-slate-100">
+                <div x-show="modalSchools.length === 0" class="p-8 text-center text-xs text-slate-500">
+                    No available unassigned schools match your filter.
+                </div>
                 <template x-for="sc in modalSchools" :key="sc.id">
-                    <label class="p-3 flex items-center justify-between gap-3 hover:bg-blue-50/50 cursor-pointer text-xs">
+                    <label class="p-3 flex items-center justify-between gap-3 text-xs transition"
+                           :class="(sc.assigned_driver_id && String(sc.assigned_driver_id) === String(selectedDriverId))
+                               ? 'bg-slate-50 opacity-60 cursor-not-allowed'
+                               : 'hover:bg-blue-50/50 cursor-pointer'">
                         <div class="flex items-center gap-3 min-w-0">
-                            <input type="checkbox" :value="sc.id" x-model="modalSelectedIds" class="w-4 h-4 rounded text-royal-600">
+                            <input type="checkbox" :value="sc.id" x-model="modalSelectedIds"
+                                   :disabled="Boolean(sc.assigned_driver_id && String(sc.assigned_driver_id) === String(selectedDriverId))"
+                                   class="w-4 h-4 rounded text-royal-600 disabled:opacity-40">
                             <div class="min-w-0">
-                                <div class="font-bold text-slate-900 truncate">
-                                    <span class="font-mono text-royal-700 mr-1" x-text="sc.school_id"></span>
-                                    <span x-text="sc.school_name"></span>
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span class="font-mono font-bold text-royal-700" x-text="sc.school_id"></span>
+                                    <span class="font-bold text-slate-900 truncate" x-text="sc.school_name"></span>
+                                    <span x-show="sc.assigned_driver_id && String(sc.assigned_driver_id) === String(selectedDriverId)"
+                                          class="px-1.5 py-0.5 rounded bg-royal-50 text-royal-700 border border-royal-200 text-[9px] font-bold">
+                                        Already assigned here
+                                    </span>
+                                    <span x-show="sc.assigned_driver_id && String(sc.assigned_driver_id) !== String(selectedDriverId)"
+                                          class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-bold"
+                                          x-text="'Assigned to ' + (sc.assigned_driver_name || 'Another Driver')"></span>
                                 </div>
                                 <div class="text-[11px] text-slate-500" x-text="sc.municipality + ', ' + sc.division + ' (' + sc.region + ')'"></div>
                             </div>
@@ -392,7 +443,9 @@ function routePlannerApp() {
         draftPinLng: null,
         savingPin: false,
         dispatching: false,
-        toast: '',
+        loadingRoute: false,
+        routeLoadSeq: 0,
+        renderSeq: 0,
         weatherByCoord: {},
         pinWeather: null,
 
@@ -404,6 +457,12 @@ function routePlannerApp() {
         modalDivisions: [],
         modalSchools: [],
         modalSelectedIds: [],
+        modalShowAssignedToOthers: false,
+
+        get selectedDriverName() {
+            const d = this.drivers.find(x => String(x.id) === String(this.selectedDriverId));
+            return d ? d.name : '';
+        },
 
         map: null,
         markersLayer: null,
@@ -536,28 +595,47 @@ function routePlannerApp() {
         },
 
         async loadDriverRoute() {
-            if (this.selectedDriverId) {
-                const res = await fetch(`/api/v1/drivers/${this.selectedDriverId}/shipments`);
+            const seq = ++this.routeLoadSeq;
+            this.renderSeq++;
+            this.loadingRoute = true;
+
+            // Immediately clear previous driver's stops, markers, and polyline
+            this.stops = [];
+            this.searchResults = [];
+            this.cancelPinEdit();
+            if (this.markersLayer) this.markersLayer.clearLayers();
+            if (this.routeLayer) this.routeLayer.clearLayers();
+            this.routeDistanceKm = '0.0';
+            this.routeDurationLabel = this.selectedDriverId ? 'Loading...' : 'No driver selected';
+
+            if (!this.selectedDriverId) {
+                this.loadingRoute = false;
+                return;
+            }
+
+            try {
+                const res = await fetch(`/api/v1/drivers/${encodeURIComponent(this.selectedDriverId)}/shipments`);
+                if (seq !== this.routeLoadSeq) return;
                 if (res.ok) {
                     const data = await res.json();
-                    if (data.stops && data.stops.length > 0) {
-                        this.stops = data.stops.map(s => ({ ...s, id: s.school_db_id || s.id }));
-                        if (!this.isRegionLocked && data.driver?.assigned_region && data.driver.assigned_region !== 'All Regions' && this.regions.includes(data.driver.assigned_region)) {
-                            this.selectedRegion = data.driver.assigned_region;
-                            this.modalRegion = data.driver.assigned_region;
-                        }
-                        await this.renderRouteMap();
-                        this.fetchWeatherForStops();
-                        return;
+                    if (seq !== this.routeLoadSeq) return;
+                    this.stops = (data.stops || []).map(s => ({ ...s, id: s.school_db_id || s.id }));
+                    if (!this.isRegionLocked && data.driver?.assigned_region && data.driver.assigned_region !== 'All Regions' && this.regions.includes(data.driver.assigned_region)) {
+                        this.selectedRegion = data.driver.assigned_region;
+                        this.modalRegion = data.driver.assigned_region;
                     }
+                    await this.renderRouteMap();
+                    if (this.stops.length > 0) {
+                        this.fetchWeatherForStops();
+                    }
+                } else {
+                    this.stops = [];
+                    await this.renderRouteMap();
                 }
-            }
-            const res = await fetch('/api/v1/routes/active');
-            if (res.ok) {
-                const data = await res.json();
-                this.stops = data.stops || [];
-                await this.renderRouteMap();
-                this.fetchWeatherForStops();
+            } finally {
+                if (seq === this.routeLoadSeq) {
+                    this.loadingRoute = false;
+                }
             }
         },
 
@@ -583,20 +661,52 @@ function routePlannerApp() {
             if (res.ok) this.searchResults = (await res.json()).schools || [];
         },
 
-        addStop(school) {
-            if (!this.stops.some(s => String(s.school_id) === String(school.school_id))) {
-                this.stops = [...this.stops, { ...school, school_db_id: school.id, stop_status: school.delivery_status || 'Pending' }];
-                this.renderRouteMap();
-                this.fetchWeatherForCoord(school.latitude, school.longitude);
+        async addStop(school, forceReassign = false) {
+            if (!this.selectedDriverId) {
+                window.gkeNotify?.('Select a field driver first.', 'warning');
+                return;
+            }
+            if (this.stops.some(s => String(s.school_id) === String(school.school_id))) {
+                this.schoolQuery = '';
+                this.searchResults = [];
+                return;
+            }
+            const res = await fetch(`/api/v1/drivers/${encodeURIComponent(this.selectedDriverId)}/assign-schools`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ school_ids: [Number(school.id)], force_reassign: forceReassign })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                window.gkeNotify?.(data.error || 'Could not assign school to driver.', 'warning', 'Already Assigned');
+                return;
             }
             this.schoolQuery = '';
             this.searchResults = [];
+            await this.loadDriverRoute();
+            window.gkeNotify?.(`Assigned ${school.school_name} to ${this.selectedDriverName || 'driver'}.`, 'success', 'School Assigned');
         },
 
-        removeStop(idx) {
+        async reassignAndAddStop(school) {
+            const curOwner = school.assigned_driver_name || 'another driver';
+            if (!confirm(`"${school.school_name}" is currently assigned to ${curOwner}. Reassign it to ${this.selectedDriverName || 'this driver'}?`)) {
+                return;
+            }
+            await this.addStop(school, true);
+        },
+
+        async removeStop(idx) {
             if (idx < 0 || idx >= this.stops.length) return;
+            const target = this.stops[idx];
+            const sid = target.school_db_id || target.id;
             this.stops = this.stops.filter((_, i) => i !== idx);
-            this.renderRouteMap();
+            await this.renderRouteMap();
+            if (this.selectedDriverId && sid) {
+                await fetch(`/api/v1/drivers/${encodeURIComponent(this.selectedDriverId)}/stops/${encodeURIComponent(sid)}`, {
+                    method: 'DELETE'
+                });
+                window.gkeNotify?.(`Removed ${target.school_name} from ${this.selectedDriverName || 'driver'} (now available for assignment).`, 'info', 'Stop Removed');
+            }
         },
         moveUp(i) {
             if (i <= 0 || i >= this.stops.length) return;
@@ -619,6 +729,7 @@ function routePlannerApp() {
 
         async openAssignModal() {
             this.modalSelectedIds = [];
+            this.modalShowAssignedToOthers = false;
             this.modalRegion = this.selectedRegion;
             this.assignModalOpen = true;
             await this.loadModalDivisions();
@@ -631,23 +742,47 @@ function routePlannerApp() {
             if (res.ok) this.modalDivisions = [...new Set(((await res.json()).divisions || []).map(d => d.division))].sort();
         },
         async searchModalSchools() {
-            const p = new URLSearchParams({ q: this.modalSearch, region: this.modalRegion, division: this.modalDivision, limit: 40 });
+            const p = new URLSearchParams({
+                q: this.modalSearch,
+                region: this.modalRegion,
+                division: this.modalDivision,
+                limit: 40
+            });
+            if (!this.modalShowAssignedToOthers) {
+                p.set('unassigned_only', '1');
+            }
             const res = await fetch('/api/v1/schools?' + p.toString());
             if (res.ok) this.modalSchools = (await res.json()).schools || [];
         },
         async commitModalAssign() {
-            if (!this.selectedDriverId) return;
-            const res = await fetch(`/api/v1/drivers/${this.selectedDriverId}/assign-schools`, {
+            if (!this.selectedDriverId || this.modalSelectedIds.length === 0) return;
+            const selectedNumeric = this.modalSelectedIds.map(Number);
+            const reassignTargets = this.modalSchools.filter(sc =>
+                selectedNumeric.includes(Number(sc.id))
+                && sc.assigned_driver_id
+                && String(sc.assigned_driver_id) !== String(this.selectedDriverId)
+            );
+            let forceReassign = false;
+            if (reassignTargets.length > 0) {
+                const names = reassignTargets.slice(0, 3).map(s => `${s.school_name} (${s.assigned_driver_name})`).join(', ');
+                if (!confirm(`${reassignTargets.length} selected school(s) are already assigned to another driver (${names}). Reassign them to ${this.selectedDriverName || 'this driver'}?`)) {
+                    return;
+                }
+                forceReassign = true;
+            }
+            const res = await fetch(`/api/v1/drivers/${encodeURIComponent(this.selectedDriverId)}/assign-schools`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ school_ids: this.modalSelectedIds.map(Number) })
+                body: JSON.stringify({ school_ids: selectedNumeric, force_reassign: forceReassign })
             });
-            if (res.ok) {
-                this.assignModalOpen = false;
-                await this.loadDriverRoute();
-                this.toast = `Assigned ${this.modalSelectedIds.length} school(s) to driver route!`;
-                setTimeout(() => this.toast = '', 4000);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                window.gkeNotify?.(data.error || 'Failed to assign selected schools.', 'error', 'Assignment Blocked');
+                return;
             }
+            this.assignModalOpen = false;
+            await this.loadDriverRoute();
+            window.gkeNotify?.(`Assigned ${selectedNumeric.length} school(s) to ${this.selectedDriverName || 'driver route'}.`, 'success', 'Schools Assigned');
         },
 
         togglePinDropMode() {
@@ -708,8 +843,7 @@ function routePlannerApp() {
                         s.pin_verified = 1;
                     }
                 }
-                this.toast = `Saved coordinates (${this.draftPinLat.toFixed(6)}, ${this.draftPinLng.toFixed(6)}) for ${this.editingPinSchool.school_name}!`;
-                setTimeout(() => this.toast = '', 4500);
+                window.gkeNotify?.(`Saved coordinates (${this.draftPinLat.toFixed(6)}, ${this.draftPinLng.toFixed(6)}) for ${this.editingPinSchool.school_name}.`, 'success', 'Pin Saved');
                 this.cancelPinEdit();
                 await this.renderRouteMap();
             } finally {
@@ -718,9 +852,14 @@ function routePlannerApp() {
         },
 
         async renderRouteMap() {
+            const rSeq = ++this.renderSeq;
             this.markersLayer.clearLayers();
             this.routeLayer.clearLayers();
-            if (this.stops.length === 0) return;
+            if (this.stops.length === 0) {
+                this.routeDistanceKm = '0.0';
+                this.routeDurationLabel = '0 Stops';
+                return;
+            }
 
             const latlngs = [];
             this.stops.forEach((stop, index) => {
@@ -759,8 +898,10 @@ function routePlannerApp() {
                     const timer = setTimeout(() => ctrl.abort(), 8000);
                     const resp = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`, { signal: ctrl.signal });
                     clearTimeout(timer);
+                    if (rSeq !== this.renderSeq) return;
                     if (resp.ok) {
                         const data = await resp.json();
+                        if (rSeq !== this.renderSeq) return;
                         if (data.code === 'Ok' && data.routes?.[0]?.geometry) {
                             const route = data.routes[0];
                             L.geoJSON(route.geometry, { style: { color: '#ffffff', weight: 9, opacity: 0.9 } }).addTo(this.routeLayer);
@@ -776,6 +917,7 @@ function routePlannerApp() {
                 } catch (_) {}
             }
 
+            if (rSeq !== this.renderSeq) return;
             if (!osrmOk) {
                 this.routingMode = 'fallback';
                 const fallbackLine = L.polyline(latlngs, { color: '#d97706', weight: 4, opacity: 0.85, dashArray: '8, 8' }).addTo(this.routeLayer);
@@ -805,9 +947,11 @@ function routePlannerApp() {
                         stop_statuses: this.stops.map(s => this.normalizeStatus(s.stop_status || s.delivery_status))
                     })
                 });
+                const data = await res.json().catch(() => ({}));
                 if (res.ok) {
-                    this.toast = `Route Dispatched to ${drv?.name || 'Driver'}! ${this.stops.length} stops (${this.routeDistanceKm} km OSRM) synced to Driver PWA.`;
-                    setTimeout(() => this.toast = '', 4500);
+                    window.gkeNotify?.(`Route dispatched to ${drv?.name || 'Driver'} with ${this.stops.length} assigned stop(s) (${this.routeDistanceKm} km).`, 'success', 'Route Dispatched');
+                } else {
+                    window.gkeNotify?.(data.error || 'Could not dispatch route.', 'error', 'Dispatch Blocked');
                 }
             } finally {
                 this.dispatching = false;

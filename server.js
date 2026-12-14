@@ -1879,6 +1879,39 @@ async function handleRequest(req, res) {
             return requestedRegion || 'All Regions';
         };
 
+        // Helper: map every school_id in the active project to its currently assigned driver (based on each driver's latest active route)
+        const getActiveSchoolAssignmentsMap = async (projectId = activeProjectId) => {
+            const rows = await db.query(
+                `SELECT rs.school_id, rs.status as stop_status, r.id as route_id, r.driver_id,
+                        u.name as driver_name, u.truck_plate
+                 FROM route_stops rs
+                 JOIN routes r ON r.id = rs.route_id
+                 JOIN schools s ON s.id = rs.school_id
+                 JOIN users u ON u.id = r.driver_id AND u.role = 'Field Driver' AND COALESCE(u.status, 'Active') != 'Inactive'
+                 WHERE s.project_id = ?
+                   AND r.id = COALESCE(
+                       (SELECT MAX(r2.id) FROM routes r2 WHERE r2.driver_id = u.id AND r2.project_id = ?),
+                       (SELECT MAX(r3.id) FROM routes r3 WHERE r3.driver_id = u.id)
+                   )
+                 ORDER BY r.id DESC`,
+                [Number(projectId), Number(projectId)]
+            );
+            const assignedMap = new Map();
+            for (const row of rows) {
+                const sid = Number(row.school_id);
+                if (!assignedMap.has(sid)) {
+                    assignedMap.set(sid, {
+                        driver_id: Number(row.driver_id),
+                        driver_name: row.driver_name || 'Assigned Driver',
+                        truck_plate: row.truck_plate || '',
+                        route_id: Number(row.route_id),
+                        stop_status: row.stop_status || 'Pending'
+                    });
+                }
+            }
+            return assignedMap;
+        };
+
         // 0A. Multi-Project Workspace Management APIs
         if (pathname === '/api/v1/projects' && method === 'GET') {
             return sendJson(res, {
@@ -2341,13 +2374,23 @@ async function handleRequest(req, res) {
             const status = (url.searchParams.get('status') || '').trim();
             const authFilter = (url.searchParams.get('auth_filter') || '').trim();
             const hasPhotos = url.searchParams.get('has_photos') === '1';
+            const unassignedOnly = url.searchParams.get('unassigned_only') === '1';
             const sortMode = (url.searchParams.get('sort') || '').trim();
             const page = Math.max(1, Number(url.searchParams.get('page') || 1));
             const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 30)));
             const offset = (page - 1) * limit;
 
+            const activeAssignmentsMap = await getActiveSchoolAssignmentsMap(activeProjectId);
+
             const conditions = ['project_id = ?'];
             const params = [activeProjectId];
+
+            if (unassignedOnly && activeAssignmentsMap.size > 0) {
+                const assignedIds = [...activeAssignmentsMap.keys()];
+                const ph = assignedIds.map(() => '?').join(',');
+                conditions.push(`id NOT IN (${ph})`);
+                params.push(...assignedIds);
+            }
 
             const effectiveReg = authUser.role === 'Region Coordinator' && authUser.assigned_region && authUser.assigned_region !== 'All Regions'
                 ? authUser.assigned_region
@@ -2450,6 +2493,7 @@ async function handleRequest(req, res) {
             const schools = rawSchools.map(s => {
                 const pm = photoMap.get(Number(s.id));
                 const dm = schoolDelayMap.get(Number(s.id));
+                const asg = activeAssignmentsMap.get(Number(s.id)) || null;
                 const enriched = enrichSchoolDynamicLots(s);
                 return {
                     ...enriched,
@@ -2457,6 +2501,9 @@ async function handleRequest(req, res) {
                     project_name: activeProject.name,
                     remarks: s.remarks || '',
                     authorization: s.authorization || '',
+                    assigned_driver_id: asg ? asg.driver_id : null,
+                    assigned_driver_name: asg ? asg.driver_name : '',
+                    assigned_route_id: asg ? asg.route_id : null,
                     latest_delivery_id: pm ? Number(pm.latest_delivery_id || 0) : null,
                     delivery_photos_count: pm ? Number(pm.del_cnt || 0) : 0,
                     id_photos_count: pm ? Number(pm.id_cnt || 0) : 0,
@@ -3314,11 +3361,46 @@ async function handleRequest(req, res) {
 
         if (pathname === '/api/v1/routes/dispatch' && method === 'POST') {
             const body = await readJsonBody(req);
-            const stopIds = Array.isArray(body.stop_school_ids) ? body.stop_school_ids : [];
+            const stopIds = Array.isArray(body.stop_school_ids) ? body.stop_school_ids.map(Number).filter(Boolean) : [];
             const stopStatuses = Array.isArray(body.stop_statuses) ? body.stop_statuses : [];
             if (stopIds.length === 0) return sendJson(res, { error: 'At least one stop is required.' }, 400);
 
             const targetDriverId = Number(body.driver_id) || authUser.id;
+            const forceReassign = Boolean(body.force_reassign);
+            const assignedMap = await getActiveSchoolAssignmentsMap(activeProjectId);
+            const conflicts = [];
+            for (const sid of stopIds) {
+                const cur = assignedMap.get(sid);
+                if (cur && Number(cur.driver_id) !== targetDriverId) {
+                    const sc = await db.get('SELECT school_id, school_name FROM schools WHERE id = ?', [sid]);
+                    conflicts.push({
+                        school_db_id: sid,
+                        school_id: sc?.school_id || String(sid),
+                        school_name: sc?.school_name || `School #${sid}`,
+                        assigned_driver_id: cur.driver_id,
+                        assigned_driver_name: cur.driver_name,
+                        route_id: cur.route_id
+                    });
+                }
+            }
+            if (conflicts.length > 0 && !forceReassign) {
+                const summary = conflicts.slice(0, 3).map(c => `${c.school_name} (${c.assigned_driver_name})`).join(', ');
+                return sendJson(res, {
+                    error: `Cannot assign schools already assigned to another driver: ${summary}. Reassign explicitly to move them.`,
+                    conflicts
+                }, 409);
+            }
+            if (conflicts.length > 0 && forceReassign) {
+                const touchedDrivers = new Set();
+                for (const c of conflicts) {
+                    await db.run('DELETE FROM route_stops WHERE route_id = ? AND school_id = ?', [c.route_id, c.school_db_id]);
+                    touchedDrivers.add(Number(c.assigned_driver_id));
+                }
+                for (const prevDrvId of touchedDrivers) {
+                    await syncDriverActiveShipmentFromRoute(prevDrvId, activeProjectId);
+                }
+            }
+
             const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
             const r = await db.run(
                 `INSERT INTO routes (project_id, name, region, driver_id, truck_plate, status, total_distance_km, estimated_hours, created_at)
@@ -3659,9 +3741,10 @@ async function handleRequest(req, res) {
             }
         }
 
-        // Helper: get or create driver's active route (preserving mixed-contract or project-specific routes)
+        // Helper: get or create driver's active route (aligned with active project lookup)
         const getOrCreateDriverRoute = async (driver) => {
-            let route = await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [driver.id]);
+            let route = await db.get('SELECT * FROM routes WHERE driver_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [driver.id, activeProjectId])
+                || await db.get('SELECT * FROM routes WHERE driver_id = ? ORDER BY id DESC LIMIT 1', [driver.id]);
             if (!route) {
                 const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
                 const r = await db.run(
@@ -3821,6 +3904,42 @@ async function handleRequest(req, res) {
             const schoolIds = Array.isArray(b.school_ids) ? b.school_ids.map(Number).filter(Boolean) : [];
             if (schoolIds.length === 0) return sendJson(res, { error: 'Select at least one school.' }, 400);
             const targetShipmentId = b.shipment_id ? Number(b.shipment_id) : null;
+            const forceReassign = Boolean(b.force_reassign);
+
+            // Prevent accidental double-assignment across drivers unless explicitly reassigned
+            const assignedMap = await getActiveSchoolAssignmentsMap(activeProjectId);
+            const conflicts = [];
+            for (const sid of schoolIds) {
+                const cur = assignedMap.get(sid);
+                if (cur && Number(cur.driver_id) !== drvId) {
+                    const sc = await db.get('SELECT school_id, school_name FROM schools WHERE id = ?', [sid]);
+                    conflicts.push({
+                        school_db_id: sid,
+                        school_id: sc?.school_id || String(sid),
+                        school_name: sc?.school_name || `School #${sid}`,
+                        assigned_driver_id: cur.driver_id,
+                        assigned_driver_name: cur.driver_name,
+                        route_id: cur.route_id
+                    });
+                }
+            }
+            if (conflicts.length > 0 && !forceReassign) {
+                const summary = conflicts.slice(0, 3).map(c => `${c.school_name} (${c.assigned_driver_name})`).join(', ');
+                return sendJson(res, {
+                    error: `Already assigned to another driver: ${summary}. Enable reassignment to transfer.`,
+                    conflicts
+                }, 409);
+            }
+            if (conflicts.length > 0 && forceReassign) {
+                const touchedDrivers = new Set();
+                for (const c of conflicts) {
+                    await db.run('DELETE FROM route_stops WHERE route_id = ? AND school_id = ?', [c.route_id, c.school_db_id]);
+                    touchedDrivers.add(Number(c.assigned_driver_id));
+                }
+                for (const prevDrvId of touchedDrivers) {
+                    await syncDriverActiveShipmentFromRoute(prevDrvId, activeProjectId);
+                }
+            }
 
             const route = await getOrCreateDriverRoute(drv);
             const existingStops = await db.query('SELECT school_id, stop_order FROM route_stops WHERE route_id = ?', [route.id]);
