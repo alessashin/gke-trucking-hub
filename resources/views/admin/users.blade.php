@@ -622,7 +622,7 @@ function adminUsersDbApp() {
                 body: JSON.stringify(payload)
             });
             const data = await res.json();
-            if (!res.ok) return alert(data.error || 'Failed to save user');
+            if (!res.ok) { window.gkeNotify?.(data.error || 'Failed to save user', 'error'); return; }
             this.userModalOpen = false;
             this.regionDropdownOpen = false;
             await this.loadUsers();
@@ -642,7 +642,7 @@ function adminUsersDbApp() {
                 body: JSON.stringify({ password: this.newPassword })
             });
             const data = await res.json();
-            if (!res.ok) return alert(data.error || 'Failed to reset password');
+            if (!res.ok) { window.gkeNotify?.(data.error || 'Failed to reset password', 'error'); return; }
             this.pwModalOpen = false;
             this.notify(`Password updated for ${this.pwTarget.email}.`);
         },
@@ -650,7 +650,7 @@ function adminUsersDbApp() {
             if (!confirm(`Delete user ${u.email}?`)) return;
             const res = await fetch(`/api/v1/admin/users/${u.id}`, { method: 'DELETE' });
             const data = await res.json();
-            if (!res.ok) return alert(data.error || 'Failed to delete user');
+            if (!res.ok) { window.gkeNotify?.(data.error || 'Failed to delete user', 'error'); return; }
             await this.loadUsers();
             await this.loadDbMeta();
             this.notify(`User ${u.email} removed.`);
@@ -674,7 +674,7 @@ function adminUsersDbApp() {
                 body: JSON.stringify(this.editingRowData)
             });
             const data = await res.json();
-            if (!res.ok) return alert(data.error || 'Database update failed');
+            if (!res.ok) { window.gkeNotify?.(data.error || 'Database update failed', 'error'); return; }
             this.rowModalOpen = false;
             await this.loadTable(this.selectedTable);
             await this.loadDbMeta();
@@ -684,7 +684,7 @@ function adminUsersDbApp() {
             if (!confirm(`Delete row #${row.id} from ${this.selectedTable}?`)) return;
             const res = await fetch(`/api/v1/admin/db/table/${encodeURIComponent(this.selectedTable)}/${row.id}`, { method: 'DELETE' });
             const data = await res.json();
-            if (!res.ok) return alert(data.error || 'Delete failed');
+            if (!res.ok) { window.gkeNotify?.(data.error || 'Delete failed', 'error'); return; }
             await this.loadTable(this.selectedTable);
             await this.loadDbMeta();
             this.notify(`Deleted row #${row.id} from ${this.selectedTable}.`);

@@ -1163,7 +1163,7 @@ function schoolsDirectory() {
                     body: JSON.stringify({ latitude: this.inspectLat, longitude: this.inspectLng })
                 });
                 const data = await res.json();
-                if (!res.ok) return alert(data.error || 'Failed to save coordinates.');
+                if (!res.ok) { window.gkeNotify?.(data.error || 'Failed to save coordinates.', 'error'); return; }
                 this.inspectSchool.latitude = this.inspectLat;
                 this.inspectSchool.longitude = this.inspectLng;
                 this.inspectSchool.pin_verified = 1;
@@ -1395,7 +1395,7 @@ function schoolsDirectory() {
                     this.toast = `Imported ${data.schoolsUpserted.toLocaleString()} schools & ${data.regionalStatusesParsed.toLocaleString()} regional statuses!`;
                     await this.loadSchools();
                 } else {
-                    alert(data.error || 'Import failed');
+                    window.gkeNotify?.(data.error || 'Import failed', 'error', 'Import Failed');
                 }
             } finally {
                 this.uploading = false;

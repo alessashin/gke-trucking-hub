@@ -44,43 +44,67 @@
 
             <a href="/routes" class="flex items-center gap-2 px-3.5 py-2 bg-royal-500 hover:bg-royal-600 rounded-xl text-xs font-bold transition shadow-md">
                 <i data-lucide="route" class="w-4 h-4"></i>
-                <span>OSRM Route Planner</span>
+                <span>Route Planner</span>
             </a>
         </div>
     </div>
 
-    <!-- Import / Action Feedback Toast -->
-    <div x-show="toast" x-cloak x-transition
-         class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs font-bold flex items-center justify-between shadow-sm">
-        <div class="flex items-center gap-2">
-            <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600"></i>
-            <span x-text="toast"></span>
+    <!-- 2. IMPORTANT / PRIORITY MESSAGES (Always visible at top regardless of region filter) -->
+    <div class="bg-white rounded-2xl border shadow-xs overflow-hidden"
+         :class="(priorityUnreadCount > 0 || activeDelays.length > 0) ? 'border-rose-300' : 'border-slate-200/90'">
+        <div class="px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2"
+             :class="(priorityUnreadCount > 0 || activeDelays.length > 0)
+                 ? 'bg-gradient-to-r from-rose-50 via-amber-50/80 to-white border-rose-200'
+                 : 'bg-slate-50/80 border-slate-100'">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider flex items-center gap-1"
+                      :class="(priorityUnreadCount > 0 || activeDelays.length > 0) ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-800'">
+                    <i data-lucide="alert-triangle" class="w-3 h-3"></i>
+                    <span>Important / Priority Messages</span>
+                </span>
+                <span x-show="priorityUnreadCount > 0" x-cloak
+                      class="px-2 py-0.5 rounded-full bg-rose-100 border border-rose-300 text-rose-800 text-[10px] font-black"
+                      x-text="priorityUnreadCount + ' Unread'"></span>
+                <span class="text-[11px] font-semibold text-slate-500">
+                    All Regions &bull; Delay reports, SOS/roadblocks &amp; flagged deliveries
+                </span>
+            </div>
+            <div class="flex items-center gap-3 text-[11px] font-bold">
+                <a href="/messages" class="text-royal-700 hover:underline">Open Messages &rarr;</a>
+                <a href="/shipments?tab=Delayed" class="text-rose-700 hover:underline">Delayed Shipments &rarr;</a>
+            </div>
         </div>
-        <button @click="toast = ''" class="text-emerald-700 hover:text-emerald-950 font-black">&times;</button>
-    </div>
 
-    <!-- 2. DYNAMIC REGION FILTER TABS (Auto-detected from active project's schools) -->
-    <div class="bg-white rounded-xl border border-slate-200/90 p-2 shadow-xs flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-1.5">
-            <template x-for="reg in regionTabs" :key="reg">
-                <button @click="selectRegion(reg)"
-                        :disabled="isRegionLocked && reg !== lockedRegion"
-                        class="px-3.5 py-2 rounded-lg text-xs font-bold transition flex items-center gap-1.5"
-                        :class="selectedRegion === reg
-                            ? 'bg-royal-700 text-white shadow-sm'
-                            : (isRegionLocked && reg !== lockedRegion
-                                ? 'bg-slate-50 text-slate-300 cursor-not-allowed'
-                                : 'bg-slate-100/80 text-slate-700 hover:bg-royal-50 hover:text-royal-800')">
-                    <span x-text="reg"></span>
-                </button>
+        <div x-show="priorityMessages.length === 0 && activeDelays.length === 0" class="px-5 py-3 text-xs text-slate-500 flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            <span>All clear &mdash; No urgent messages, roadblocks, or active delay alerts right now.</span>
+        </div>
+
+        <div x-show="priorityMessages.length > 0" x-cloak class="divide-y divide-slate-100 max-h-60 overflow-y-auto">
+            <template x-for="pm in priorityMessages.slice(0, 6)" :key="pm.id">
+                <a :href="pm.link || '/messages'"
+                   class="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-rose-50/40 transition block"
+                   :class="pm.is_unread ? 'bg-rose-50/25' : ''">
+                    <div class="min-w-0 space-y-0.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span x-show="pm.is_unread" class="w-2 h-2 rounded-full bg-rose-600 flex-shrink-0" title="Unread priority message"></span>
+                            <span class="px-2 py-0.5 rounded-md border font-black text-[10px]"
+                                  :class="pm.priority_severity === 'critical' ? 'bg-rose-100 border-rose-300 text-rose-900' : 'bg-amber-100 border-amber-300 text-amber-950'"
+                                  x-text="(pm.priority_icon || '⚠️') + ' ' + pm.priority_tag"></span>
+                            <span x-show="pm.region && pm.region !== 'All Regions'"
+                                  class="px-1.5 py-0.5 rounded bg-royal-50 text-royal-800 font-bold text-[10px]"
+                                  x-text="pm.region"></span>
+                            <span class="font-bold text-slate-900" x-text="pm.sender_name || 'Operations'"></span>
+                            <span class="text-[10px] text-slate-400" x-text="'in ' + (pm.channel_name || 'Messages')"></span>
+                        </div>
+                        <p class="text-[11px] text-slate-700 line-clamp-1" :class="pm.is_unread ? 'font-bold' : ''" x-text="pm.message"></p>
+                    </div>
+                    <div class="flex items-center gap-2 text-[10px] text-slate-500 flex-shrink-0">
+                        <span class="font-mono" x-text="(pm.created_at || '').slice(0, 16).replace('T', ' ')"></span>
+                        <span class="px-2 py-1 rounded-lg bg-royal-50 text-royal-700 font-bold">View &rarr;</span>
+                    </div>
+                </a>
             </template>
-        </div>
-
-        <div class="flex items-center gap-2 px-2 text-[11px] font-semibold text-slate-500">
-            <span x-show="isRegionLocked" class="px-2 py-0.5 bg-indigo-100 text-indigo-800 rounded font-bold">
-                Coordinator Scope Locked
-            </span>
-            <span x-text="'Showing: ' + selectedRegion"></span>
         </div>
     </div>
 
@@ -159,52 +183,28 @@
         </div>
     </div>
 
-    <!-- 3B. ACTIVE WEATHER / FIELD DELAY ADVISORIES PANEL -->
-    <div x-show="activeDelays.length > 0" x-cloak
-         class="bg-white rounded-xl border border-rose-200 shadow-xs overflow-hidden">
-        <div class="px-5 py-3 bg-gradient-to-r from-amber-50 via-rose-50 to-white border-b border-rose-200 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-                <span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black uppercase">⚠ Live Advisories</span>
-                <h3 class="text-xs font-black text-rose-950 uppercase tracking-wider">
-                    Reported Weather &amp; Field Delays (<span x-text="activeDelays.length"></span>)
-                </h3>
-            </div>
-            <a href="/shipments?tab=Delayed" class="text-[11px] font-bold text-royal-700 hover:underline">Open Dispatch Monitoring &rarr;</a>
-        </div>
-        <div class="divide-y divide-slate-100 max-h-64 overflow-y-auto">
-            <template x-for="dl in activeDelays" :key="dl.id">
-                <div class="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-rose-50/30 transition">
-                    <div class="min-w-0 space-y-0.5">
-                        <div class="flex flex-wrap items-center gap-1.5">
-                            <span class="px-2 py-0.5 rounded-md bg-rose-100 border border-rose-300 text-rose-900 font-black text-[10px]"
-                                  x-text="(dl.icon || '⚠️') + ' ' + dl.category"></span>
-                            <span x-show="dl.region" class="px-1.5 py-0.5 rounded bg-royal-50 text-royal-800 font-bold text-[10px]" x-text="dl.region"></span>
-                            <span class="font-bold text-slate-900" x-text="dl.school_name ? (dl.school_name + (dl.school_code ? ' (' + dl.school_code + ')' : '')) : (dl.tracking_number || 'Active Field Route')"></span>
-                        </div>
-                        <p x-show="dl.notes" class="text-[11px] text-slate-600" x-text="dl.notes"></p>
-                    </div>
-                    <div class="flex items-center gap-3 text-[11px] text-slate-500 flex-shrink-0">
-                        <span class="font-semibold text-slate-700" x-text="(dl.driver_name || 'Driver') + (dl.truck_plate ? ' • ' + dl.truck_plate : '')"></span>
-                        <span class="font-mono text-[10px]" x-text="(dl.reported_at || '').slice(0, 16).replace('T', ' ')"></span>
-                    </div>
-                </div>
-            </template>
-        </div>
-    </div>
-
     <!-- 4. DYNAMIC REGIONAL COMPLETION CARDS -->
     <div x-show="regionalCards.length > 0">
-        <div class="flex items-center justify-between mb-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h2 class="text-sm font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
                 <i data-lucide="map" class="w-4 h-4 text-royal-600"></i>
-                <span>Regional Completion Cards (<span x-text="regionalCards.length"></span> Detected Regions)</span>
+                <span>Regional Completion Cards (<span x-text="regionalCards.length"></span> Regions)</span>
             </h2>
-            <span class="text-xs text-slate-500 font-medium">Click any region card to drill down into its divisions</span>
+            <div class="flex items-center gap-2">
+                <button type="button"
+                        x-show="selectedRegion !== 'All Regions' && !isRegionLocked" x-cloak
+                        @click="selectRegion('All Regions')"
+                        class="px-2.5 py-1 rounded-lg bg-royal-50 hover:bg-royal-100 text-royal-800 border border-royal-200 text-xs font-bold flex items-center gap-1.5 transition">
+                    <span x-text="'Filtered: ' + selectedRegion"></span>
+                    <span class="text-royal-500 font-black">&times; Show All</span>
+                </button>
+                <span class="text-xs text-slate-500 font-medium">Click a region card to filter its divisions</span>
+            </div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <template x-for="card in regionalCards" :key="card.region">
-                <div @click="if (!isRegionLocked || card.region === lockedRegion) selectRegion(card.region)"
+                <div @click="if (!isRegionLocked || card.region === lockedRegion) selectRegion((selectedRegion === card.region && !isRegionLocked) ? 'All Regions' : card.region)"
                      class="bg-white rounded-xl p-4 border-2 transition cursor-pointer hover:shadow-md"
                      :class="selectedRegion === card.region
                          ? 'border-royal-600 ring-2 ring-royal-100 shadow-sm'
@@ -315,22 +315,31 @@
         </div>
     </div>
 
-    <!-- 6. DIVISION-LEVEL BREAKDOWN TABLE (Matching Summary (Details) Sheet) -->
+    <!-- 6. DIVISION-LEVEL BREAKDOWN TABLE (Paginated + Pending Sort) -->
     <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-        <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
                 <h2 class="text-sm font-black text-slate-900 flex items-center gap-2">
                     <i data-lucide="bar-chart-3" class="w-4 h-4 text-royal-600"></i>
                     <span>Division-Level Fulfillment Breakdown</span>
                 </h2>
                 <p class="text-[11px] text-slate-500 mt-0.5">
-                    Detailed progress across DepEd Divisions (e.g., Davao City, Digos City, North Cotabato, South Cotabato, Bohol, Iloilo)
+                    Detailed progress across DepEd Divisions &bull; Showing <strong x-text="selectedRegion"></strong>
                 </p>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+                <button type="button" @click="togglePendingSort()"
+                        class="px-3 py-1.5 rounded-lg text-xs font-bold border transition flex items-center gap-1.5 shadow-2xs"
+                        :class="pendingSort === 'desc'
+                            ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                            : 'bg-royal-50 text-royal-900 border-royal-300 hover:bg-royal-100'"
+                        title="Toggle sort order by Pending deliveries">
+                    <i data-lucide="arrow-up-down" class="w-3.5 h-3.5"></i>
+                    <span x-text="pendingSort === 'desc' ? 'Pending: Highest → Lowest' : 'Pending: Lowest → Highest'"></span>
+                </button>
                 <div class="relative">
                     <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
-                    <input type="text" x-model="divSearch" placeholder="Filter division (e.g. Bohol, Davao)..."
+                    <input type="text" x-model="divSearch" @input="divPage = 1" placeholder="Filter division (e.g. Bohol, Davao)..."
                            class="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500 w-56">
                 </div>
                 <span class="text-[11px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1.5 rounded-lg"
@@ -338,22 +347,35 @@
             </div>
         </div>
 
-        <div class="overflow-x-auto max-h-[460px] overflow-y-auto">
+        <div class="overflow-x-auto">
             <table class="w-full text-xs text-left">
-                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200 sticky top-0 z-10">
+                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
                     <tr>
                         <th class="py-3 px-4">Division</th>
                         <th class="py-3 px-4">Region</th>
                         <th class="py-3 px-4 text-right">Total Deliveries</th>
                         <th class="py-3 px-4 text-right text-emerald-700">Done</th>
-                        <th class="py-3 px-4 text-right text-amber-700">Pending</th>
+                        <th class="py-3 px-4 text-right">
+                            <button type="button" @click="togglePendingSort()"
+                                    class="inline-flex items-center gap-1 text-amber-700 hover:text-amber-900 font-black uppercase tracking-wider">
+                                <span>Pending</span>
+                                <span x-text="pendingSort === 'desc' ? '↓' : '↑'"></span>
+                            </button>
+                        </th>
                         <th class="py-3 px-4 text-right">Cartons</th>
                         <th class="py-3 px-4 w-44">% Completion</th>
                         <th class="py-3 px-4 text-right">Action</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                    <template x-for="d in filteredDivisions" :key="d.region + '::' + d.division">
+                    <template x-if="paginatedDivisions.length === 0">
+                        <tr>
+                            <td colspan="8" class="py-8 px-4 text-center text-xs text-slate-400">
+                                No divisions match your current filter.
+                            </td>
+                        </tr>
+                    </template>
+                    <template x-for="d in paginatedDivisions" :key="d.region + '::' + d.division">
                         <tr class="hover:bg-blue-50/40 transition">
                             <td class="py-2.5 px-4 font-bold text-slate-900" x-text="d.division"></td>
                             <td class="py-2.5 px-4">
@@ -381,6 +403,30 @@
                     </template>
                 </tbody>
             </table>
+        </div>
+
+        <!-- Pagination Controls + Page Indicator -->
+        <div x-show="filteredDivisions.length > 0"
+             class="px-5 py-3.5 bg-slate-50/80 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div class="text-slate-500 font-medium">
+                Showing
+                <strong class="text-slate-800" x-text="((safeDivPage - 1) * divPerPage) + 1"></strong>&ndash;<strong class="text-slate-800" x-text="Math.min(safeDivPage * divPerPage, filteredDivisions.length)"></strong>
+                of <strong class="text-slate-800" x-text="filteredDivisions.length"></strong> divisions
+            </div>
+            <div class="flex items-center gap-2">
+                <button type="button" @click="prevDivPage()" :disabled="safeDivPage <= 1"
+                        class="px-3 py-1.5 rounded-lg border font-bold transition flex items-center gap-1"
+                        :class="safeDivPage <= 1 ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed' : 'bg-white text-slate-700 border-slate-300 hover:bg-royal-50 hover:text-royal-800 hover:border-royal-300'">
+                    <span>&larr; Previous</span>
+                </button>
+                <span class="px-3 py-1.5 rounded-lg bg-royal-50 border border-royal-200 text-royal-900 font-black text-xs"
+                      x-text="'Page ' + safeDivPage + ' of ' + divTotalPages"></span>
+                <button type="button" @click="nextDivPage()" :disabled="safeDivPage >= divTotalPages"
+                        class="px-3 py-1.5 rounded-lg border font-bold transition flex items-center gap-1"
+                        :class="safeDivPage >= divTotalPages ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed' : 'bg-white text-slate-700 border-slate-300 hover:bg-royal-50 hover:text-royal-800 hover:border-royal-300'">
+                    <span>Next &rarr;</span>
+                </button>
+            </div>
         </div>
     </div>
 
@@ -450,6 +496,8 @@ function dashboardAnalytics() {
         divisions: [],
         dynamicLots: [],
         activeDelays: [],
+        priorityMessages: [],
+        priorityUnreadCount: 0,
         lots: {
             lot2: { cartons: 0, cbm: 0, gross_wt: 0 },
             lot9: { cartons: 0, cbm: 0, gross_wt: 0 },
@@ -457,8 +505,10 @@ function dashboardAnalytics() {
         },
         activeTotals: { total: 0, done: 0, pending: 0, pct: 0, cartons: 0 },
         divSearch: '',
+        divPage: 1,
+        divPerPage: 6,
+        pendingSort: 'desc',
         uploadingExcel: false,
-        toast: '',
         checklistModalOpen: false,
         checklists: [],
         checklistLotFilter: 'All',
@@ -489,10 +539,38 @@ function dashboardAnalytics() {
 
         get filteredDivisions() {
             const q = this.divSearch.toLowerCase().trim();
-            if (!q) return this.divisions;
-            return this.divisions.filter(d =>
-                (d.division || '').toLowerCase().includes(q) || (d.region || '').toLowerCase().includes(q)
-            );
+            const list = !q
+                ? [...this.divisions]
+                : this.divisions.filter(d =>
+                    (d.division || '').toLowerCase().includes(q) || (d.region || '').toLowerCase().includes(q)
+                );
+            const dir = this.pendingSort === 'asc' ? 1 : -1;
+            list.sort((a, b) => {
+                const diff = (Number(a.pending || 0) - Number(b.pending || 0)) * dir;
+                if (diff !== 0) return diff;
+                return String(a.division || '').localeCompare(String(b.division || ''));
+            });
+            return list;
+        },
+        get divTotalPages() {
+            return Math.max(1, Math.ceil(this.filteredDivisions.length / this.divPerPage));
+        },
+        get safeDivPage() {
+            return Math.min(Math.max(1, this.divPage), this.divTotalPages);
+        },
+        get paginatedDivisions() {
+            const start = (this.safeDivPage - 1) * this.divPerPage;
+            return this.filteredDivisions.slice(start, start + this.divPerPage);
+        },
+        togglePendingSort() {
+            this.pendingSort = this.pendingSort === 'desc' ? 'asc' : 'desc';
+            this.divPage = 1;
+        },
+        prevDivPage() {
+            if (this.safeDivPage > 1) this.divPage = this.safeDivPage - 1;
+        },
+        nextDivPage() {
+            if (this.safeDivPage < this.divTotalPages) this.divPage = this.safeDivPage + 1;
         },
         get filteredChecklists() {
             if (this.checklistLotFilter === 'All') return this.checklists;
@@ -510,6 +588,7 @@ function dashboardAnalytics() {
         },
         async selectRegion(reg) {
             this.selectedRegion = reg;
+            this.divPage = 1;
             await this.fetchAnalytics();
         },
         async fetchAnalytics() {
@@ -531,6 +610,8 @@ function dashboardAnalytics() {
             this.divisions = data.divisions || [];
             this.dynamicLots = data.dynamicLots || [];
             this.activeDelays = data.activeDelays || [];
+            this.priorityMessages = data.priorityMessages || [];
+            this.priorityUnreadCount = Number(data.priorityUnreadCount || 0);
             this.lots = data.lots || this.lots;
             this.activeTotals = data.activeTotals || this.activeTotals;
             this.loaded = true;
@@ -560,16 +641,16 @@ function dashboardAnalytics() {
                 });
                 const data = await res.json();
                 if (!res.ok) {
-                    alert(data.error || 'Excel import failed');
+                    window.gkeNotify?.(data.error || 'Excel import failed', 'error', 'Import Failed');
                 } else {
                     const regText = Array.isArray(data.detectedRegions) && data.detectedRegions.length
                         ? ` across ${data.detectedRegions.length} region(s)`
                         : '';
-                    this.toast = `Imported into ${this.activeProject?.code || 'Project'} (${file.name}): ${data.schoolsUpserted.toLocaleString()} schools${regText}, ${data.regionalStatusesParsed.toLocaleString()} status rows, ${data.checklistItemsImported} checklist items in ${data.elapsedMs}ms.`;
+                    window.gkeNotify?.(`Imported into ${this.activeProject?.code || 'Project'} (${file.name}): ${data.schoolsUpserted.toLocaleString()} schools${regText}.`, 'success', 'Excel Imported');
                     await this.fetchAnalytics();
                 }
             } catch (err) {
-                alert('Error uploading Excel file: ' + err.message);
+                window.gkeNotify?.('Error uploading Excel file: ' + err.message, 'error', 'Upload Error');
             } finally {
                 this.uploadingExcel = false;
                 event.target.value = '';

@@ -9,8 +9,8 @@
     <!-- Top Header + Add Vehicle Button -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 bg-white rounded-xl shadow-xs border border-slate-200/80">
         <div>
-            <h3 class="text-base font-black text-slate-900">GKE Heavy Fleet &amp; Delivery Vehicles</h3>
-            <p class="text-xs text-slate-500 mt-0.5">Manage active delivery trucks, track real-time GPS positions on OSM, and log maintenance schedules.</p>
+            <h3 class="text-base font-black text-slate-900">GKE Fleet Vehicles</h3>
+            <p class="text-xs text-slate-500 mt-0.5">View and manage delivery trucks, assigned drivers, and operational status.</p>
         </div>
         <div class="flex items-center gap-2">
             <a href="/maintenance" class="flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold transition">
@@ -22,12 +22,6 @@
                 <span>+ Add Vehicle</span>
             </button>
         </div>
-    </div>
-
-    <!-- Toast Notification -->
-    <div x-show="toast" x-cloak class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold flex items-center justify-between">
-        <span x-text="toast"></span>
-        <button @click="toast = ''">&times;</button>
     </div>
 
     <!-- Top KPI Cards -->
@@ -84,7 +78,7 @@
                     <div class="flex items-center justify-between gap-2 mb-1">
                         <div class="flex items-center gap-2 min-w-0">
                             <i data-lucide="truck" class="w-4 h-4 flex-shrink-0" :class="v.status === 'Needs Attention' ? 'text-rose-400' : 'text-sky-300'"></i>
-                            <span class="font-bold text-sm truncate" x-text="v.truck_code + ' • ' + v.plate_number"></span>
+                            <span class="font-bold text-sm truncate" x-text="v.plate_number"></span>
                         </div>
                         <span class="px-1.5 py-0.5 text-[9px] font-bold rounded border flex-shrink-0"
                               :class="{
@@ -94,37 +88,31 @@
                               }"
                               x-text="'● ' + v.status"></span>
                     </div>
-                    <p class="text-[11px] text-blue-200" x-text="v.vehicle_type"></p>
+                    <p class="text-[11px] text-blue-200 truncate" x-text="v.truck_code"></p>
                 </div>
 
-                <div class="p-4 space-y-2 text-xs">
-                    <div class="flex justify-between text-slate-600">
-                        <span>Driver:</span>
-                        <span class="font-bold text-slate-800 truncate max-w-[140px]" x-text="v.assigned_driver_name || 'Unassigned'"></span>
+                <div class="p-4 space-y-2.5 text-xs">
+                    <div class="flex justify-between gap-2 text-slate-600">
+                        <span>Vehicle Type:</span>
+                        <span class="font-semibold text-slate-800 text-right" x-text="v.vehicle_type || '—'"></span>
                     </div>
-                    <div class="flex justify-between text-slate-600">
+                    <div class="flex justify-between gap-2 text-slate-600">
                         <span>Model:</span>
-                        <span class="font-medium text-slate-800" x-text="v.truck_model"></span>
+                        <span class="font-semibold text-slate-800 text-right truncate max-w-[160px]" x-text="v.truck_model || '—'"></span>
                     </div>
-                    <div class="flex justify-between text-slate-600">
-                        <span>Capacity:</span>
-                        <span class="font-medium text-slate-800" x-text="Number(v.capacity_kg || 0).toLocaleString() + ' kg'"></span>
+                    <div class="flex justify-between gap-2 text-slate-600">
+                        <span>Assigned Driver:</span>
+                        <span class="font-bold text-slate-900 text-right truncate max-w-[160px]" x-text="v.assigned_driver_name || 'Unassigned'"></span>
                     </div>
-                    <div class="flex justify-between text-slate-600">
-                        <span>Mileage:</span>
-                        <span class="font-mono text-slate-800" x-text="Number(v.current_mileage || 0).toLocaleString() + ' km'"></span>
-                    </div>
-                    <div>
-                        <div class="flex justify-between text-[11px] font-semibold text-slate-500 mb-1">
-                            <span>Fuel Level</span>
-                            <span :class="v.fuel_pct >= 60 ? 'text-emerald-600' : (v.fuel_pct >= 30 ? 'text-amber-600' : 'text-rose-600')"
-                                  x-text="(v.fuel_pct || 0) + '%'"></span>
-                        </div>
-                        <div class="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                            <div class="h-full rounded-full transition-all"
-                                 :class="v.fuel_pct >= 60 ? 'bg-emerald-500' : (v.fuel_pct >= 30 ? 'bg-amber-500' : 'bg-rose-500')"
-                                 :style="'width: ' + Math.min(100, Math.max(0, v.fuel_pct || 0)) + '%'"></div>
-                        </div>
+                    <div class="flex justify-between items-center gap-2 text-slate-600 pt-1 border-t border-slate-100">
+                        <span>Operational Status:</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                              :class="{
+                                  'bg-emerald-100 text-emerald-800': v.status === 'Active',
+                                  'bg-amber-100 text-amber-800': v.status === 'Loading / Idle',
+                                  'bg-rose-100 text-rose-800': v.status === 'Needs Attention' || v.status === 'In Maintenance'
+                              }"
+                              x-text="v.status"></span>
                     </div>
                 </div>
 
@@ -190,27 +178,9 @@
                     </div>
                 </div>
 
-                <div class="grid grid-cols-3 gap-3">
-                    <div>
-                        <label class="block font-bold text-slate-600 mb-1">Capacity (kg)</label>
-                        <input type="number" x-model.number="form.capacity_kg" min="500" step="100" required
-                               class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono">
-                    </div>
-                    <div>
-                        <label class="block font-bold text-slate-600 mb-1">Current Mileage (km)</label>
-                        <input type="number" x-model.number="form.current_mileage" min="0" required
-                               class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono">
-                    </div>
-                    <div>
-                        <label class="block font-bold text-slate-600 mb-1">Fuel Level (%)</label>
-                        <input type="number" x-model.number="form.fuel_pct" min="0" max="100" required
-                               class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono">
-                    </div>
-                </div>
-
                 <div class="grid grid-cols-2 gap-3">
                     <div>
-                        <label class="block font-bold text-slate-600 mb-1">Status</label>
+                        <label class="block font-bold text-slate-600 mb-1">Operational Status</label>
                         <select x-model="form.status" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
                             <option value="Active">Active</option>
                             <option value="Loading / Idle">Loading / Idle</option>
@@ -250,15 +220,11 @@ function fleetVehiclesApp() {
         addModalOpen: false,
         saving: false,
         formError: '',
-        toast: '',
         form: {
             truck_code: '',
             plate_number: '',
             truck_model: '',
             vehicle_type: 'Wing Van',
-            capacity_kg: 10000,
-            current_mileage: 0,
-            fuel_pct: 85,
             status: 'Active',
             assigned_driver_id: ''
         },
@@ -294,9 +260,6 @@ function fleetVehiclesApp() {
                 plate_number: '',
                 truck_model: '',
                 vehicle_type: 'Wing Van',
-                capacity_kg: 10000,
-                current_mileage: 12000,
-                fuel_pct: 90,
                 status: 'Active',
                 assigned_driver_id: ''
             };
@@ -320,8 +283,7 @@ function fleetVehiclesApp() {
                 }
                 this.addModalOpen = false;
                 await this.loadVehicles();
-                this.toast = `Vehicle ${this.form.truck_code} (${this.form.plate_number}) saved to database!`;
-                setTimeout(() => this.toast = '', 4500);
+                window.gkeNotify?.(`Vehicle ${this.form.plate_number} (${this.form.vehicle_type}) added to fleet.`, 'success', 'Vehicle Saved');
             } finally {
                 this.saving = false;
             }

@@ -526,7 +526,7 @@ function driverManifestApp() {
                     })
                 });
                 const data = await res.json();
-                if (!res.ok) return alert(data.error || 'Assignment failed');
+                if (!res.ok) { window.gkeNotify?.(data.error || 'Assignment failed', 'error'); return; }
                 this.assignModalOpen = false;
                 await this.loadManifest();
                 const scopeLabel = this.activeShipment ? `shipment ${this.activeShipment.tracking_number}` : `${this.driver.name}'s route`;

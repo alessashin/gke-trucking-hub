@@ -176,7 +176,7 @@
                    :class="currentPath.includes('/routes') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="route" class="w-4 h-4 text-emerald-400"></i>
-                        <span>Route Planner (OSRM)</span>
+                        <span>Route Planner</span>
                     </div>
                     <span class="px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 bg-emerald-500/30 rounded border border-emerald-400/30">Roads</span>
                 </a>
@@ -252,7 +252,7 @@
                 <a href="/driver/pwa" target="_blank" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 hover:bg-emerald-600/50 hover:text-white">
                     <div class="flex items-center gap-3">
                         <i data-lucide="smartphone" class="w-4 h-4 text-emerald-400"></i>
-                        <span>Driver PWA View</span>
+                        <span>Driver Portal</span>
                     </div>
                     <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
                 </a>
@@ -314,10 +314,14 @@
                         <span x-show="chatTotalUnread === 0" class="absolute top-1.5 right-1.5 w-2 h-2 bg-emerald-500 rounded-full ring-2 ring-white"></span>
                     </button>
 
-                    <!-- Notifications Button -->
-                    <button @click="notificationsOpen = true" class="relative p-2 text-slate-500 transition rounded-lg hover:bg-slate-100 hover:text-slate-700">
+                    <!-- Notifications Drawer Button -->
+                    <button @click="openNotifications()" class="relative p-2 text-slate-500 transition rounded-lg hover:bg-slate-100 hover:text-slate-700" title="Notifications">
                         <i data-lucide="bell" class="w-4 h-4"></i>
-                        <span class="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-white"></span>
+                        <span x-show="notificationBadgeCount > 0" x-cloak
+                              class="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-rose-600 text-white text-[9px] font-black rounded-full flex items-center justify-center"
+                              x-text="notificationBadgeCount"></span>
+                        <span x-show="notificationBadgeCount === 0"
+                              class="absolute top-1.5 right-1.5 w-2 h-2 bg-slate-300 rounded-full ring-2 ring-white"></span>
                     </button>
 
                     <!-- Quick Primary Action -->
@@ -349,24 +353,24 @@
                 </div>
                 <div class="p-6 space-y-6 flex-1 overflow-y-auto text-xs">
                     <div>
-                        <h4 class="font-bold text-slate-400 uppercase tracking-wider mb-3">Routing &amp; Telemetry</h4>
+                        <h4 class="font-bold text-slate-400 uppercase tracking-wider mb-3">Routing &amp; Sync</h4>
                         <div class="space-y-3">
                             <label class="flex items-center justify-between cursor-pointer">
-                                <span class="font-medium text-slate-700">OSRM Road-Snapped Routing</span>
+                                <span class="font-medium text-slate-700">Road-Snapped Routing</span>
                                 <input type="checkbox" checked class="w-4 h-4 text-royal-600 rounded" />
                             </label>
                             <label class="flex items-center justify-between cursor-pointer">
-                                <span class="font-medium text-slate-700">Live Driver Chat Sync (5s)</span>
+                                <span class="font-medium text-slate-700">Live Driver Chat Sync</span>
                                 <input type="checkbox" checked class="w-4 h-4 text-royal-600 rounded" />
                             </label>
                         </div>
                     </div>
                     <div class="border-t pt-4">
-                        <h4 class="font-bold text-slate-400 uppercase tracking-wider mb-3">System Information</h4>
+                        <h4 class="font-bold text-slate-400 uppercase tracking-wider mb-3">Hub Information</h4>
                         <div class="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-1">
-                            <p class="text-slate-600"><span class="font-semibold">Hub:</span> Cebu Central Logistics Terminal</p>
-                            <p class="text-slate-600"><span class="font-semibold">DepEd Dataset:</span> 9,734 Indexed Schools</p>
-                            <p class="text-slate-600"><span class="font-semibold">Version:</span> GKE TMS v2.5 (Cloud-DB Ready)</p>
+                            <p class="text-slate-600"><span class="font-semibold">Headquarters:</span> Cebu City HQ</p>
+                            <p class="text-slate-600"><span class="font-semibold">Mindanao Hub:</span> Brgy. Tiguman, Digos City</p>
+                            <p class="text-slate-600"><span class="font-semibold">Portal:</span> GKE Logistics Hub</p>
                         </div>
                     </div>
                 </div>
@@ -374,31 +378,151 @@
         </div>
     </div>
 
-    <!-- Notifications Modal -->
-    <div x-show="notificationsOpen" x-cloak class="relative z-50">
-        <div x-show="notificationsOpen" x-transition.opacity class="fixed inset-0 bg-slate-900/30" @click="notificationsOpen = false"></div>
-        <div class="fixed inset-0 flex items-center justify-center p-4">
-            <div x-show="notificationsOpen" x-transition class="w-full max-w-md bg-white rounded-xl shadow-2xl overflow-hidden border border-slate-200">
-                <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 bg-slate-50">
-                    <div class="flex items-center gap-2">
-                        <i data-lucide="bell" class="w-4 h-4 text-royal-600"></i>
-                        <h3 class="text-sm font-bold text-slate-800">Dispatch Notifications</h3>
-                    </div>
-                    <button @click="notificationsOpen = false" class="text-slate-400 hover:text-slate-600"><i data-lucide="x" class="w-4 h-4"></i></button>
+    <!-- RIGHT-ALIGNED TOAST NOTIFICATION STACK (Never blocks workspace center) -->
+    <div aria-live="polite"
+         class="fixed top-20 right-5 z-[60] flex flex-col gap-2.5 w-full max-w-sm pointer-events-none">
+        <template x-for="t in toasts" :key="t.id">
+            <div x-transition:enter="transform transition ease-out duration-250"
+                 x-transition:enter-start="translate-x-full opacity-0"
+                 x-transition:enter-end="translate-x-0 opacity-100"
+                 x-transition:leave="transform transition ease-in duration-200"
+                 x-transition:leave-start="translate-x-0 opacity-100"
+                 x-transition:leave-end="translate-x-full opacity-0"
+                 class="pointer-events-auto rounded-xl shadow-xl border bg-white p-3.5 flex items-start gap-3 text-xs"
+                 :class="{
+                     'border-emerald-300 border-l-4 border-l-emerald-500': t.type === 'success',
+                     'border-rose-300 border-l-4 border-l-rose-500': t.type === 'error',
+                     'border-amber-300 border-l-4 border-l-amber-500': t.type === 'warning',
+                     'border-royal-300 border-l-4 border-l-royal-600': t.type === 'info'
+                 }">
+                <div class="w-7 h-7 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5"
+                     :class="{
+                         'bg-emerald-100 text-emerald-700': t.type === 'success',
+                         'bg-rose-100 text-rose-700': t.type === 'error',
+                         'bg-amber-100 text-amber-800': t.type === 'warning',
+                         'bg-royal-100 text-royal-700': t.type === 'info'
+                     }">
+                    <span x-text="t.type === 'success' ? '✓' : (t.type === 'error' ? '!' : (t.type === 'warning' ? '⚠' : 'i'))" class="font-black text-xs"></span>
                 </div>
-                <div class="divide-y divide-slate-100 max-h-96 overflow-y-auto text-xs">
-                    <div class="p-4 hover:bg-slate-50 flex items-start gap-3">
-                        <div class="p-2 bg-emerald-100 text-emerald-700 rounded-full"><i data-lucide="check-circle" class="w-4 h-4"></i></div>
-                        <div>
-                            <p class="font-bold text-slate-800">New Buenavista ES (130774) Verified</p>
-                            <p class="text-slate-600">4 watermarked delivery photos + 3 signatory ID photos uploaded by Ramon Dela Cruz.</p>
+                <div class="flex-1 min-w-0">
+                    <div x-show="t.title" class="font-black text-slate-900 leading-snug" x-text="t.title"></div>
+                    <p class="text-slate-600 leading-relaxed mt-0.5 break-words" x-text="t.message"></p>
+                </div>
+                <button type="button" @click="dismissToast(t.id)"
+                        class="text-slate-400 hover:text-slate-700 font-black text-sm leading-none p-0.5 flex-shrink-0">&times;</button>
+            </div>
+        </template>
+    </div>
+
+    <!-- RIGHT-SIDE NOTIFICATIONS SLIDE-IN DRAWER (Matching Operations Chat panel style) -->
+    <div x-show="notificationsOpen" x-cloak class="relative z-50">
+        <div x-show="notificationsOpen" x-transition.opacity class="fixed inset-0 bg-slate-900/40" @click="notificationsOpen = false"></div>
+        <div class="fixed inset-y-0 right-0 flex max-w-full pl-8">
+            <div x-show="notificationsOpen"
+                 x-transition:enter="transform transition ease-out duration-250"
+                 x-transition:enter-start="translate-x-full"
+                 x-transition:enter-end="translate-x-0"
+                 x-transition:leave="transform transition ease-in duration-200"
+                 x-transition:leave-start="translate-x-0"
+                 x-transition:leave-end="translate-x-full"
+                 class="w-screen max-w-md bg-white shadow-2xl flex flex-col">
+                <!-- Drawer Header -->
+                <div class="flex items-center justify-between px-5 py-4 bg-royal-sidebar text-white">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-8 h-8 rounded-lg bg-blue-600/70 border border-blue-400/40 flex items-center justify-center flex-shrink-0">
+                            <i data-lucide="bell" class="w-4 h-4 text-amber-300"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h3 class="text-sm font-black leading-tight truncate">Notifications</h3>
+                            <p class="text-[10px] text-blue-200 truncate"
+                               x-text="(notificationBadgeCount > 0 ? notificationBadgeCount + ' unread alert(s)' : 'All caught up') + ' • ' + (activeProject?.code || 'Active Contract')"></p>
                         </div>
                     </div>
-                    <div class="p-4 hover:bg-slate-50 flex items-start gap-3">
-                        <div class="p-2 bg-blue-100 text-blue-700 rounded-full"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i></div>
-                        <div>
-                            <p class="font-bold text-slate-800">DepEd Masterlist Active</p>
-                            <p class="text-slate-600">9,734 schools across 6 target GKE regions indexed and ready for Excel export.</p>
+                    <div class="flex items-center gap-2 flex-shrink-0">
+                        <button type="button" x-show="systemNotifications.some(n => !n.read)" @click="markAllSystemNotificationsRead()"
+                                class="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-bold text-white transition">
+                            Mark read
+                        </button>
+                        <button type="button" @click="notificationsOpen = false" class="p-1 text-blue-200 hover:text-white">
+                            <i data-lucide="x" class="w-5 h-5"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Drawer Scrollable Body -->
+                <div class="flex-1 overflow-y-auto divide-y divide-slate-200 bg-slate-50/60">
+                    <!-- Priority / Urgent Alerts Section -->
+                    <div class="p-4 bg-white">
+                        <div class="flex items-center justify-between mb-2.5">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-rose-700 flex items-center gap-1.5">
+                                <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i>
+                                <span>Important / Priority Alerts</span>
+                            </span>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-black"
+                                  :class="chatPriorityUnread > 0 ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-600'"
+                                  x-text="chatPriorityUnread > 0 ? (chatPriorityUnread + ' Unread') : chatPriorityMessages.length"></span>
+                        </div>
+
+                        <div x-show="chatPriorityMessages.length === 0" class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-500">
+                            No urgent delay reports, roadblocks, or flagged deliveries right now.
+                        </div>
+
+                        <div x-show="chatPriorityMessages.length > 0" class="space-y-2">
+                            <template x-for="pm in chatPriorityMessages.slice(0, 8)" :key="'notif-' + pm.id">
+                                <a :href="pm.link || '/messages'"
+                                   @click="notificationsOpen = false"
+                                   class="block p-3 rounded-xl border transition hover:shadow-xs"
+                                   :class="pm.is_unread ? 'bg-rose-50/70 border-rose-200 hover:bg-rose-50' : 'bg-white border-slate-200 hover:bg-slate-50'">
+                                    <div class="flex items-center justify-between gap-2 mb-1">
+                                        <div class="flex items-center gap-1.5 min-w-0">
+                                            <span x-show="pm.is_unread" class="w-2 h-2 rounded-full bg-rose-600 flex-shrink-0"></span>
+                                            <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase"
+                                                  :class="pm.priority_severity === 'critical' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-900'"
+                                                  x-text="(pm.priority_icon || '⚠️') + ' ' + pm.priority_tag"></span>
+                                            <span x-show="pm.region && pm.region !== 'All Regions'"
+                                                  class="text-[10px] font-bold text-royal-700 truncate" x-text="pm.region"></span>
+                                        </div>
+                                        <span class="text-[10px] font-mono text-slate-400 flex-shrink-0" x-text="formatChatTime(pm.created_at)"></span>
+                                    </div>
+                                    <p class="text-xs text-slate-800 line-clamp-2" :class="pm.is_unread ? 'font-bold' : ''" x-text="pm.message"></p>
+                                    <div class="mt-1 text-[10px] text-slate-500 flex items-center justify-between">
+                                        <span x-text="(pm.sender_name || 'Operations') + ' • ' + (pm.channel_name || '')"></span>
+                                        <span class="font-bold text-royal-700">Open &rarr;</span>
+                                    </div>
+                                </a>
+                            </template>
+                        </div>
+                    </div>
+
+                    <!-- Recent Activity & System Notices -->
+                    <div class="p-4">
+                        <div class="flex items-center justify-between mb-2.5">
+                            <span class="text-[10px] font-black uppercase tracking-wider text-slate-500">Recent Updates</span>
+                            <span class="text-[10px] font-semibold text-slate-400" x-text="systemNotifications.length + ' item(s)'"></span>
+                        </div>
+                        <div x-show="systemNotifications.length === 0" class="p-4 rounded-xl bg-white border border-slate-200/80 text-center text-xs text-slate-400">
+                            Actions you take (saved vehicles, dispatched shipments, imports) will appear here.
+                        </div>
+                        <div x-show="systemNotifications.length > 0" class="space-y-2">
+                            <template x-for="n in systemNotifications" :key="n.id">
+                                <div class="p-3 rounded-xl bg-white border border-slate-200/90 flex items-start gap-2.5 text-xs">
+                                    <div class="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5 text-[11px] font-black"
+                                         :class="{
+                                             'bg-emerald-100 text-emerald-700': n.type === 'success',
+                                             'bg-rose-100 text-rose-700': n.type === 'error',
+                                             'bg-amber-100 text-amber-800': n.type === 'warning',
+                                             'bg-royal-100 text-royal-700': n.type === 'info'
+                                         }"
+                                         x-text="n.type === 'success' ? '✓' : (n.type === 'error' ? '!' : (n.type === 'warning' ? '⚠' : 'i'))"></div>
+                                    <div class="flex-1 min-w-0">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="font-bold text-slate-900 truncate" x-text="n.title || 'Update'"></span>
+                                            <span class="text-[10px] font-mono text-slate-400 flex-shrink-0" x-text="formatChatTime(n.created_at)"></span>
+                                        </div>
+                                        <p class="text-slate-600 mt-0.5 break-words" x-text="n.message"></p>
+                                    </div>
+                                </div>
+                            </template>
                         </div>
                     </div>
                 </div>
@@ -410,7 +534,14 @@
     <div x-show="messagesOpen" x-cloak class="relative z-50">
         <div x-show="messagesOpen" x-transition.opacity class="fixed inset-0 bg-slate-900/40" @click="messagesOpen = false"></div>
         <div class="fixed inset-y-0 right-0 flex max-w-full pl-8">
-            <div x-show="messagesOpen" x-transition class="w-screen max-w-lg bg-white shadow-2xl flex flex-col">
+            <div x-show="messagesOpen"
+                 x-transition:enter="transform transition ease-out duration-250"
+                 x-transition:enter-start="translate-x-full"
+                 x-transition:enter-end="translate-x-0"
+                 x-transition:leave="transform transition ease-in duration-200"
+                 x-transition:leave-start="translate-x-0"
+                 x-transition:leave-end="translate-x-full"
+                 class="w-screen max-w-lg bg-white shadow-2xl flex flex-col">
                 <!-- Drawer Header -->
                 <div class="flex items-center justify-between px-4 py-3.5 bg-royal-sidebar text-white">
                     <div class="flex items-center gap-2.5 min-w-0">
@@ -453,6 +584,30 @@
                                 </div>
                                 <span class="text-[9px] font-semibold text-slate-600 truncate w-full text-center mt-0.5"
                                       x-text="(u.name || '').split(' ')[0]"></span>
+                            </button>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Important / Priority Messages Banner inside Chat Drawer -->
+                <div x-show="chatPriorityMessages.length > 0" x-cloak
+                     class="px-3 py-2 bg-rose-50/90 border-b border-rose-200 space-y-1.5">
+                    <div class="flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-rose-800">
+                        <span class="flex items-center gap-1">
+                            <i data-lucide="alert-triangle" class="w-3 h-3"></i>
+                            <span>Important / Priority Messages</span>
+                        </span>
+                        <span class="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[9px]"
+                              x-text="chatPriorityUnread > 0 ? (chatPriorityUnread + ' Unread') : chatPriorityMessages.length"></span>
+                    </div>
+                    <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                        <template x-for="pm in chatPriorityMessages.slice(0, 5)" :key="'dr-pm-' + pm.id">
+                            <button type="button" @click="openDrawerPriority(pm)"
+                                    class="px-2.5 py-1 rounded-lg bg-white border text-left flex items-center gap-1.5 text-[10px] font-bold flex-shrink-0 max-w-[220px] hover:bg-rose-100/60 transition"
+                                    :class="pm.is_unread ? 'border-rose-400 text-rose-900' : 'border-rose-200 text-slate-700'">
+                                <span x-show="pm.is_unread" class="w-1.5 h-1.5 rounded-full bg-rose-600 flex-shrink-0"></span>
+                                <span x-text="pm.priority_icon || '⚠️'"></span>
+                                <span class="truncate" x-text="pm.priority_tag + ': ' + pm.message"></span>
                             </button>
                         </template>
                     </div>
@@ -542,7 +697,7 @@
                 <div class="flex items-center justify-between px-6 py-4 bg-royal-sidebar text-white">
                     <div class="flex items-center gap-2">
                         <i data-lucide="user-check" class="w-5 h-5"></i>
-                        <h3 class="text-sm font-bold">My Profile &amp; Role Scope</h3>
+                        <h3 class="text-sm font-bold">My Profile</h3>
                     </div>
                     <button @click="profileOpen = false" class="text-blue-200 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button>
                 </div>
@@ -705,7 +860,11 @@
                 chatOnlineUsers: [],
                 chatGroupChannels: [],
                 chatDirectChannels: [],
+                chatPriorityMessages: [],
+                chatPriorityUnread: 0,
                 chatTotalUnread: 0,
+                toasts: [],
+                systemNotifications: [],
                 drawerListTab: 'groups',
                 drawerActiveChannel: null,
                 chatMessages: [],
@@ -715,7 +874,18 @@
                 get chatOnlineCount() {
                     return this.chatOnlineUsers.filter(u => u.is_online).length;
                 },
+                get notificationBadgeCount() {
+                    const unreadSys = this.systemNotifications.filter(n => !n.read).length;
+                    return Number(this.chatPriorityUnread || 0) + unreadSys;
+                },
                 initShell() {
+                    window.gkeNotify = (message, type = 'success', title = '') => {
+                        this.pushToast(message, type, title);
+                    };
+                    window.addEventListener('gke:notify', (ev) => {
+                        const d = ev.detail || {};
+                        if (d.message) this.pushToast(d.message, d.type || 'info', d.title || '');
+                    });
                     this.loadProjects();
                     this.sendChatHeartbeat();
                     this.loadChatOverview();
@@ -727,6 +897,46 @@
                         }
                     }, 3000);
                     this.$nextTick(() => lucide.createIcons());
+                },
+                pushToast(message, type = 'success', title = '') {
+                    const id = 't-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+                    const defaultTitle = type === 'error' ? 'Notice' : (type === 'warning' ? 'Heads Up' : (type === 'info' ? 'Info' : 'Success'));
+                    const item = {
+                        id,
+                        type,
+                        title: title || defaultTitle,
+                        message: String(message || ''),
+                        created_at: new Date().toISOString(),
+                        read: false
+                    };
+                    this.toasts.push(item);
+                    if (this.toasts.length > 5) this.toasts.shift();
+                    this.systemNotifications.unshift(item);
+                    if (this.systemNotifications.length > 30) this.systemNotifications.pop();
+                    setTimeout(() => this.dismissToast(id), type === 'error' ? 7000 : 4800);
+                },
+                dismissToast(id) {
+                    this.toasts = this.toasts.filter(t => t.id !== id);
+                },
+                openNotifications() {
+                    this.notificationsOpen = true;
+                    this.loadChatOverview();
+                    this.$nextTick(() => lucide.createIcons());
+                },
+                markAllSystemNotificationsRead() {
+                    this.systemNotifications.forEach(n => { n.read = true; });
+                },
+                async openDrawerPriority(pm) {
+                    if (pm.channel_id) {
+                        const all = [...this.chatGroupChannels, ...this.chatDirectChannels];
+                        const found = all.find(c => Number(c.id) === Number(pm.channel_id));
+                        if (found) {
+                            this.drawerListTab = found.type === 'direct' ? 'direct' : 'groups';
+                            await this.selectDrawerChannel(found);
+                            return;
+                        }
+                    }
+                    if (pm.link) window.location.href = pm.link;
                 },
                 formatChatTime(iso) {
                     if (!iso) return '';
@@ -744,6 +954,8 @@
                         this.chatOnlineUsers = data.online_users || [];
                         this.chatGroupChannels = data.group_channels || [];
                         this.chatDirectChannels = data.direct_channels || [];
+                        this.chatPriorityMessages = data.priority_messages || [];
+                        this.chatPriorityUnread = Number(data.priority_unread_count || 0);
                         this.chatTotalUnread = Number(data.total_unread || 0);
                         if (!this.drawerActiveChannel && this.chatGroupChannels.length > 0) {
                             this.drawerActiveChannel = this.chatGroupChannels[0];

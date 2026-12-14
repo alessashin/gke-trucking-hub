@@ -18,11 +18,6 @@
         </div>
     </div>
 
-    <div x-show="toast" x-cloak class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl text-xs font-bold flex items-center justify-between">
-        <span x-text="toast"></span>
-        <button @click="toast = ''">&times;</button>
-    </div>
-
     <!-- Top KPI Cards -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div class="p-4 bg-white rounded-xl shadow-xs border border-slate-200/80">
@@ -251,7 +246,10 @@
                             </td>
                             <td class="py-3 px-4">
                                 <div class="font-bold text-slate-900" x-text="s.driver_name"></div>
-                                <div class="text-[11px] text-slate-500 font-mono" x-text="s.vehicle_plate"></div>
+                                <span class="mt-0.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-[10px] font-mono font-semibold text-slate-700">
+                                    <i data-lucide="truck" class="w-3 h-3 text-slate-500"></i>
+                                    <span x-text="s.vehicle_plate || 'Unassigned'"></span>
+                                </span>
                             </td>
                             <td class="py-3 px-4">
                                 <div class="font-bold text-slate-800" x-text="(s.school_count || 0) + ' School(s)'"></div>
@@ -335,13 +333,18 @@
                         </select>
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-600 mb-1">Assign Fleet Vehicle *</label>
-                        <select x-model="form.vehicle_id" required class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
-                            <option value="">Select Vehicle...</option>
-                            <template x-for="v in vehicles" :key="v.id">
-                                <option :value="v.id" x-text="v.truck_code + ' • ' + v.plate_number + ' (' + v.vehicle_type + ')'"></option>
-                            </template>
-                        </select>
+                        <label class="block font-bold text-slate-600 mb-1">Assigned Vehicle</label>
+                        <div class="w-full min-h-[38px] px-3 py-2 rounded-lg border flex items-center justify-between gap-2"
+                             :class="selectedDriverVehicleLabel ? 'bg-royal-50/70 border-royal-200 text-royal-950' : 'bg-slate-50 border-slate-200 text-slate-500'">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <i data-lucide="truck" class="w-4 h-4 flex-shrink-0" :class="selectedDriverVehicleLabel ? 'text-royal-600' : 'text-slate-400'"></i>
+                                <span class="font-semibold truncate" x-text="selectedDriverVehicleLabel || 'No vehicle assigned to this driver'"></span>
+                            </div>
+                            <span x-show="selectedDriverVehicleLabel"
+                                  class="px-2 py-0.5 rounded-full bg-white border border-royal-200 text-[10px] font-bold text-royal-700 flex-shrink-0">
+                                Auto-assigned
+                            </span>
+                        </div>
                     </div>
                 </div>
 
@@ -465,7 +468,6 @@ function shipmentsApp() {
         newModalOpen: false,
         saving: false,
         formError: '',
-        toast: '',
         resolveModalOpen: false,
         resolvingDelay: null,
         resolutionNotes: '',
@@ -617,8 +619,7 @@ function shipmentsApp() {
                 this.resolvingDelay = null;
                 this.resolutionNotes = '';
                 await Promise.all([this.loadFieldDelays(), this.loadShipments()]);
-                this.toast = `Issue Resolved — ${targetName} delay has been cleared and regional chat notified.`;
-                setTimeout(() => this.toast = '', 6000);
+                window.gkeNotify?.(`Issue Resolved — ${targetName} delay has been cleared and regional chat notified.`, 'success', 'Delay Resolved');
             } catch (err) {
                 this.resolveError = err?.message || 'Network error while resolving issue.';
             } finally {
@@ -633,6 +634,21 @@ function shipmentsApp() {
             const res = await fetch('/api/v1/vehicles');
             if (res.ok) this.vehicles = (await res.json()).vehicles || [];
         },
+        get selectedDriverVehicle() {
+            const d = this.drivers.find(x => String(x.id) === String(this.form.driver_id));
+            if (!d) return null;
+            return this.vehicles.find(v =>
+                (d.assigned_vehicle_id && String(v.id) === String(d.assigned_vehicle_id))
+                || String(v.assigned_driver_id) === String(d.id)
+            ) || null;
+        },
+        get selectedDriverVehicleLabel() {
+            const v = this.selectedDriverVehicle;
+            if (v) return `${v.plate_number} • ${v.truck_code} (${v.vehicle_type})`;
+            const d = this.drivers.find(x => String(x.id) === String(this.form.driver_id));
+            if (d?.truck_plate) return d.truck_plate;
+            return '';
+        },
         openNewShipmentModal() {
             const rand = Math.floor(1000 + Math.random() * 9000);
             const code = this.activeProject?.code || 'GKE';
@@ -643,13 +659,14 @@ function shipmentsApp() {
                 lot_no: this.activeProject?.cargo_type || 'LOT NO. 2, 9 & 11',
                 region: this.regions[0] || 'All Regions',
                 driver_id: this.drivers[0]?.id ? String(this.drivers[0].id) : '',
-                vehicle_id: this.vehicles[0]?.id ? String(this.vehicles[0].id) : '',
+                vehicle_id: '',
                 origin_hub: 'GKE Cebu Central Logistics Hub',
                 dispatch_date: new Date().toISOString().slice(0, 10),
                 estimated_completion: new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
                 remarks: '',
                 school_ids: []
             };
+            this.autoPickVehicle();
             this.formError = '';
             this.newModalOpen = true;
             this.searchSchools();
@@ -657,7 +674,8 @@ function shipmentsApp() {
         },
         autoPickVehicle() {
             const d = this.drivers.find(x => String(x.id) === String(this.form.driver_id));
-            if (d?.assigned_vehicle_id) this.form.vehicle_id = String(d.assigned_vehicle_id);
+            const v = this.selectedDriverVehicle;
+            this.form.vehicle_id = v ? String(v.id) : (d?.assigned_vehicle_id ? String(d.assigned_vehicle_id) : '');
             if (d?.assigned_region && d.assigned_region !== 'All Regions') {
                 this.form.region = d.assigned_region;
                 this.searchSchools();
@@ -678,7 +696,7 @@ function shipmentsApp() {
                     body: JSON.stringify({
                         ...this.form,
                         driver_id: Number(this.form.driver_id),
-                        vehicle_id: Number(this.form.vehicle_id),
+                        vehicle_id: this.form.vehicle_id ? Number(this.form.vehicle_id) : null,
                         school_ids: this.form.school_ids.map(Number)
                     })
                 });
@@ -689,8 +707,7 @@ function shipmentsApp() {
                 }
                 this.newModalOpen = false;
                 await this.loadShipments();
-                this.toast = `Shipment ${this.form.tracking_number} created and dispatched with ${this.form.school_ids.length} assigned school(s)!`;
-                setTimeout(() => this.toast = '', 5000);
+                window.gkeNotify?.(`Shipment ${this.form.tracking_number} created with ${this.form.school_ids.length} assigned school(s).`, 'success', 'Shipment Dispatched');
             } finally {
                 this.saving = false;
             }

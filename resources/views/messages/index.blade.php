@@ -101,6 +101,60 @@
         <!-- SCROLLABLE CHANNELS & DIRECT MESSAGES LIST -->
         <div class="flex-1 overflow-y-auto p-3 space-y-4">
 
+            <!-- IMPORTANT / PRIORITY MESSAGES (Always visible at top regardless of region filter) -->
+            <div class="rounded-xl border overflow-hidden shadow-2xs"
+                 :class="priorityUnreadCount > 0 ? 'border-rose-300 bg-rose-50/70' : 'border-amber-200 bg-amber-50/50'">
+                <div class="px-3 py-2 flex items-center justify-between gap-2 border-b"
+                     :class="priorityUnreadCount > 0 ? 'bg-rose-600 text-white border-rose-700' : 'bg-amber-100/90 text-amber-950 border-amber-200'">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <i data-lucide="alert-triangle" class="w-3.5 h-3.5 flex-shrink-0"></i>
+                        <span class="text-[10px] font-black uppercase tracking-wider truncate">Important / Priority Messages</span>
+                    </div>
+                    <div class="flex items-center gap-1 flex-shrink-0">
+                        <span x-show="priorityUnreadCount > 0"
+                              class="px-1.5 py-0.5 min-w-[18px] text-center rounded-full text-[9px] font-black bg-white text-rose-700"
+                              x-text="priorityUnreadCount + ' Unread'"></span>
+                        <span x-show="priorityUnreadCount === 0"
+                              class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-white/80 text-amber-900"
+                              x-text="priorityMessages.length"></span>
+                    </div>
+                </div>
+
+                <div x-show="priorityMessages.length === 0" class="px-3 py-2.5 text-[11px] text-slate-500 bg-white/80">
+                    No urgent alerts right now. Delay reports, roadblocks, and flagged deliveries appear here automatically across all regions.
+                </div>
+
+                <div x-show="priorityMessages.length > 0" class="divide-y divide-rose-100/80 max-h-56 overflow-y-auto bg-white">
+                    <template x-for="pm in priorityMessages" :key="pm.id">
+                        <button type="button" @click="openPriorityMessage(pm)"
+                                class="w-full px-3 py-2 text-left hover:bg-rose-50/70 transition flex items-start gap-2"
+                                :class="pm.is_unread ? 'bg-rose-50/40' : ''">
+                            <span class="text-sm leading-none mt-0.5 flex-shrink-0" x-text="pm.priority_icon || '⚠️'"></span>
+                            <div class="flex-1 min-w-0">
+                                <div class="flex items-center justify-between gap-1">
+                                    <div class="flex items-center gap-1 min-w-0">
+                                        <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase flex-shrink-0"
+                                              :class="pm.priority_severity === 'critical' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-900'"
+                                              x-text="pm.priority_tag"></span>
+                                        <span x-show="pm.region && pm.region !== 'All Regions'"
+                                              class="px-1 py-0.5 rounded bg-royal-50 text-royal-800 text-[9px] font-bold truncate"
+                                              x-text="pm.region"></span>
+                                    </div>
+                                    <div class="flex items-center gap-1 flex-shrink-0">
+                                        <span x-show="pm.is_unread" class="w-2 h-2 rounded-full bg-rose-600"></span>
+                                        <span class="text-[9px] text-slate-400 font-mono" x-text="shortTime(pm.created_at)"></span>
+                                    </div>
+                                </div>
+                                <p class="text-[11px] text-slate-800 mt-1 line-clamp-2"
+                                   :class="pm.is_unread ? 'font-bold' : 'font-medium'"
+                                   x-text="(pm.sender_name ? firstName(pm.sender_name) + ': ' : '') + pm.message"></p>
+                                <div class="text-[9px] text-slate-400 mt-0.5 truncate" x-text="pm.channel_name"></div>
+                            </div>
+                        </button>
+                    </template>
+                </div>
+            </div>
+
             <!-- PINNED GROUP CHATS -->
             <div>
                 <div class="px-2 pb-1.5 flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-slate-400">
@@ -282,9 +336,17 @@
 
                         <!-- Message Bubble -->
                         <div class="px-4 py-2.5 rounded-2xl text-xs leading-relaxed shadow-xs break-words"
-                             :class="Number(m.sender_id) === Number(authUser?.id)
-                                 ? 'bg-royal-700 text-white rounded-br-sm'
-                                 : 'bg-white border border-slate-200/90 text-slate-800 rounded-bl-sm'">
+                             :class="isPriorityText(m.message)
+                                 ? (Number(m.sender_id) === Number(authUser?.id)
+                                     ? 'bg-rose-700 text-white rounded-br-sm ring-2 ring-rose-300'
+                                     : 'bg-rose-50 border-2 border-rose-300 text-rose-950 rounded-bl-sm')
+                                 : (Number(m.sender_id) === Number(authUser?.id)
+                                     ? 'bg-royal-700 text-white rounded-br-sm'
+                                     : 'bg-white border border-slate-200/90 text-slate-800 rounded-bl-sm')">
+                            <div x-show="isPriorityText(m.message)" class="mb-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase"
+                                 :class="Number(m.sender_id) === Number(authUser?.id) ? 'bg-white/20 text-white' : 'bg-rose-600 text-white'">
+                                <span>&#9888; Priority Alert</span>
+                            </div>
                             <div x-html="renderMessageHtml(m.message, Number(m.sender_id) === Number(authUser?.id))"></div>
                             <template x-if="m.attachment_url">
                                 <a :href="m.attachment_url" target="_blank" rel="noopener noreferrer"
@@ -356,6 +418,14 @@
                 <span class="hidden sm:inline">Tag School / Shipment</span>
             </button>
 
+            <button type="button" @click="markUrgent = !markUrgent"
+                    class="px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition flex-shrink-0"
+                    :class="markUrgent ? 'bg-rose-600 border-rose-700 text-white shadow-xs' : 'bg-slate-100 hover:bg-rose-50 border-slate-200 text-slate-700 hover:text-rose-700'"
+                    title="Flag this message as Important / Priority">
+                <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i>
+                <span class="hidden sm:inline" x-text="markUrgent ? 'Urgent ON' : 'Urgent'"></span>
+            </button>
+
             <input type="text" x-ref="composerInput" x-model="draftText" :disabled="!activeChannel || sending"
                    :placeholder="activeChannel ? ('Message ' + (activeChannel.type === 'direct' ? activeChannel.peer_name : activeChannel.name) + '...') : 'Select a channel...'"
                    class="flex-1 px-4 py-2.5 text-xs bg-slate-100 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-royal-500 focus:bg-white transition">
@@ -378,12 +448,15 @@ function operationsChatApp() {
         onlineUsers: [],
         groupChannels: [],
         directChannels: [],
+        priorityMessages: [],
+        priorityUnreadCount: 0,
         activeChannel: null,
         messages: [],
         loadingMessages: false,
         sidebarSearch: '',
         showNewDmPicker: false,
         draftText: '',
+        markUrgent: false,
         sending: false,
         sseConnected: false,
         sseSource: null,
@@ -527,6 +600,26 @@ function operationsChatApp() {
             } catch (_) {}
         },
 
+        isPriorityText(text) {
+            const low = String(text || '').toLowerCase();
+            return low.includes('field delay advisory')
+                || /\[(urgent|important|priority)\]/i.test(low)
+                || /\b(sos|roadblock|landslide|impassable|emergency|accident|typhoon|flood|flooded|breakdown|flagged|rejected|re-take|retake)\b/i.test(low);
+        },
+        async openPriorityMessage(pm) {
+            if (pm.channel_id) {
+                const all = [...this.groupChannels, ...this.directChannels];
+                const found = all.find(c => Number(c.id) === Number(pm.channel_id));
+                if (found) {
+                    await this.selectChannel(found);
+                    await this.loadBootstrap(false);
+                    return;
+                }
+            }
+            if (pm.link) {
+                window.location.href = pm.link;
+            }
+        },
         async loadBootstrap(selectInitial = false) {
             try {
                 const res = await fetch('/api/chat/channels');
@@ -536,6 +629,8 @@ function operationsChatApp() {
                 this.onlineUsers = data.online_users || [];
                 this.groupChannels = data.group_channels || [];
                 this.directChannels = data.direct_channels || [];
+                this.priorityMessages = data.priority_messages || [];
+                this.priorityUnreadCount = Number(data.priority_unread_count || 0);
 
                 if (selectInitial && !this.activeChannel) {
                     const urlP = new URLSearchParams(window.location.search);
@@ -606,10 +701,12 @@ function operationsChatApp() {
         },
 
         async sendMessage() {
-            const text = this.draftText.trim();
-            if (!text || !this.activeChannel || this.sending) return;
+            const rawText = this.draftText.trim();
+            if (!rawText || !this.activeChannel || this.sending) return;
+            const text = this.markUrgent && !/^\[urgent\]/i.test(rawText) ? `[URGENT] ${rawText}` : rawText;
             this.sending = true;
             this.draftText = '';
+            this.markUrgent = false;
             try {
                 const res = await fetch(`/api/chat/channels/${this.activeChannel.id}/messages`, {
                     method: 'POST',

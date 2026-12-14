@@ -700,7 +700,7 @@ function routePlannerApp() {
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ latitude: this.draftPinLat, longitude: this.draftPinLng })
                 });
-                if (!res.ok) return alert('Failed to save coordinates');
+                if (!res.ok) { window.gkeNotify?.('Failed to save coordinates', 'error'); return; }
                 for (const s of this.stops) {
                     if (s.school_id === this.editingPinSchool.school_id) {
                         s.latitude = this.draftPinLat;
@@ -788,7 +788,7 @@ function routePlannerApp() {
         },
 
         async dispatchRoute() {
-            if (this.stops.length === 0) return alert('Add at least one school stop.');
+            if (this.stops.length === 0) { window.gkeNotify?.('Add at least one school stop.', 'warning'); return; }
             this.dispatching = true;
             try {
                 const drv = this.drivers.find(d => String(d.id) === String(this.selectedDriverId));

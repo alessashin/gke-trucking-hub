@@ -121,6 +121,137 @@ function getDelayCategoryIcon(category) {
     return '⚠️';
 }
 
+function classifyPriorityMessage(rawText) {
+    const text = String(rawText || '').trim();
+    if (!text) return null;
+    const low = text.toLowerCase();
+    if (/\b(sos|roadblock|landslide|impassable|emergency|accident|bridge\s+out|stranded)\b/i.test(low) || low.includes('🚨')) {
+        return { tag: 'SOS / Roadblock', severity: 'critical', icon: '🚨' };
+    }
+    if (low.includes('field delay advisory') || /\b(typhoon|flood|flooded|storm|heavy rain|mechanical|breakdown|delayed|delay report)\b/i.test(low) || low.includes('⚠️')) {
+        return { tag: 'Delay Report', severity: 'high', icon: '⚠️' };
+    }
+    if (/\b(flagged|rejected|re-take|retake|damaged|missing|refused|discrepancy)\b/i.test(low) || low.includes('🚩')) {
+        return { tag: 'Flagged Delivery', severity: 'high', icon: '🚩' };
+    }
+    if (/\[(urgent|important|priority)\]/i.test(low) || /^(urgent|important|priority)\s*[:!-]/i.test(low) || low.includes('🔴')) {
+        return { tag: 'Urgent', severity: 'critical', icon: '🔴' };
+    }
+    return null;
+}
+
+async function fetchPriorityMessagesForUser(activeProjectId, authUser) {
+    if (!authUser) return { items: [], unreadCount: 0 };
+    const userIsDriver = isDriverRole(authUser.role);
+    const readRows = await db.query(
+        'SELECT channel_id, last_read_message_id FROM chat_channel_reads WHERE user_id = ?',
+        [authUser.id]
+    );
+    const readMap = new Map(readRows.map(r => [Number(r.channel_id), Number(r.last_read_message_id || 0)]));
+
+    // Fetch recent chat messages across ALL regions in active project (and user's direct messages) regardless of region filter
+    const recentMsgs = await db.query(
+        `SELECT m.id, m.channel_id, m.sender_id, m.message, m.created_at,
+                c.name as channel_name, c.type as channel_type, c.region as channel_region, c.dm_key,
+                u.name as sender_name, u.role as sender_role, u.assigned_region as sender_region
+         FROM chat_messages m
+         JOIN chat_channels c ON c.id = m.channel_id
+         LEFT JOIN users u ON u.id = m.sender_id
+         WHERE (c.project_id = ? AND c.type IN ('all_coordinators', 'region_gc'))
+            OR c.type = 'direct'
+         ORDER BY m.id DESC
+         LIMIT 200`,
+        [activeProjectId]
+    );
+
+    const priorityItems = [];
+    const seenDelayKeys = new Set();
+
+    for (const m of recentMsgs) {
+        if (m.channel_type === 'all_coordinators' && userIsDriver) continue;
+        if (m.channel_type === 'direct') {
+            const parts = getDmParticipants(m.dm_key);
+            if (parts.length > 0 && !parts.includes(Number(authUser.id))) continue;
+        }
+        const cls = classifyPriorityMessage(m.message);
+        if (!cls) continue;
+        const lastReadId = readMap.get(Number(m.channel_id)) || 0;
+        const isUnread = Number(m.id) > lastReadId && Number(m.sender_id) !== Number(authUser.id);
+        priorityItems.push({
+            id: 'msg-' + m.id,
+            message_id: Number(m.id),
+            source: 'chat',
+            channel_id: Number(m.channel_id),
+            channel_name: m.channel_type === 'direct' ? (`DM: ${m.sender_name || 'User'}`) : (m.channel_name || 'Operations Chat'),
+            channel_type: m.channel_type,
+            region: m.channel_region || m.sender_region || 'All Regions',
+            sender_name: m.sender_name || 'Staff',
+            sender_role: m.sender_role || 'Staff',
+            message: m.message,
+            created_at: m.created_at,
+            priority_tag: cls.tag,
+            priority_severity: cls.severity,
+            priority_icon: cls.icon,
+            is_unread: isUnread,
+            link: `/messages?channel=${m.channel_id}`
+        });
+        if (m.message.includes('FIELD DELAY ADVISORY')) {
+            seenDelayKeys.add(`${String(m.channel_region || '').toLowerCase()}::${String(m.created_at || '').slice(0, 16)}`);
+        }
+        if (priorityItems.length >= 25) break;
+    }
+
+    // Also include active unresolved field delays across ALL regions of the active project
+    const activeDelayRows = await db.query(
+        `SELECT fd.*, s.school_id as school_dep_id, s.school_name, s.region as school_region,
+                u.name as driver_name, u.truck_plate, sh.tracking_number, sh.region as shipment_region
+         FROM field_delays fd
+         LEFT JOIN schools s ON s.id = fd.school_id
+         LEFT JOIN users u ON u.id = fd.driver_id
+         LEFT JOIN shipments sh ON sh.id = fd.shipment_id
+         WHERE fd.project_id = ? AND COALESCE(fd.status, 'Active') != 'Resolved'
+         ORDER BY fd.reported_at DESC, fd.id DESC
+         LIMIT 20`,
+        [activeProjectId]
+    );
+
+    for (const dl of activeDelayRows) {
+        const reg = dl.school_region || dl.shipment_region || 'All Regions';
+        const dedupKey = `${String(reg).toLowerCase()}::${String(dl.reported_at || '').slice(0, 16)}`;
+        if (seenDelayKeys.has(dedupKey)) continue;
+        const schoolTitle = dl.school_name
+            ? `${dl.school_name}${dl.school_code || dl.school_dep_id ? ' (' + (dl.school_code || dl.school_dep_id) + ')' : ''}`
+            : (dl.tracking_number || 'Active Field Route');
+        priorityItems.push({
+            id: 'delay-' + dl.id,
+            delay_id: Number(dl.id),
+            source: 'delay',
+            channel_id: null,
+            channel_name: reg !== 'All Regions' ? `# ${reg} GC` : 'Dispatch Alerts',
+            channel_type: 'delay',
+            region: reg,
+            sender_name: dl.driver_name || 'Field Driver',
+            sender_role: 'Field Driver',
+            message: `${dl.category}: ${schoolTitle}${dl.notes ? ' — ' + dl.notes : ''}`,
+            created_at: dl.reported_at,
+            priority_tag: 'Delay Report',
+            priority_severity: 'high',
+            priority_icon: getDelayCategoryIcon(dl.category),
+            is_unread: true,
+            link: '/shipments?tab=Delayed'
+        });
+    }
+
+    priorityItems.sort((a, b) => {
+        if (a.is_unread !== b.is_unread) return a.is_unread ? -1 : 1;
+        return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    });
+
+    const trimmed = priorityItems.slice(0, 20);
+    const unreadCount = trimmed.filter(x => x.is_unread).length;
+    return { items: trimmed, unreadCount };
+}
+
 function mapWmoWeatherCode(code) {
     const c = Number(code);
     if (c === 0) return { label: 'Clear Sky', shortLabel: 'Clear', icon: '☀️', category: 'clear', severity: 0 };
@@ -1536,6 +1667,7 @@ async function handleRequest(req, res) {
             directChannels.sort((a, b) => String(b.last_message_at || '').localeCompare(String(a.last_message_at || '')));
 
             const totalUnread = [...groupChannels, ...directChannels].reduce((sum, c) => sum + Number(c.unread_count || 0), 0);
+            const priorityData = await fetchPriorityMessagesForUser(activeProjectId, authUser);
             const sortedPresence = [...enrichedUsers].sort((a, b) => {
                 if (a.is_online !== b.is_online) return a.is_online ? -1 : 1;
                 return a.name.localeCompare(b.name);
@@ -1550,7 +1682,9 @@ async function handleRequest(req, res) {
                 direct_channels: directChannels,
                 driver_coordinator: driverCoordinator,
                 driver_region_gc: driverRegionGc,
-                total_unread: totalUnread
+                total_unread: totalUnread,
+                priority_messages: priorityData.items,
+                priority_unread_count: priorityData.unreadCount
             });
         }
 
@@ -2133,13 +2267,9 @@ async function handleRequest(req, res) {
             const actTotal = Number(lotRow?.total || 0);
             const actDone = Number(lotRow?.done || 0);
 
-            // Recent Field / Weather Delay Advisories for Dispatch Monitoring Dashboard (Active / Unresolved only)
+            // Recent Field / Weather Delay Advisories across ALL regions of active contract (always visible regardless of region filter)
             const delayConds = ['fd.project_id = ?', "COALESCE(fd.status, 'Active') != 'Resolved'"];
             const delayParams = [activeProjectId];
-            if (reqReg && reqReg !== 'All Regions' && reqReg !== 'NATIONWIDE') {
-                delayConds.push('COALESCE(s.region, sh.region, u.assigned_region) = ?');
-                delayParams.push(reqReg);
-            }
             const activeDelays = await db.query(
                 `SELECT fd.*, s.school_id as school_dep_id, s.school_name, s.region as school_region, s.division, s.municipality,
                         u.name as driver_name, u.truck_plate,
@@ -2153,6 +2283,7 @@ async function handleRequest(req, res) {
                  LIMIT 20`,
                 delayParams
             );
+            const priorityData = await fetchPriorityMessagesForUser(activeProjectId, authUser);
 
             return sendJson(res, {
                 project: activeProject,
@@ -2164,8 +2295,11 @@ async function handleRequest(req, res) {
                     podPhotoCount: Number(podCnt?.c || 0),
                     checklistCount: Number(chkCnt?.c || 0),
                     activeDelayCount: activeDelays.length,
+                    priorityUnreadCount: priorityData.unreadCount,
                     latestCollageTarget
                 },
+                priorityMessages: priorityData.items,
+                priorityUnreadCount: priorityData.unreadCount,
                 activeDelays: activeDelays.map(d => ({
                     ...d,
                     school_code: d.school_code || d.school_dep_id || '',
@@ -3936,12 +4070,23 @@ async function handleRequest(req, res) {
                 return sendJson(res, { error: 'Admin or Coordinator permission required to create shipments.' }, 403);
             }
             const b = await readJsonBody(req);
-            if (!b.tracking_number || !b.driver_id || !b.vehicle_id) {
-                return sendJson(res, { error: 'Tracking number, Driver, and Vehicle are required.' }, 400);
+            if (!b.tracking_number || !b.driver_id) {
+                return sendJson(res, { error: 'Tracking number and Driver are required.' }, 400);
             }
             const drv = await db.get('SELECT * FROM users WHERE id = ?', [Number(b.driver_id)]);
-            const veh = await db.get('SELECT * FROM vehicles WHERE id = ?', [Number(b.vehicle_id)]);
-            if (!drv || !veh) return sendJson(res, { error: 'Selected driver or vehicle not found.' }, 404);
+            if (!drv) return sendJson(res, { error: 'Selected driver not found.' }, 404);
+            let veh = null;
+            if (b.vehicle_id) {
+                veh = await db.get('SELECT * FROM vehicles WHERE id = ?', [Number(b.vehicle_id)]);
+            }
+            if (!veh && drv.assigned_vehicle_id) {
+                veh = await db.get('SELECT * FROM vehicles WHERE id = ?', [Number(drv.assigned_vehicle_id)]);
+            }
+            if (!veh) {
+                veh = await db.get('SELECT * FROM vehicles WHERE assigned_driver_id = ? ORDER BY id ASC LIMIT 1', [drv.id]);
+            }
+            const resolvedVehId = veh ? veh.id : null;
+            const resolvedVehPlate = veh ? `${veh.plate_number} (${veh.truck_code})` : (drv.truck_plate || 'Unassigned');
 
             const schoolIds = Array.isArray(b.school_ids) ? b.school_ids.map(Number).filter(Boolean) : [];
             let totalCtns = 0;
@@ -3967,8 +4112,8 @@ async function handleRequest(req, res) {
                         b.supplier_consignor || activeProject.client_name || "METRO MOBILIA CORPORATION'S",
                         drv.id,
                         drv.name,
-                        veh.id,
-                        `${veh.plate_number} (${veh.truck_code})`,
+                        resolvedVehId,
+                        resolvedVehPlate,
                         b.region || drv.assigned_region || 'All Regions',
                         b.origin_hub || 'GKE Cebu Central Logistics Hub',
                         b.dispatch_date || new Date().toISOString().slice(0, 10),

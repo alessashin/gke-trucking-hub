@@ -335,7 +335,7 @@ function maintenanceApp() {
                     body: JSON.stringify(this.form)
                 });
                 const data = await res.json();
-                if (!res.ok) return alert(data.error || 'Failed to save service log');
+                if (!res.ok) { window.gkeNotify?.(data.error || 'Failed to save service log', 'error'); return; }
                 this.closeLogModal();
                 await this.loadLogs();
                 this.toast = isEdit
@@ -350,7 +350,7 @@ function maintenanceApp() {
             if (!confirm(`Delete maintenance record "${log.service_type}" (${log.truck_code || 'VEH-' + log.vehicle_id})?`)) return;
             const res = await fetch(`/api/v1/maintenance/${log.id}`, { method: 'DELETE' });
             const data = await res.json();
-            if (!res.ok) return alert(data.error || 'Failed to delete service log');
+            if (!res.ok) { window.gkeNotify?.(data.error || 'Failed to delete service log', 'error'); return; }
             await this.loadLogs();
             this.toast = `Deleted service record "${log.service_type}".`;
             setTimeout(() => this.toast = '', 4000);
