@@ -2457,6 +2457,7 @@ async function handleRequest(req, res) {
                 const placeholders = ids.map(() => '?').join(',');
                 const pRows = await db.query(
                     `SELECT d.school_id, MAX(d.id) as latest_delivery_id,
+                            MAX(CASE WHEN COALESCE(d.signature_data, '') LIKE 'data:image/%' THEN 1 ELSE 0 END) as has_signature,
                             SUM(CASE WHEN p.section = 'delivery' THEN 1 ELSE 0 END) as del_cnt,
                             SUM(CASE WHEN p.section = 'signatory_id' THEN 1 ELSE 0 END) as id_cnt,
                             SUM(CASE WHEN p.audit_status = 'Approved' THEN 1 ELSE 0 END) as app_cnt,
@@ -2505,6 +2506,7 @@ async function handleRequest(req, res) {
                     assigned_driver_name: asg ? asg.driver_name : '',
                     assigned_route_id: asg ? asg.route_id : null,
                     latest_delivery_id: pm ? Number(pm.latest_delivery_id || 0) : null,
+                    has_signature: pm ? Boolean(Number(pm.has_signature || 0)) : false,
                     delivery_photos_count: pm ? Number(pm.del_cnt || 0) : 0,
                     id_photos_count: pm ? Number(pm.id_cnt || 0) : 0,
                     approved_photos_count: pm ? Number(pm.app_cnt || 0) : 0,
@@ -4306,10 +4308,10 @@ async function handleRequest(req, res) {
             }
             const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
             const dateReceived = String(body.date_received || school.date_received || now.slice(0, 10));
-            const recName = String(body.recipient_name || school.received_by || school.contact_person || 'Property Custodian').trim();
-            const recPos = String(body.recipient_designation || school.received_position || school.contact_position || 'Property Custodian').trim();
-            const recPhone = String(body.recipient_contact || school.received_contact || school.contact_number || '').trim();
-            const rawSig = String(body.signature_data || body.receiver_signature || '').trim();
+            const recName = String(body.receiver_name || body.recipient_name || school.received_by || school.contact_person || 'Property Custodian').trim();
+            const recPos = String(body.receiver_designation || body.recipient_designation || body.receiver_position || school.received_position || school.contact_position || 'Property Custodian').trim();
+            const recPhone = String(body.receiver_mobile || body.recipient_contact || body.receiver_contact || school.received_contact || school.contact_number || '').trim();
+            const rawSig = String(body.receiver_signature || body.signature_data || '').trim();
             let normalizedSignature = null;
             if (rawSig && rawSig.startsWith('data:image/')) {
                 const parsedSig = parseImageDataUri(rawSig);
@@ -4994,10 +4996,24 @@ async function handleRequest(req, res) {
             const resolvedPhotos = photos.map(p => resolvePodPhoto(p, school, del));
 
             const enrichedSchool = enrichSchoolDynamicLots(school);
-            return sendJson(res, {
-                project: schoolProject || activeProject,
-                school: { ...enrichedSchool, project_code: schoolProject?.code || activeProject.code, project_name: schoolProject?.name || activeProject.name },
-                delivery: del || {
+            const delSig = del && typeof del.signature_data === 'string' && del.signature_data.startsWith('data:image/') ? del.signature_data : null;
+            const resolvedRecName = (del?.recipient_name || school.received_by || school.contact_person || '').trim();
+            const resolvedRecPos = (del?.recipient_designation || school.received_position || school.contact_position || '').trim();
+            const resolvedRecPhone = (del?.recipient_contact || school.received_contact || school.contact_number || '').trim();
+            const deliveryPayload = del
+                ? {
+                    ...del,
+                    recipient_name: resolvedRecName,
+                    recipient_designation: resolvedRecPos,
+                    recipient_contact: resolvedRecPhone,
+                    signature_data: delSig,
+                    receiver_name: resolvedRecName,
+                    receiver_designation: resolvedRecPos,
+                    receiver_mobile: resolvedRecPhone,
+                    receiver_signature: delSig,
+                    has_signature: Boolean(delSig)
+                }
+                : {
                     id: null,
                     school_id: school.id,
                     school_code: school.school_id,
@@ -5008,13 +5024,23 @@ async function handleRequest(req, res) {
                     contract_no: school.contract_no || schoolProject?.contract_no || '',
                     lot_no: school.lot_no,
                     delivery_status: school.delivery_status,
-                    recipient_name: school.received_by || school.contact_person || '',
-                    recipient_designation: school.received_position || school.contact_position || '',
-                    recipient_contact: school.received_contact || school.contact_number || '',
+                    recipient_name: resolvedRecName,
+                    recipient_designation: resolvedRecPos,
+                    recipient_contact: resolvedRecPhone,
+                    signature_data: null,
+                    receiver_name: resolvedRecName,
+                    receiver_designation: resolvedRecPos,
+                    receiver_mobile: resolvedRecPhone,
+                    receiver_signature: null,
+                    has_signature: false,
                     date_received: school.date_received || '',
                     remarks: school.remarks || '',
                     authorization: school.authorization || ''
-                },
+                };
+            return sendJson(res, {
+                project: schoolProject || activeProject,
+                school: { ...enrichedSchool, project_code: schoolProject?.code || activeProject.code, project_name: schoolProject?.name || activeProject.name },
+                delivery: deliveryPayload,
                 delivery_photos: resolvedPhotos.filter(p => p.section === 'delivery'),
                 id_photos: resolvedPhotos.filter(p => p.section === 'signatory_id')
             });
@@ -5790,7 +5816,7 @@ async function handleRequest(req, res) {
     if (pathname === '/schools' || pathname.startsWith('/schools/')) {
         return sendHtml(res, renderView('schools/index.blade.php', {}, authUser, pageProjectCtx));
     }
-    if (pathname === '/pod-audit' || pathname.startsWith('/pod-audit/')) {
+    if (pathname === '/pod-audit' || pathname.startsWith('/pod-audit/') || pathname === '/admin/pod-audit' || pathname.startsWith('/admin/pod-audit/')) {
         return sendHtml(res, renderView('pod-audit/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/iar-custody' || pathname.startsWith('/iar-custody/')) {

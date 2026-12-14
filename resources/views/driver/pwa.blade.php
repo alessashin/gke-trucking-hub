@@ -572,7 +572,7 @@
                             :class="currentSection === 'A' ? 'border-royal-600 text-royal-600' : (isDark ? 'text-slate-400 border-transparent' : 'text-slate-500 border-transparent')">
                         Section A: Delivery (<span x-text="deliverySlots.filter(s => s.photoData).length"></span>/4)
                     </button>
-                    <button @click="currentSection = 'B'; if (!selectedSlot || !selectedSlot.code.startsWith('ID-')) selectedSlot = idSlots[0]"
+                    <button @click="currentSection = 'B'; if (!selectedSlot || !selectedSlot.code.startsWith('ID-')) selectedSlot = idSlots[0]; $nextTick(() => renderSignatureToCanvas())"
                             class="flex-1 py-2 text-center border-b-2 transition"
                             :class="currentSection === 'B' ? 'border-royal-600 text-royal-600' : (isDark ? 'text-slate-400 border-transparent' : 'text-slate-500 border-transparent')">
                         Section B: Signatory IDs (<span x-text="idSlots.filter(s => s.photoData).length"></span>/3)
@@ -657,16 +657,22 @@
                     </div>
                 </div>
 
-                <!-- Receiver Sign-Off Details & Digital Signature (auto-saved into IndexedDB draft_pods) -->
-                <div class="rounded-xl p-3 border space-y-2.5"
+                <!-- Receiver Sign-Off Details & Digital Signature (Section B only — auto-saved into IndexedDB draft_pods) -->
+                <div x-show="currentSection === 'B'" x-cloak
+                     class="rounded-xl p-3 border space-y-2.5"
                      :class="isDark ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'">
-                    <div class="flex items-center justify-between gap-2">
-                        <span class="text-[11px] font-black uppercase tracking-wider text-royal-600 dark:text-blue-300">
-                            Receiver Sign-Off &amp; Signature
-                        </span>
-                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full"
-                              :class="signatureData ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'"
-                              x-text="signatureData ? '✓ Signature Saved' : 'Optional / Tap to sign'"></span>
+                    <div class="space-y-0.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[11px] font-black uppercase tracking-wider text-royal-600 dark:text-blue-300">
+                                Receiver Sign-Off &amp; Signature
+                            </span>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                                  :class="signatureData ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'"
+                                  x-text="signatureData ? '✓ Signature Saved' : 'Optional / Tap to sign'"></span>
+                        </div>
+                        <p class="text-[11px] font-medium" :class="isDark ? 'text-slate-400' : 'text-slate-500'">
+                            Digital handover receipt for HQ audit &amp; billing verification
+                        </p>
                     </div>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
@@ -3030,6 +3036,10 @@
                         recipient_designation: recipientDesignation,
                         recipient_contact: recipientContact,
                         signature_data: sigData,
+                        receiver_name: recipientName,
+                        receiver_designation: recipientDesignation,
+                        receiver_mobile: recipientContact,
+                        receiver_signature: sigData,
                         total_cartons: this.activeSchool.cartons,
                         delivery_photos: this.deliverySlots.filter(s => this.isValidPhotoDataUri(s.photoData)).map(s => ({
                             code: s.code,

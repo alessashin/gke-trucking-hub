@@ -150,6 +150,9 @@
                                         <template x-if="s.rejected_photos_count > 0">
                                             <span class="text-rose-700" x-text="' • ' + s.rejected_photos_count + ' Rejected'"></span>
                                         </template>
+                                        <template x-if="s.has_signature">
+                                            <span class="text-indigo-700"> &bull; ✓ Signed</span>
+                                        </template>
                                     </div>
                                 </td>
                                 <td class="py-3 px-4 max-w-[220px]">
@@ -386,6 +389,81 @@
                                     </div>
                                 </div>
                             </template>
+                        </div>
+                    </div>
+                    <!-- HQ AUDIT ONLY: RECEIVER SIGN-OFF & DIGITAL SIGNATURE (Excluded from 2-Page DepEd PDF Collage) -->
+                    <div class="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50/60 via-white to-slate-50 p-5 space-y-4">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-indigo-100">
+                            <div>
+                                <div class="flex items-center gap-2">
+                                    <i data-lucide="pen-tool" class="w-4 h-4 text-indigo-700"></i>
+                                    <h4 class="text-xs font-black uppercase tracking-wider text-indigo-950">
+                                        Receiver Sign-Off &amp; Digital Handover Receipt
+                                    </h4>
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase"
+                                          :class="(selectedDelivery?.receiver_signature || selectedDelivery?.signature_data) ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'"
+                                          x-text="(selectedDelivery?.receiver_signature || selectedDelivery?.signature_data) ? '✓ Digital Signature On File' : 'No Signature Captured'"></span>
+                                </div>
+                                <p class="text-[11px] text-slate-500 mt-0.5">
+                                    Digital handover receipt for HQ audit &amp; billing verification &mdash; kept in Admin POD Audit only (excluded from printed 2-Page DepEd PDF Collage).
+                                </p>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                            <!-- Receiver Metadata -->
+                            <div class="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                                <div class="p-3 bg-white rounded-xl border border-slate-200/80">
+                                    <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Received By (Name)</span>
+                                    <span class="block mt-1 font-bold text-slate-900"
+                                          x-text="selectedDelivery?.receiver_name || selectedDelivery?.recipient_name || selectedSchool.received_by || selectedSchool.contact_person || 'Not recorded'"></span>
+                                </div>
+                                <div class="p-3 bg-white rounded-xl border border-slate-200/80">
+                                    <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Position / Designation</span>
+                                    <span class="block mt-1 font-bold text-slate-900"
+                                          x-text="selectedDelivery?.receiver_designation || selectedDelivery?.recipient_designation || selectedSchool.received_position || selectedSchool.contact_position || 'Not recorded'"></span>
+                                </div>
+                                <div class="p-3 bg-white rounded-xl border border-slate-200/80">
+                                    <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Receiver Mobile Number</span>
+                                    <template x-if="selectedDelivery?.receiver_mobile || selectedDelivery?.recipient_contact || selectedSchool.received_contact || selectedSchool.contact_number">
+                                        <a :href="'tel:' + (selectedDelivery?.receiver_mobile || selectedDelivery?.recipient_contact || selectedSchool.received_contact || selectedSchool.contact_number)"
+                                           class="inline-flex items-center gap-1.5 mt-1 font-mono font-bold text-royal-700 hover:underline">
+                                            <span x-text="selectedDelivery?.receiver_mobile || selectedDelivery?.recipient_contact || selectedSchool.received_contact || selectedSchool.contact_number"></span>
+                                        </a>
+                                    </template>
+                                    <template x-if="!(selectedDelivery?.receiver_mobile || selectedDelivery?.recipient_contact || selectedSchool.received_contact || selectedSchool.contact_number)">
+                                        <span class="block mt-1 font-semibold text-slate-400">Not recorded</span>
+                                    </template>
+                                </div>
+                                <div class="p-3 bg-white rounded-xl border border-slate-200/80">
+                                    <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Delivered / Signed Timestamp</span>
+                                    <span class="block mt-1 font-mono font-bold text-slate-800"
+                                          x-text="selectedDelivery?.delivered_at || selectedDelivery?.date_received || selectedSchool.date_received || 'Pending'"></span>
+                                </div>
+                            </div>
+
+                            <!-- Digital Signature Pad Preview -->
+                            <div class="lg:col-span-5 flex flex-col justify-between p-3 bg-white rounded-xl border border-slate-200/80">
+                                <div class="flex items-center justify-between text-[10px] mb-2">
+                                    <span class="font-bold uppercase tracking-wider text-slate-400">Receiver Digital Signature</span>
+                                    <span x-show="selectedDelivery?.receiver_signature || selectedDelivery?.signature_data"
+                                          class="text-indigo-700 font-bold">HQ Audit Copy</span>
+                                </div>
+                                <template x-if="selectedDelivery?.receiver_signature || selectedDelivery?.signature_data">
+                                    <div @click="openLightbox({ slot_code: 'SIGNATURE', slot_label: 'Receiver Digital Signature — ' + (selectedDelivery?.receiver_name || selectedDelivery?.recipient_name || selectedSchool.school_name), watermarked_path: selectedDelivery?.receiver_signature || selectedDelivery?.signature_data })"
+                                         class="h-28 rounded-lg border border-slate-200 bg-white flex items-center justify-center p-2 cursor-zoom-in hover:border-indigo-400 transition">
+                                        <img :src="selectedDelivery?.receiver_signature || selectedDelivery?.signature_data"
+                                             alt="Receiver Digital Signature"
+                                             class="max-h-full max-w-full object-contain" />
+                                    </div>
+                                </template>
+                                <template x-if="!(selectedDelivery?.receiver_signature || selectedDelivery?.signature_data)">
+                                    <div class="h-28 rounded-lg border border-dashed border-slate-200 bg-slate-50 flex flex-col items-center justify-center text-center px-3 text-[11px] text-slate-400">
+                                        <span class="font-semibold text-slate-500">No e-signature captured yet</span>
+                                        <span class="text-[10px] mt-0.5">Captured in Driver Portal Section B during handover</span>
+                                    </div>
+                                </template>
+                            </div>
                         </div>
                     </div>
                 </div>
