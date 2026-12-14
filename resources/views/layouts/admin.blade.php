@@ -200,6 +200,15 @@
                     <span class="px-2 py-0.5 text-[10px] font-bold text-amber-900 bg-amber-400 rounded-full">Review</span>
                 </a>
 
+                <a href="/admin/photo-archive" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                   :class="currentPath.includes('/photo-archive') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
+                    <div class="flex items-center gap-3">
+                        <i data-lucide="folder-archive" class="w-4 h-4"></i>
+                        <span>Photo Archive</span>
+                    </div>
+                    <span class="px-1.5 py-0.5 text-[9px] font-bold text-blue-100 bg-blue-500/30 rounded">ZIP</span>
+                </a>
+
                 <a href="/iar-custody" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.includes('/iar-custody') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">

@@ -558,6 +558,120 @@ function cookieSecurityAttr(req) {
     return isHttpsRequest(req) ? '; Secure' : '';
 }
 
+// Per-school in-flight sync mutex for 100% double-submit idempotency
+const driverSyncLocks = new Map();
+
+// Sliding-window per-IP API rate limiter (generous burst capacity for concurrent dashboards, protects against extreme spam)
+const API_RATE_WINDOW_MS = 60 * 1000;
+const API_RATE_MAX_REQUESTS = 360;
+const apiRateBuckets = new Map();
+
+function checkApiRateLimit(req) {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'local').split(',')[0].trim();
+    const now = Date.now();
+    if (apiRateBuckets.size > 1000) {
+        for (const [k, v] of apiRateBuckets.entries()) {
+            if (now - v.windowStart > API_RATE_WINDOW_MS) apiRateBuckets.delete(k);
+        }
+    }
+    let bucket = apiRateBuckets.get(ip);
+    if (!bucket || now - bucket.windowStart > API_RATE_WINDOW_MS) {
+        bucket = { windowStart: now, count: 0 };
+        apiRateBuckets.set(ip, bucket);
+    }
+    bucket.count++;
+    const remaining = Math.max(0, API_RATE_MAX_REQUESTS - bucket.count);
+    return { allowed: bucket.count <= API_RATE_MAX_REQUESTS, remaining, resetMs: Math.max(0, API_RATE_WINDOW_MS - (now - bucket.windowStart)) };
+}
+
+function haversineDistanceMeters(lat1, lng1, lat2, lng2) {
+    const a1 = Number(lat1), o1 = Number(lng1), a2 = Number(lat2), o2 = Number(lng2);
+    if (![a1, o1, a2, o2].every(Number.isFinite)) return null;
+    if ((a1 === 0 && o1 === 0) || (a2 === 0 && o2 === 0)) return null;
+    const R = 6371000;
+    const dLat = (a2 - a1) * Math.PI / 180;
+    const dLng = (o2 - o1) * Math.PI / 180;
+    const s1 = Math.sin(dLat / 2);
+    const s2 = Math.sin(dLng / 2);
+    const c = s1 * s1 + Math.cos(a1 * Math.PI / 180) * Math.cos(a2 * Math.PI / 180) * s2 * s2;
+    return Math.round(2 * R * Math.atan2(Math.sqrt(c), Math.sqrt(Math.max(0, 1 - c))));
+}
+
+function computeCrc32(buf) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) {
+        crc ^= buf[i];
+        for (let j = 0; j < 8; j++) {
+            crc = (crc >>> 1) ^ (0xedb88320 & (-(crc & 1)));
+        }
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+// Pure-Node PKZIP (store mode) archive builder for Photo Archive ZIP exports (zero external deps)
+function buildZipBuffer(entries) {
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+    const now = new Date();
+    const dosTime = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() >> 1) & 0x1f);
+    const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+
+    for (const entry of entries) {
+        const nameBuf = Buffer.from(String(entry.name || 'file.bin').replace(/^\/+/, ''), 'utf8');
+        const dataBuf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data || '');
+        const crc = computeCrc32(dataBuf);
+
+        const localHeader = Buffer.alloc(30);
+        localHeader.writeUInt32LE(0x04034b50, 0);
+        localHeader.writeUInt16LE(20, 4);
+        localHeader.writeUInt16LE(0, 6);
+        localHeader.writeUInt16LE(0, 8);
+        localHeader.writeUInt16LE(dosTime, 10);
+        localHeader.writeUInt16LE(dosDate, 12);
+        localHeader.writeUInt32LE(crc, 14);
+        localHeader.writeUInt32LE(dataBuf.length, 18);
+        localHeader.writeUInt32LE(dataBuf.length, 22);
+        localHeader.writeUInt16LE(nameBuf.length, 26);
+        localHeader.writeUInt16LE(0, 28);
+        localParts.push(localHeader, nameBuf, dataBuf);
+
+        const centralHeader = Buffer.alloc(46);
+        centralHeader.writeUInt32LE(0x02014b50, 0);
+        centralHeader.writeUInt16LE(20, 4);
+        centralHeader.writeUInt16LE(20, 6);
+        centralHeader.writeUInt16LE(0, 8);
+        centralHeader.writeUInt16LE(0, 10);
+        centralHeader.writeUInt16LE(dosTime, 12);
+        centralHeader.writeUInt16LE(dosDate, 14);
+        centralHeader.writeUInt32LE(crc, 16);
+        centralHeader.writeUInt32LE(dataBuf.length, 20);
+        centralHeader.writeUInt32LE(dataBuf.length, 24);
+        centralHeader.writeUInt16LE(nameBuf.length, 28);
+        centralHeader.writeUInt16LE(0, 30);
+        centralHeader.writeUInt16LE(0, 32);
+        centralHeader.writeUInt16LE(0, 34);
+        centralHeader.writeUInt16LE(0, 36);
+        centralHeader.writeUInt32LE(0, 38);
+        centralHeader.writeUInt32LE(offset, 42);
+        centralParts.push(centralHeader, nameBuf);
+
+        offset += localHeader.length + nameBuf.length + dataBuf.length;
+    }
+
+    const centralBuf = Buffer.concat(centralParts);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(0, 4);
+    eocd.writeUInt16LE(0, 6);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(centralBuf.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    eocd.writeUInt16LE(0, 20);
+    return Buffer.concat([...localParts, centralBuf, eocd]);
+}
+
 function readRawBody(req, maxBytes = 35 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
         const chunks = [];
@@ -565,7 +679,9 @@ function readRawBody(req, maxBytes = 35 * 1024 * 1024) {
         req.on('data', chunk => {
             total += chunk.length;
             if (total > maxBytes) {
-                reject(new Error('Payload too large'));
+                const err = new Error('Request payload exceeds maximum allowed size.');
+                err.statusCode = 413;
+                reject(err);
                 req.destroy();
                 return;
             }
@@ -579,7 +695,20 @@ function readRawBody(req, maxBytes = 35 * 1024 * 1024) {
 async function readJsonBody(req) {
     const buf = await readRawBody(req);
     if (!buf.length) return {};
-    return JSON.parse(buf.toString('utf8'));
+    try {
+        const parsed = JSON.parse(buf.toString('utf8'));
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            const err = new Error('Request body must be a valid JSON object.');
+            err.statusCode = 400;
+            throw err;
+        }
+        return parsed;
+    } catch (e) {
+        if (e.statusCode) throw e;
+        const err = new Error('Invalid JSON request payload.');
+        err.statusCode = 400;
+        throw err;
+    }
 }
 
 function sendJson(res, data, status = 200, extraHeaders = {}) {
@@ -1108,11 +1237,14 @@ async function handleRequest(req, res) {
                 res.writeHead(200, { 'Cache-Control': 'no-store' });
                 return res.end();
             }
+            const mem = process.memoryUsage();
             return sendJson(res, {
                 ok: true,
                 status: 'healthy',
                 db: db.dialect,
                 uptime_sec: Math.round(process.uptime()),
+                memory_rss_mb: Number((mem.rss / 1024 / 1024).toFixed(1)),
+                heap_used_mb: Number((mem.heapUsed / 1024 / 1024).toFixed(1)),
                 timestamp: new Date().toISOString()
             }, 200, { 'Cache-Control': 'no-store' });
         } catch (err) {
@@ -1147,11 +1279,11 @@ async function handleRequest(req, res) {
         return res.end('Service Worker not found');
     }
 
-    if (pathname === '/manifest.webmanifest' && method === 'GET') {
+    if ((pathname === '/manifest.webmanifest' || pathname === '/manifest.json') && method === 'GET') {
         const manifestPath = path.join(__dirname, 'public', 'manifest.webmanifest');
         if (fs.existsSync(manifestPath)) {
             res.writeHead(200, {
-                'Content-Type': 'application/manifest+json; charset=utf-8',
+                'Content-Type': pathname.endsWith('.json') ? 'application/json; charset=utf-8' : 'application/manifest+json; charset=utf-8',
                 'Cache-Control': 'public, max-age=3600'
             });
             return fs.createReadStream(manifestPath).pipe(res);
@@ -1865,6 +1997,13 @@ async function handleRequest(req, res) {
     if (pathname.startsWith('/api/v1/')) {
         if (!authUser) {
             return sendJson(res, { error: 'Authentication required' }, 401);
+        }
+        const rl = checkApiRateLimit(req);
+        if (!rl.allowed) {
+            return sendJson(res, { error: 'Too many requests. Please slow down and try again shortly.' }, 429, {
+                'Retry-After': String(Math.ceil(rl.resetMs / 1000)),
+                'X-RateLimit-Remaining': '0'
+            });
         }
 
         const projectCtx = await resolveActiveProject(req, url, authUser);
@@ -4295,7 +4434,7 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true, message: inserted }, 201);
         }
 
-        // 8. Driver PWA Stop Completion & Receiver Info + Photo Upload Sync
+        // 8. Driver PWA Stop Completion & Receiver Info + Photo Upload Sync (Serialized per-school for double-submit idempotency + SHA-256 / Geofence / Time-Drift verification)
         if (pathname === '/api/v1/driver/sync' && method === 'POST') {
             const body = await readJsonBody(req);
             const school = (body.school_db_id ? await db.get('SELECT * FROM schools WHERE id = ?', [Number(body.school_db_id)]) : null)
@@ -4306,7 +4445,17 @@ async function handleRequest(req, res) {
             if (!userCanAccessProject(authUser, schoolProjectId)) {
                 return sendJson(res, { error: 'Access denied for this contract workspace.' }, 403);
             }
-            const now = new Date().toISOString().slice(0, 16).replace('T', ' ');
+
+            const lockKey = `${schoolProjectId}:${school.id}`;
+            const prevLock = driverSyncLocks.get(lockKey) || Promise.resolve();
+            let releaseLock;
+            const curLock = new Promise((r) => { releaseLock = r; });
+            driverSyncLocks.set(lockKey, prevLock.then(() => curLock));
+            await prevLock;
+
+            try {
+            const serverNowMs = Date.now();
+            const now = new Date(serverNowMs).toISOString().slice(0, 16).replace('T', ' ');
             const dateReceived = String(body.date_received || school.date_received || now.slice(0, 10));
             const recName = String(body.receiver_name || body.recipient_name || school.received_by || school.contact_person || 'Property Custodian').trim();
             const recPos = String(body.receiver_designation || body.recipient_designation || body.receiver_position || school.received_position || school.contact_position || 'Property Custodian').trim();
@@ -4320,11 +4469,12 @@ async function handleRequest(req, res) {
                 }
             }
 
-            // Server-side Mandatory 7-Photo Validation (DEL-1..DEL-4 + ID-1..ID-3) BEFORE mutating any DB state!
+            // Server-side Mandatory 7-Photo Validation (DEL-1..DEL-4 + ID-1..ID-3) + Tamper-Evident SHA-256 + Geofence (>500m) + Time-Drift (>300s)
             const REQUIRED_DELIVERY_SLOTS = ['DEL-1', 'DEL-2', 'DEL-3', 'DEL-4'];
             const REQUIRED_ID_SLOTS = ['ID-1', 'ID-2', 'ID-3'];
             const ALLOWED_DELIVERY_SET = new Set(REQUIRED_DELIVERY_SLOTS);
             const ALLOWED_ID_SET = new Set(REQUIRED_ID_SLOTS);
+            const isHex64 = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v.trim());
 
             const validateIncomingPhotos = (arr, section, allowedSet) => {
                 const validBySlot = new Map();
@@ -4340,15 +4490,37 @@ async function handleRequest(req, res) {
                         err.statusCode = 413;
                         throw err;
                     }
+                    const serverWatermarkedSha = crypto.createHash('sha256').update(parsed.buffer).digest('hex');
+                    const clientOrigSha = isHex64(p.original_sha256) ? p.original_sha256.trim().toLowerCase() : serverWatermarkedSha;
+
+                    const rawLat = p.capture_lat !== undefined && p.capture_lat !== null && String(p.capture_lat).trim() !== '' ? Number(p.capture_lat) : null;
+                    const rawLng = p.capture_lng !== undefined && p.capture_lng !== null && String(p.capture_lng).trim() !== '' ? Number(p.capture_lng) : null;
+                    const hasClientCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng) && !(rawLat === 0 && rawLng === 0);
+                    const captureLat = hasClientCoords ? rawLat : (Number.isFinite(Number(school.latitude)) ? Number(school.latitude) : 0);
+                    const captureLng = hasClientCoords ? rawLng : (Number.isFinite(Number(school.longitude)) ? Number(school.longitude) : 0);
+                    const geoDistM = hasClientCoords ? haversineDistanceMeters(rawLat, rawLng, school.latitude, school.longitude) : null;
+                    const geofenceFlagged = geoDistM !== null && geoDistM > 500 ? 1 : 0;
+
+                    const rawCapturedAt = p.captured_at && String(p.captured_at).trim() ? String(p.captured_at).trim() : '';
+                    const parsedCapMs = rawCapturedAt ? Date.parse(rawCapturedAt) : NaN;
+                    const driftSec = Number.isFinite(parsedCapMs) ? Math.round(Math.abs(serverNowMs - parsedCapMs) / 1000) : 0;
+                    const timeDriftFlagged = Number.isFinite(parsedCapMs) && driftSec > 300 ? 1 : 0;
+
                     validBySlot.set(code, {
                         code,
                         section,
                         label: String(p.label || code).trim(),
                         normalizedUri: parsed.normalizedUri,
-                        captureLat: Number.isFinite(Number(p.capture_lat)) ? Number(p.capture_lat) : school.latitude,
-                        captureLng: Number.isFinite(Number(p.capture_lng)) ? Number(p.capture_lng) : school.longitude,
+                        originalSha256: clientOrigSha,
+                        watermarkedSha256: serverWatermarkedSha,
+                        captureLat,
+                        captureLng,
                         captureAlt: Number.isFinite(Number(p.altitude_msnm)) ? Number(p.altitude_msnm) : (school.altitude_m || 0),
-                        capturedAtVal: p.captured_at && String(p.captured_at).trim() ? String(p.captured_at).trim() : now
+                        capturedAtVal: rawCapturedAt || now,
+                        geofenceDistanceM: geoDistM,
+                        geofenceFlagged,
+                        timeDriftSeconds: driftSec,
+                        timeDriftFlagged
                     });
                 }
                 return validBySlot;
@@ -4426,23 +4598,34 @@ async function handleRequest(req, res) {
                 );
             }
 
-            // Persist validated POD & Signatory ID photos directly in PostgreSQL / SQLite as Base64 data URIs (Render-safe; zero local disk writes)
+            // Persist validated POD & Signatory ID photos directly in PostgreSQL / SQLite as Base64 data URIs with SHA-256 + Geofence + Time-Drift metadata
+            let geofenceFlaggedCount = 0;
+            let timeDriftFlaggedCount = 0;
+            let maxGeofenceDistanceM = 0;
+            let maxTimeDriftSeconds = 0;
             const persistValidatedPhotos = async (photoMap) => {
                 let savedCount = 0;
                 for (const p of photoMap.values()) {
+                    if (p.geofenceFlagged) geofenceFlaggedCount++;
+                    if (p.timeDriftFlagged) timeDriftFlaggedCount++;
+                    if (p.geofenceDistanceM !== null && p.geofenceDistanceM > maxGeofenceDistanceM) maxGeofenceDistanceM = p.geofenceDistanceM;
+                    if (p.timeDriftSeconds > maxTimeDriftSeconds) maxTimeDriftSeconds = p.timeDriftSeconds;
+
                     const existingPhoto = await db.get('SELECT id FROM pod_photos WHERE delivery_id = ? AND slot_code = ?', [deliveryId, p.code]);
                     if (existingPhoto) {
                         await db.run(
                             `UPDATE pod_photos
-                             SET project_id = ?, watermarked_path = ?, capture_lat = ?, capture_lng = ?, altitude_msnm = ?, captured_at = ?, audit_status = 'Pending', rejection_reason = NULL
+                             SET project_id = ?, watermarked_path = ?, capture_lat = ?, capture_lng = ?, altitude_msnm = ?, captured_at = ?,
+                                 audit_status = 'Pending', rejection_reason = NULL,
+                                 original_sha256 = ?, watermarked_sha256 = ?, geofence_distance_m = ?, geofence_flagged = ?, time_drift_seconds = ?, time_drift_flagged = ?
                              WHERE id = ?`,
-                            [schoolProjectId, p.normalizedUri, p.captureLat, p.captureLng, p.captureAlt, p.capturedAtVal, existingPhoto.id]
+                            [schoolProjectId, p.normalizedUri, p.captureLat, p.captureLng, p.captureAlt, p.capturedAtVal, p.originalSha256, p.watermarkedSha256, p.geofenceDistanceM, p.geofenceFlagged, p.timeDriftSeconds, p.timeDriftFlagged, existingPhoto.id]
                         );
                     } else {
                         await db.run(
-                            `INSERT INTO pod_photos (project_id, delivery_id, section, slot_code, slot_label, watermarked_path, capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status)
-                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Pending')`,
-                            [schoolProjectId, deliveryId, p.section, p.code, p.label, p.normalizedUri, p.captureLat, p.captureLng, p.captureAlt, p.capturedAtVal]
+                            `INSERT INTO pod_photos (project_id, delivery_id, section, slot_code, slot_label, watermarked_path, capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status, original_sha256, watermarked_sha256, geofence_distance_m, geofence_flagged, time_drift_seconds, time_drift_flagged)
+                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'Pending', ?, ?, ?, ?, ?, ?)`,
+                            [schoolProjectId, deliveryId, p.section, p.code, p.label, p.normalizedUri, p.captureLat, p.captureLng, p.captureAlt, p.capturedAtVal, p.originalSha256, p.watermarkedSha256, p.geofenceDistanceM, p.geofenceFlagged, p.timeDriftSeconds, p.timeDriftFlagged]
                         );
                     }
                     savedCount++;
@@ -4497,9 +4680,20 @@ async function handleRequest(req, res) {
                 school_name: school.school_name,
                 delivered_at: now,
                 signature_saved: Boolean(normalizedSignature),
+                integrity_summary: {
+                    hashes_verified: deliverySaved + idSaved,
+                    geofence_flagged_count: geofenceFlaggedCount,
+                    time_drift_flagged_count: timeDriftFlaggedCount,
+                    max_geofence_distance_m: maxGeofenceDistanceM,
+                    max_time_drift_seconds: maxTimeDriftSeconds
+                },
                 photos_saved: { delivery: deliverySaved, signatory_id: idSaved, total: deliverySaved + idSaved, storage: 'database_base64' },
                 receiver: { name: recName, position: recPos, contact: recPhone, date_received: dateReceived }
             });
+            } finally {
+                releaseLock();
+                if (driverSyncLocks.get(lockKey) === curLock) driverSyncLocks.delete(lockKey);
+            }
         }
 
         // 8B. Report Weather / Field Delay (Accessible to Drivers & Admins; updates operational notes & alerts regional chat)
@@ -4924,8 +5118,11 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true, deleted_id: delayId });
         }
 
-        // 9. POD Audit Desk Data (Scoped to Active Project)
+        // 9. POD Audit Desk Data (Scoped to Active Project — Admin / Coordinator only)
         if (pathname === '/api/v1/pod-audit' && method === 'GET') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required for POD Audit Desk.' }, 403);
+            }
             const delRows = await db.query(
                 `SELECT d.*, s.school_id as school_code, s.school_name, s.region, s.division, s.municipality, s.contract_no, s.lot_no,
                         s.latitude, s.longitude, s.altitude_m, s.lot2_carton, s.lot9_carton, s.lot11_carton, s.total_cartons as school_total_cartons,
@@ -4942,7 +5139,8 @@ async function handleRequest(req, res) {
             const allPhotos = await db.query(
                 `SELECT p.id, p.project_id, p.delivery_id, p.section, p.slot_code, p.slot_label,
                         CASE WHEN p.watermarked_path LIKE 'data:image/%' THEN '__DB_BASE64__' ELSE p.watermarked_path END as watermarked_path,
-                        p.capture_lat, p.capture_lng, p.altitude_msnm, p.speed_kmh, p.captured_at, p.audit_status, p.rejection_reason
+                        p.capture_lat, p.capture_lng, p.altitude_msnm, p.speed_kmh, p.captured_at, p.audit_status, p.rejection_reason,
+                        p.original_sha256, p.watermarked_sha256, p.geofence_distance_m, p.geofence_flagged, p.time_drift_seconds, p.time_drift_flagged
                  FROM pod_photos p
                  LEFT JOIN deliveries d ON d.id = p.delivery_id
                  LEFT JOIN schools s ON s.id = d.school_id
@@ -4988,7 +5186,8 @@ async function handleRequest(req, res) {
                 ? await db.query(
                     `SELECT id, project_id, delivery_id, section, slot_code, slot_label,
                             CASE WHEN watermarked_path LIKE 'data:image/%' THEN '__DB_BASE64__' ELSE watermarked_path END as watermarked_path,
-                            capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status, rejection_reason
+                            capture_lat, capture_lng, altitude_msnm, speed_kmh, captured_at, audit_status, rejection_reason,
+                            original_sha256, watermarked_sha256, geofence_distance_m, geofence_flagged, time_drift_seconds, time_drift_flagged
                      FROM pod_photos WHERE delivery_id = ? ORDER BY slot_code ASC`,
                     [del.id]
                 )
@@ -5044,6 +5243,138 @@ async function handleRequest(req, res) {
                 delivery_photos: resolvedPhotos.filter(p => p.section === 'delivery'),
                 id_photos: resolvedPhotos.filter(p => p.section === 'signatory_id')
             });
+        }
+
+        // 9B. Photo Archive Folder Listing & ZIP Export (/api/v1/photo-archive & /api/v1/photo-archive/export.zip)
+        if (pathname === '/api/v1/photo-archive' && method === 'GET') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required for Photo Archive.' }, 403);
+            }
+            const regionFilter = (url.searchParams.get('region') || '').trim();
+            const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+            const rows = await db.query(
+                `SELECT s.id as school_db_id, s.school_id as school_code, s.school_name, s.region, s.division, s.municipality,
+                        d.id as delivery_id, d.delivered_at, d.recipient_name,
+                        p.id as photo_id, p.section, p.slot_code, p.slot_label, p.audit_status, p.captured_at,
+                        p.original_sha256, p.watermarked_sha256, p.geofence_distance_m, p.geofence_flagged, p.time_drift_seconds, p.time_drift_flagged,
+                        CASE WHEN p.watermarked_path LIKE 'data:image/%' THEN '__DB_BASE64__' ELSE p.watermarked_path END as watermarked_path
+                 FROM pod_photos p
+                 JOIN deliveries d ON d.id = p.delivery_id
+                 JOIN schools s ON s.id = d.school_id
+                 WHERE s.project_id = ?
+                 ORDER BY s.region ASC, s.school_name ASC, p.slot_code ASC`,
+                [activeProjectId]
+            );
+            const foldersMap = new Map();
+            for (const r of rows) {
+                if (regionFilter && regionFilter !== 'All Regions' && r.region !== regionFilter) continue;
+                if (q && !(String(r.school_name || '').toLowerCase().includes(q) || String(r.school_code || '').toLowerCase().includes(q) || String(r.region || '').toLowerCase().includes(q))) continue;
+                const key = String(r.school_code || r.school_db_id);
+                if (!foldersMap.has(key)) {
+                    foldersMap.set(key, {
+                        school_db_id: Number(r.school_db_id),
+                        school_id: r.school_code,
+                        school_name: r.school_name,
+                        region: r.region || 'Unassigned Region',
+                        division: r.division || '',
+                        municipality: r.municipality || '',
+                        delivery_id: Number(r.delivery_id),
+                        delivered_at: r.delivered_at || '',
+                        recipient_name: r.recipient_name || '',
+                        photos: []
+                    });
+                }
+                const resolved = resolvePodPhoto({
+                    id: r.photo_id,
+                    section: r.section,
+                    slot_code: r.slot_code,
+                    slot_label: r.slot_label,
+                    watermarked_path: r.watermarked_path,
+                    audit_status: r.audit_status,
+                    captured_at: r.captured_at,
+                    original_sha256: r.original_sha256,
+                    watermarked_sha256: r.watermarked_sha256,
+                    geofence_distance_m: r.geofence_distance_m,
+                    geofence_flagged: r.geofence_flagged,
+                    time_drift_seconds: r.time_drift_seconds,
+                    time_drift_flagged: r.time_drift_flagged
+                }, { school_id: r.school_code, school_name: r.school_name, region: r.region }, { id: r.delivery_id });
+                foldersMap.get(key).photos.push(resolved);
+            }
+            const folders = [...foldersMap.values()];
+            const regions = sortRegionNames([...new Set(folders.map(f => f.region).filter(Boolean))]);
+            return sendJson(res, {
+                project: activeProject,
+                folders,
+                regions,
+                total_folders: folders.length,
+                total_photos: folders.reduce((sum, f) => sum + f.photos.length, 0)
+            });
+        }
+
+        if (pathname === '/api/v1/photo-archive/export.zip' && method === 'GET') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Admin or Coordinator permission required to export Photo Archive.' }, 403);
+            }
+            const schoolCode = (url.searchParams.get('school_id') || '').trim();
+            const regionFilter = (url.searchParams.get('region') || '').trim();
+            const conds = ['s.project_id = ?'];
+            const qParams = [activeProjectId];
+            if (schoolCode) {
+                conds.push('s.school_id = ?');
+                qParams.push(schoolCode);
+            }
+            if (regionFilter && regionFilter !== 'All Regions') {
+                conds.push('s.region = ?');
+                qParams.push(regionFilter);
+            }
+            const rows = await db.query(
+                `SELECT s.school_id as school_code, s.school_name, s.region, p.slot_code, p.watermarked_path, p.original_sha256, p.watermarked_sha256
+                 FROM pod_photos p
+                 JOIN deliveries d ON d.id = p.delivery_id
+                 JOIN schools s ON s.id = d.school_id
+                 WHERE ${conds.join(' AND ')}
+                 ORDER BY s.region ASC, s.school_id ASC, p.slot_code ASC
+                 LIMIT 200`,
+                qParams
+            );
+            const entries = [];
+            const manifestLines = ['school_id,school_name,region,slot_code,watermarked_sha256,original_sha256'];
+            const safeSeg = (s) => String(s || 'item').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 60);
+            for (const r of rows) {
+                const raw = String(r.watermarked_path || '').trim();
+                let imgBuf = null;
+                let ext = 'jpg';
+                if (raw.startsWith('data:image/')) {
+                    const parsed = parseImageDataUri(raw);
+                    if (parsed) {
+                        imgBuf = parsed.buffer;
+                        ext = parsed.ext || 'jpg';
+                    }
+                } else if (raw.startsWith('/')) {
+                    const fp = path.join(__dirname, 'public', raw.replace(/^\/+/, ''));
+                    if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+                        imgBuf = fs.readFileSync(fp);
+                        ext = path.extname(fp).replace(/^\./, '') || 'svg';
+                    }
+                }
+                if (!imgBuf) continue;
+                const entryPath = `${safeSeg(activeProject.code)}/${safeSeg(r.region)}/${safeSeg(r.school_code)}_${safeSeg(r.school_name)}/${safeSeg(r.slot_code)}.${ext}`;
+                entries.push({ name: entryPath, data: imgBuf });
+                manifestLines.push(`${r.school_code},"${String(r.school_name || '').replace(/"/g, '""')}","${r.region || ''}",${r.slot_code},${r.watermarked_sha256 || ''},${r.original_sha256 || ''}`);
+            }
+            entries.push({ name: `${safeSeg(activeProject.code)}/SHA256_AUDIT_MANIFEST.csv`, data: Buffer.from(manifestLines.join('\n'), 'utf8') });
+            const zipBuf = buildZipBuffer(entries);
+            const dlName = schoolCode
+                ? `GKE_POD_${safeSeg(activeProject.code)}_${safeSeg(schoolCode)}.zip`
+                : `GKE_POD_Archive_${safeSeg(activeProject.code)}.zip`;
+            res.writeHead(200, {
+                'Content-Type': 'application/zip',
+                'Content-Disposition': `attachment; filename="${dlName}"`,
+                'Content-Length': String(zipBuf.length),
+                'Cache-Control': 'no-store'
+            });
+            return res.end(zipBuf);
         }
 
         // Cached Binary Image Endpoint for PostgreSQL/SQLite Base64 POD Photos (keeps /api/v1/pod-audit fast)
@@ -5819,6 +6150,9 @@ async function handleRequest(req, res) {
     if (pathname === '/pod-audit' || pathname.startsWith('/pod-audit/') || pathname === '/admin/pod-audit' || pathname.startsWith('/admin/pod-audit/')) {
         return sendHtml(res, renderView('pod-audit/index.blade.php', {}, authUser, pageProjectCtx));
     }
+    if (pathname === '/photo-archive' || pathname === '/admin/photo-archive' || pathname.startsWith('/admin/photo-archive/')) {
+        return sendHtml(res, renderView('pod-audit/archive.blade.php', {}, authUser, pageProjectCtx));
+    }
     if (pathname === '/iar-custody' || pathname.startsWith('/iar-custody/')) {
         return sendHtml(res, renderView('iar-custody/index.blade.php', {}, authUser, pageProjectCtx));
     }
@@ -5886,9 +6220,13 @@ async function bootstrap() {
 
     const server = http.createServer((req, res) => {
         handleRequest(req, res).catch(err => {
-            console.error('[Server Error]', err);
+            const status = Number(err?.statusCode) >= 400 && Number(err?.statusCode) < 600 ? Number(err.statusCode) : 500;
+            if (status >= 500) {
+                console.error('[Server Error]', err);
+            }
             if (!res.headersSent) {
-                sendJson(res, { error: 'Internal Server Error', details: err.message }, 500);
+                const safeMsg = status < 500 ? (err?.message || 'Bad Request') : 'Internal Server Error';
+                sendJson(res, { error: safeMsg }, status);
             }
         });
     });

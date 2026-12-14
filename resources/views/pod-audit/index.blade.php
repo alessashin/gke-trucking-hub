@@ -246,6 +246,11 @@
                             <i data-lucide="check-check" class="w-4 h-4"></i>
                             <span>Approve All Photos</span>
                         </button>
+                        <a :href="'/api/v1/photo-archive/export.zip?school_id=' + encodeURIComponent(selectedSchool.school_id)"
+                           class="flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition">
+                            <i data-lucide="archive" class="w-4 h-4"></i>
+                            <span>Export ZIP</span>
+                        </a>
                         <a :href="'/reports/pdf-collage/' + encodeURIComponent(selectedDelivery?.id || selectedSchool.school_id)" target="_blank"
                            class="flex items-center gap-1.5 px-4 py-2 bg-royal-700 hover:bg-royal-800 text-white rounded-xl text-xs font-bold transition shadow-sm">
                             <i data-lucide="printer" class="w-4 h-4"></i>
@@ -311,6 +316,19 @@
 
                                     <div class="p-2.5 bg-white border-t border-slate-200 space-y-2">
                                         <p class="text-[10px] font-semibold text-slate-700 line-clamp-2" x-text="p.slot_label"></p>
+                                        <div class="flex flex-wrap items-center gap-1">
+                                            <span x-show="p.watermarked_sha256"
+                                                  :title="'SHA-256: ' + (p.watermarked_sha256 || '') + (p.original_sha256 ? ' | Orig: ' + p.original_sha256 : '')"
+                                                  class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-mono font-bold">
+                                                ✓ SHA-256
+                                            </span>
+                                            <span x-show="Number(p.geofence_flagged) === 1"
+                                                  class="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-800 text-[9px] font-bold"
+                                                  x-text="'⚠ Geofence ' + Math.round(p.geofence_distance_m || 0) + 'm'"></span>
+                                            <span x-show="Number(p.time_drift_flagged) === 1"
+                                                  class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[9px] font-bold"
+                                                  x-text="'⚠ Time Drift ' + Math.round((p.time_drift_seconds || 0) / 60) + 'm'"></span>
+                                        </div>
                                         <div x-show="p.rejection_reason" x-cloak class="p-1.5 bg-rose-50 border border-rose-200 rounded text-[10px] text-rose-800 font-semibold">
                                             Remark: <span x-text="p.rejection_reason"></span>
                                         </div>
@@ -373,6 +391,19 @@
                                     </div>
 
                                     <div class="p-2.5 bg-white border-t border-slate-200 space-y-2">
+                                        <div class="flex flex-wrap items-center gap-1">
+                                            <span x-show="p.watermarked_sha256"
+                                                  :title="'SHA-256: ' + (p.watermarked_sha256 || '') + (p.original_sha256 ? ' | Orig: ' + p.original_sha256 : '')"
+                                                  class="px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9px] font-mono font-bold">
+                                                ✓ SHA-256
+                                            </span>
+                                            <span x-show="Number(p.geofence_flagged) === 1"
+                                                  class="px-1.5 py-0.5 rounded bg-rose-100 border border-rose-300 text-rose-800 text-[9px] font-bold"
+                                                  x-text="'⚠ Geofence ' + Math.round(p.geofence_distance_m || 0) + 'm'"></span>
+                                            <span x-show="Number(p.time_drift_flagged) === 1"
+                                                  class="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[9px] font-bold"
+                                                  x-text="'⚠ Time Drift ' + Math.round((p.time_drift_seconds || 0) / 60) + 'm'"></span>
+                                        </div>
                                         <div x-show="p.rejection_reason" x-cloak class="p-1.5 bg-rose-50 border border-rose-200 rounded text-[10px] text-rose-800 font-semibold">
                                             Remark: <span x-text="p.rejection_reason"></span>
                                         </div>

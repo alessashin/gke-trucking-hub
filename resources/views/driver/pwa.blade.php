@@ -42,10 +42,10 @@
         window.__GKE_USER__ = {{ $authUserJson ?? 'null' }};
     </script>
 </head>
-<body class="h-full font-sans antialiased flex justify-center selection:bg-blue-600 selection:text-white">
+<body class="h-full overflow-x-hidden font-sans antialiased flex justify-center selection:bg-blue-600 selection:text-white">
 
     <!-- Mobile Screen Wrapper -->
-    <div class="w-full max-w-md flex flex-col h-full border-x shadow-2xl relative transition-colors duration-200"
+    <div class="w-full max-w-md flex flex-col h-full overflow-x-hidden border-x shadow-2xl relative transition-colors duration-200"
          :class="isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-300'">
 
         <!-- Top Header Status Bar -->
@@ -1293,7 +1293,9 @@
                     capture_lng: prev?.capture_lng ?? null,
                     altitude_msnm: prev?.altitude_msnm ?? null,
                     gps_source: prev?.gps_source || null,
-                    captured_at: prev?.captured_at || null
+                    captured_at: prev?.captured_at || null,
+                    original_sha256: prev?.original_sha256 || null,
+                    watermarked_sha256: prev?.watermarked_sha256 || null
                 };
             });
         }
@@ -2468,7 +2470,9 @@
                                 capture_lng: s.capture_lng,
                                 altitude_msnm: s.altitude_msnm,
                                 gps_source: s.gps_source,
-                                captured_at: s.captured_at
+                                captured_at: s.captured_at,
+                                original_sha256: s.original_sha256 || null,
+                                watermarked_sha256: s.watermarked_sha256 || null
                             };
                         }
                     }
@@ -2481,7 +2485,9 @@
                                 capture_lng: s.capture_lng,
                                 altitude_msnm: s.altitude_msnm,
                                 gps_source: s.gps_source,
-                                captured_at: s.captured_at
+                                captured_at: s.captured_at,
+                                original_sha256: s.original_sha256 || null,
+                                watermarked_sha256: s.watermarked_sha256 || null
                             };
                         }
                     }
@@ -2516,6 +2522,8 @@
                         target.altitude_msnm = slotObj.altitude_msnm;
                         target.gps_source = slotObj.gps_source;
                         target.captured_at = slotObj.captured_at;
+                        target.original_sha256 = slotObj.original_sha256 || null;
+                        target.watermarked_sha256 = slotObj.watermarked_sha256 || null;
                     }
                     await this.persistActiveStopDraft();
                 },
@@ -2855,7 +2863,27 @@
                     }
                 },
 
-                // Memory-safe camera capture: URL.createObjectURL + aspect-ratio resize (max 1024px) + JPEG 0.72 + real GPS watermark
+                async computeSha256Hex(bufferLike) {
+                    try {
+                        if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+                        const bytes = bufferLike instanceof Uint8Array ? bufferLike : new Uint8Array(bufferLike);
+                        const digest = await crypto.subtle.digest('SHA-256', bytes);
+                        return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+                    } catch (_) {
+                        return null;
+                    }
+                },
+
+                dataUriToUint8Array(dataUri) {
+                    const idx = String(dataUri || '').indexOf(',');
+                    if (idx < 0) return new Uint8Array(0);
+                    const bin = atob(dataUri.slice(idx + 1));
+                    const out = new Uint8Array(bin.length);
+                    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+                    return out;
+                },
+
+                // Memory-safe camera capture: URL.createObjectURL + aspect-ratio resize (max 1024px) + adaptive JPEG (<350 KB) + real GPS watermark + SHA-256 hashes
                 processCapturedPhoto(event) {
                     const file = event.target?.files?.[0];
                     if (event.target) event.target.value = ''; // Always reset so re-takes trigger @change
@@ -2865,6 +2893,7 @@
                     const targetSlot = this.selectedSlot;
                     const isDeliverySection = !targetSlot.code.startsWith('ID-');
                     const coords = this.resolveCaptureCoords();
+                    const origHashPromise = file.arrayBuffer().then(buf => this.computeSha256Hex(buf)).catch(() => null);
                     const objectUrl = URL.createObjectURL(file);
                     const img = new Image();
 
@@ -2890,11 +2919,22 @@
                                 this.drawWatermark(ctx, targetW, targetH, coords);
                             }
 
-                            const compressedUri = canvas.toDataURL('image/jpeg', 0.72);
+                            // Adaptive JPEG compression targeting <= 350 KB for fast mobile cellular uploads
+                            let quality = 0.72;
+                            let compressedUri = canvas.toDataURL('image/jpeg', quality);
+                            while (Math.round((compressedUri.length * 3) / 4 / 1024) > 350 && quality > 0.45) {
+                                quality = Number((quality - 0.1).toFixed(2));
+                                compressedUri = canvas.toDataURL('image/jpeg', quality);
+                            }
 
                             // Immediately release mobile GPU canvas memory
                             canvas.width = 1;
                             canvas.height = 1;
+
+                            const [origSha, wmSha] = await Promise.all([
+                                origHashPromise,
+                                this.computeSha256Hex(this.dataUriToUint8Array(compressedUri))
+                            ]);
 
                             targetSlot.photoData = compressedUri;
                             targetSlot.capture_lat = coords.lat;
@@ -2902,6 +2942,8 @@
                             targetSlot.altitude_msnm = coords.altitude;
                             targetSlot.gps_source = coords.source;
                             targetSlot.captured_at = new Date().toISOString();
+                            targetSlot.original_sha256 = origSha;
+                            targetSlot.watermarked_sha256 = wmSha;
 
                             await this.saveCurrentSlotToStopMap(targetSlot);
                             const approxKb = Math.round((compressedUri.length * 3) / 4 / 1024);
@@ -3049,7 +3091,9 @@
                             capture_lng: s.capture_lng ?? fallbackCoords.lng,
                             altitude_msnm: s.altitude_msnm ?? fallbackCoords.altitude,
                             gps_source: s.gps_source || fallbackCoords.source,
-                            captured_at: s.captured_at || new Date().toISOString()
+                            captured_at: s.captured_at || new Date().toISOString(),
+                            original_sha256: s.original_sha256 || null,
+                            watermarked_sha256: s.watermarked_sha256 || null
                         })),
                         id_photos: this.idSlots.filter(s => this.isValidPhotoDataUri(s.photoData)).map(s => ({
                             code: s.code,
@@ -3059,7 +3103,9 @@
                             capture_lng: s.capture_lng ?? fallbackCoords.lng,
                             altitude_msnm: s.altitude_msnm ?? fallbackCoords.altitude,
                             gps_source: s.gps_source || fallbackCoords.source,
-                            captured_at: s.captured_at || new Date().toISOString()
+                            captured_at: s.captured_at || new Date().toISOString(),
+                            original_sha256: s.original_sha256 || null,
+                            watermarked_sha256: s.watermarked_sha256 || null
                         }))
                     };
                     const totalPhotosCount = payload.delivery_photos.length + payload.id_photos.length;

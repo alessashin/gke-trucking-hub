@@ -70,7 +70,7 @@ function isCacheableApiGet(pathname) {
 
 function isStaticAsset(url) {
     const p = url.pathname;
-    if (p.startsWith('/assets/') || p.startsWith('/uploads/') || p.startsWith('/images/') || p === '/cleangkelogo.png' || p === '/gkelogo.jpg' || p === '/manifest.webmanifest') {
+    if (p.startsWith('/assets/') || p.startsWith('/uploads/') || p.startsWith('/images/') || p === '/cleangkelogo.png' || p === '/gkelogo.jpg' || p === '/manifest.webmanifest' || p === '/manifest.json') {
         return true;
     }
     return (
