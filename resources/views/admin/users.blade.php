@@ -27,7 +27,7 @@
                 <i data-lucide="shield-check" class="w-4 h-4"></i>
                 <span>Users &amp; Roles (<span x-text="users.length"></span>)</span>
             </button>
-            <button @click="activeTab = 'database'; loadTable(selectedTable)"
+            <button x-show="isSuperAdmin" @click="activeTab = 'database'; loadTable(selectedTable)"
                     class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
                     :class="activeTab === 'database' ? 'bg-white text-royal-900 shadow-md' : 'bg-white/10 text-white hover:bg-white/20'">
                 <i data-lucide="database" class="w-4 h-4"></i>
@@ -79,7 +79,7 @@
                     <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
                         <tr>
                             <th class="py-3 px-4">User / Email</th>
-                            <th class="py-3 px-4">Role</th>
+                            <th class="py-3 px-4">Role / Position &amp; Access</th>
                             <th class="py-3 px-4">Assigned Region</th>
                             <th class="py-3 px-4">Contact / Truck</th>
                             <th class="py-3 px-4">Status</th>
@@ -94,14 +94,27 @@
                                     <div class="font-mono text-[11px] text-slate-500" x-text="u.email"></div>
                                 </td>
                                 <td class="py-3 px-4">
-                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
-                                          :class="{
-                                              'bg-royal-100 text-royal-800': u.role === 'Super Admin',
-                                              'bg-indigo-100 text-indigo-800': u.role === 'Region Coordinator',
-                                              'bg-amber-100 text-amber-800': u.role === 'Warehouse Supervisor',
-                                              'bg-emerald-100 text-emerald-800': u.role === 'Field Driver'
-                                          }"
-                                          x-text="u.role"></span>
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span x-show="u.role_title"
+                                              class="font-bold text-slate-900 text-xs"
+                                              x-text="u.role_title"></span>
+                                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                                              :class="{
+                                                  'bg-royal-100 text-royal-800': u.role === 'Super Admin',
+                                                  'bg-indigo-100 text-indigo-800': u.role === 'Region Coordinator',
+                                                  'bg-amber-100 text-amber-800': u.role === 'Warehouse Supervisor',
+                                                  'bg-emerald-100 text-emerald-800': u.role === 'Field Driver'
+                                              }"
+                                              x-text="u.role"></span>
+                                    </div>
+                                    <div class="mt-1 flex items-center gap-1.5">
+                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border"
+                                              :class="permissionSummaryBadgeClass(u)"
+                                              :title="permissionTooltip(u)"
+                                              x-text="permissionSummaryLabel(u)"></span>
+                                        <span x-show="u.has_custom_permissions && u.role !== 'Super Admin'"
+                                              class="text-[9px] font-bold uppercase tracking-wider text-slate-400">Custom</span>
+                                    </div>
                                 </td>
                                 <td class="py-3 px-4 font-semibold text-slate-700" x-text="u.assigned_region || 'All Regions'"></td>
                                 <td class="py-3 px-4 text-slate-600">
@@ -201,8 +214,8 @@
                                 </td>
                                 <template x-for="col in visibleCols" :key="col.name">
                                     <td class="py-2 px-3 max-w-[200px] truncate font-mono text-slate-700"
-                                        :title="row[col.name]"
-                                        x-text="col.name === 'password_hash' ? '••••••••' : (row[col.name] ?? '')"></td>
+                                        :title="formatDbCell(col.name, row[col.name])"
+                                        x-text="formatDbCell(col.name, row[col.name])"></td>
                                 </template>
                             </tr>
                         </template>
@@ -229,32 +242,117 @@
     <!-- MODAL: CREATE / EDIT USER                                 -->
     <!-- ========================================================= -->
     <div x-show="userModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
-        <div class="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-            <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between">
-                <h3 class="text-sm font-bold" x-text="editingUser.id ? 'Edit User Account' : 'Create New User Account'"></h3>
-                <button @click="userModalOpen = false" class="text-blue-200 hover:text-white">&times;</button>
+        <div class="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col">
+            <div class="px-6 py-4 bg-royal-sidebar text-white flex items-center justify-between flex-shrink-0">
+                <div>
+                    <h3 class="text-sm font-bold" x-text="editingUser.id ? 'Edit User Account & Permissions' : 'Create New User Account'"></h3>
+                    <p class="text-[11px] text-blue-200/90 mt-0.5">Assign a custom position title and granular module permissions.</p>
+                </div>
+                <button @click="userModalOpen = false" class="text-blue-200 hover:text-white text-xl leading-none">&times;</button>
             </div>
-            <form @submit.prevent="saveUser" class="p-6 space-y-4 text-xs">
-                <div class="grid grid-cols-2 gap-3">
+            <form @submit.prevent="saveUser" class="p-6 space-y-4 text-xs overflow-y-auto flex-1">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Full Name</label>
-                        <input type="text" x-model="editingUser.name" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+                        <input type="text" x-model="editingUser.name" required class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
                     </div>
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Email Address</label>
-                        <input type="email" x-model="editingUser.email" required class="w-full px-3 py-2 border border-slate-300 rounded-lg">
+                        <input type="email" x-model="editingUser.email" required class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500">
                     </div>
                 </div>
-                <div class="grid grid-cols-2 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                        <label class="block font-bold text-slate-600 mb-1">Role</label>
-                        <select x-model="editingUser.role" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
-                            <option value="Super Admin">Super Admin</option>
+                        <label class="block font-bold text-slate-600 mb-1">Base Account Role (Routing)</label>
+                        <select x-model="editingUser.role" @change="onBaseRoleChange()" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold focus:outline-none focus:ring-2 focus:ring-royal-500">
+                            <option x-show="isSuperAdmin" value="Super Admin">Super Admin</option>
                             <option value="Region Coordinator">Region Coordinator</option>
                             <option value="Warehouse Supervisor">Warehouse Supervisor</option>
                             <option value="Field Driver">Field Driver</option>
                         </select>
+                        <p class="text-[10px] text-slate-400 mt-1">Field Driver routes to Mobile PWA; other roles route to Admin Portal.</p>
                     </div>
+                    <div>
+                        <label class="block font-bold text-slate-600 mb-1">Role / Position Title</label>
+                        <input type="text"
+                               list="roleTitleSuggestions"
+                               x-model="editingUser.role_title"
+                               placeholder="e.g. Operations Manager, Billing Officer, POD Auditor..."
+                               class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold focus:outline-none focus:ring-2 focus:ring-royal-500">
+                        <datalist id="roleTitleSuggestions">
+                            <option value="Operations Manager"></option>
+                            <option value="Dispatcher"></option>
+                            <option value="Billing Officer"></option>
+                            <option value="Warehouse Staff"></option>
+                            <option value="POD Auditor"></option>
+                            <option value="Field Driver"></option>
+                            <option value="Region Coordinator"></option>
+                            <option value="Fleet Manager"></option>
+                        </datalist>
+                        <p class="text-[10px] text-slate-400 mt-1">Free-text title shown on profile, users table &amp; operations chat.</p>
+                    </div>
+                </div>
+
+                <!-- Dynamic Per-User Permissions Section -->
+                <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                            <h4 class="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                                <i data-lucide="shield-check" class="w-4 h-4 text-royal-600"></i>
+                                <span>Allowed Features (Check to Grant Access)</span>
+                            </h4>
+                            <p class="text-[10px] text-slate-500 mt-0.5">Use a quick preset or toggle individual modules freely.</p>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-full text-[10px] font-black self-start sm:self-auto"
+                              :class="editingUser.role === 'Super Admin' ? 'bg-royal-100 text-royal-800 border border-royal-200' : 'bg-white text-slate-700 border border-slate-300'"
+                              x-text="selectedPermissionsCount + '/' + permissionDefs.length + ' Permissions'"></span>
+                    </div>
+
+                    <!-- Quick-Fill Preset Buttons -->
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" @click="applyPermissionPreset('admin')"
+                                class="px-2.5 py-1 rounded-lg bg-royal-50 hover:bg-royal-100 text-royal-800 border border-royal-200 text-[11px] font-bold transition">
+                            Preset: Admin
+                        </button>
+                        <button type="button" @click="applyPermissionPreset('coordinator')"
+                                class="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold transition">
+                            Preset: Coordinator
+                        </button>
+                        <button type="button" @click="applyPermissionPreset('billing')"
+                                class="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold transition">
+                            Preset: Billing/Audit Only
+                        </button>
+                        <button type="button" @click="applyPermissionPreset('driver')"
+                                class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold transition">
+                            Preset: Driver
+                        </button>
+                    </div>
+
+                    <div x-show="editingUser.role === 'Super Admin'" x-cloak
+                         class="px-3 py-2 rounded-lg bg-royal-50 border border-royal-200 text-royal-800 text-[11px] font-semibold">
+                        Super Admin accounts always retain full 8/8 access across all views and APIs.
+                    </div>
+
+                    <!-- Permission Checkboxes Grid -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <template x-for="perm in permissionDefs" :key="perm.key">
+                            <label class="flex items-start gap-2.5 p-2.5 rounded-lg border transition cursor-pointer select-none"
+                                   :class="isPermChecked(perm.key) ? 'bg-white border-royal-300 shadow-2xs' : 'bg-slate-100/60 border-slate-200 hover:bg-white'">
+                                <input type="checkbox"
+                                       :checked="isPermChecked(perm.key)"
+                                       :disabled="editingUser.role === 'Super Admin'"
+                                       @change="togglePermission(perm.key, $event.target.checked)"
+                                       class="mt-0.5 w-4 h-4 rounded text-royal-600 border-slate-300 focus:ring-royal-500 disabled:opacity-60">
+                                <div class="min-w-0 leading-tight">
+                                    <div class="font-bold text-slate-800 text-[11px]" x-text="perm.label"></div>
+                                    <div class="font-mono text-[9px] text-slate-400 mt-0.5" x-text="perm.key"></div>
+                                </div>
+                            </label>
+                        </template>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div class="relative" @click.away="regionDropdownOpen = false">
                         <label class="block font-bold text-slate-600 mb-1">Assigned Region</label>
                         <div class="relative flex items-center">
@@ -335,8 +433,16 @@
                         <p class="text-[10px] text-slate-400 mt-1"
                            x-text="combinedRegionSuggestions.length > 0 ? ('Pick from ' + combinedRegionSuggestions.length + ' region(s) or type any custom region freely.') : 'Type any custom region (e.g. Region XI, NCR, Sample Region) or All Regions.'"></p>
                     </div>
+                    <div>
+                        <label class="block font-bold text-slate-600 mb-1">Status</label>
+                        <select x-model="editingUser.status" class="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold">
+                            <option value="Active">Active</option>
+                            <option value="On-Trip">On-Trip</option>
+                            <option value="Inactive">Inactive</option>
+                        </select>
+                    </div>
                 </div>
-                <div class="grid grid-cols-2 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Default Project / Contract</label>
                         <select x-model.number="editingUser.project_id" @change="loadRegionsForProject(editingUser.project_id)"
@@ -356,7 +462,7 @@
                         </select>
                     </div>
                 </div>
-                <div class="grid grid-cols-3 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Phone</label>
                         <input type="text" x-model="editingUser.phone" placeholder="09XXXXXXXXX" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
@@ -364,14 +470,6 @@
                     <div>
                         <label class="block font-bold text-slate-600 mb-1">Truck Plate</label>
                         <input type="text" x-model="editingUser.truck_plate" placeholder="LAU 3764" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
-                    </div>
-                    <div>
-                        <label class="block font-bold text-slate-600 mb-1">Status</label>
-                        <select x-model="editingUser.status" class="w-full px-3 py-2 border border-slate-300 rounded-lg">
-                            <option value="Active">Active</option>
-                            <option value="On-Trip">On-Trip</option>
-                            <option value="Inactive">Inactive</option>
-                        </select>
                     </div>
                 </div>
                 <div x-show="!editingUser.id">
@@ -435,7 +533,20 @@
 
 <script>
 function adminUsersDbApp() {
+    const DEFAULT_PERMISSION_DEFS = [
+        { key: 'view_dashboard', label: 'View Dashboard & Analytics' },
+        { key: 'manage_routes', label: 'Plan Routes & Assign Schools' },
+        { key: 'manage_shipments', label: 'Manage Shipments' },
+        { key: 'manage_vehicles', label: 'Manage Fleet Vehicles' },
+        { key: 'view_pod_audit', label: 'View POD Audit & Photo Archive' },
+        { key: 'export_reports', label: 'Download PDF Collages & ZIP Backups' },
+        { key: 'view_messages', label: 'Access Messages & Priority Alerts' },
+        { key: 'manage_users', label: 'Create/Edit Users & Roles' }
+    ];
+
     return {
+        isSuperAdmin: String(window.__GKE_USER__?.role || '').trim().toLowerCase() === 'super admin',
+        permissionDefs: DEFAULT_PERMISSION_DEFS,
         activeTab: 'users',
         toast: '',
         dbStatus: {},
@@ -473,8 +584,14 @@ function adminUsersDbApp() {
                 return (u.name || '').toLowerCase().includes(q)
                     || (u.email || '').toLowerCase().includes(q)
                     || (u.role || '').toLowerCase().includes(q)
+                    || (u.role_title || '').toLowerCase().includes(q)
                     || (u.assigned_region || '').toLowerCase().includes(q);
             });
+        },
+        get selectedPermissionsCount() {
+            if (this.editingUser?.role === 'Super Admin') return this.permissionDefs.length;
+            const perms = this.editingUser?.permissions || {};
+            return this.permissionDefs.reduce((acc, p) => acc + (perms[p.key] ? 1 : 0), 0);
         },
         get visibleCols() {
             return this.tableColumns.slice(0, 12);
@@ -507,8 +624,149 @@ function adminUsersDbApp() {
         },
 
         async init() {
-            await Promise.all([this.loadUsers(), this.loadDbMeta(), this.loadRegionsAndProjects()]);
+            const tasks = [this.loadUsers(), this.loadRegionsAndProjects()];
+            if (this.isSuperAdmin) tasks.push(this.loadDbMeta());
+            await Promise.all(tasks);
             this.$nextTick(() => lucide.createIcons());
+        },
+        defaultPermissionsForRole(role) {
+            const low = String(role || '').trim().toLowerCase();
+            if (low === 'super admin') {
+                return Object.fromEntries(this.permissionDefs.map(p => [p.key, true]));
+            }
+            if (low === 'field driver' || low === 'driver') {
+                return {
+                    view_dashboard: false,
+                    manage_routes: false,
+                    manage_shipments: false,
+                    manage_vehicles: false,
+                    view_pod_audit: false,
+                    export_reports: false,
+                    view_messages: true,
+                    manage_users: false
+                };
+            }
+            return {
+                view_dashboard: true,
+                manage_routes: true,
+                manage_shipments: true,
+                manage_vehicles: true,
+                view_pod_audit: true,
+                export_reports: true,
+                view_messages: true,
+                manage_users: false
+            };
+        },
+        normalizePermsObj(raw, role) {
+            const defaults = this.defaultPermissionsForRole(role);
+            if (String(role || '').trim().toLowerCase() === 'super admin') {
+                return Object.fromEntries(this.permissionDefs.map(p => [p.key, true]));
+            }
+            if (!raw || typeof raw !== 'object') return defaults;
+            const out = {};
+            for (const p of this.permissionDefs) {
+                out[p.key] = Boolean(raw[p.key]);
+            }
+            return out;
+        },
+        isPermChecked(key) {
+            if (this.editingUser?.role === 'Super Admin') return true;
+            return Boolean(this.editingUser?.permissions && this.editingUser.permissions[key]);
+        },
+        togglePermission(key, checked) {
+            if (this.editingUser?.role === 'Super Admin') return;
+            if (!this.editingUser.permissions || typeof this.editingUser.permissions !== 'object') {
+                this.editingUser.permissions = this.defaultPermissionsForRole(this.editingUser.role);
+            }
+            this.editingUser.permissions = {
+                ...this.editingUser.permissions,
+                [key]: Boolean(checked)
+            };
+        },
+        onBaseRoleChange() {
+            if (this.editingUser.role === 'Super Admin') {
+                this.editingUser.permissions = Object.fromEntries(this.permissionDefs.map(p => [p.key, true]));
+            } else if (!this.editingUser.id) {
+                this.editingUser.permissions = this.defaultPermissionsForRole(this.editingUser.role);
+            }
+        },
+        applyPermissionPreset(preset) {
+            if (preset === 'admin') {
+                if (this.editingUser.role === 'Field Driver') this.editingUser.role = 'Region Coordinator';
+                this.editingUser.permissions = Object.fromEntries(this.permissionDefs.map(p => [p.key, true]));
+                if (!String(this.editingUser.role_title || '').trim()) this.editingUser.role_title = 'Operations Manager';
+            } else if (preset === 'coordinator') {
+                if (this.editingUser.role === 'Super Admin' || this.editingUser.role === 'Field Driver') {
+                    this.editingUser.role = 'Region Coordinator';
+                }
+                this.editingUser.permissions = {
+                    view_dashboard: true,
+                    manage_routes: true,
+                    manage_shipments: true,
+                    manage_vehicles: true,
+                    view_pod_audit: true,
+                    export_reports: true,
+                    view_messages: true,
+                    manage_users: false
+                };
+                if (!String(this.editingUser.role_title || '').trim()) this.editingUser.role_title = 'Dispatcher';
+            } else if (preset === 'billing') {
+                if (this.editingUser.role === 'Super Admin' || this.editingUser.role === 'Field Driver') {
+                    this.editingUser.role = 'Region Coordinator';
+                }
+                this.editingUser.permissions = {
+                    view_dashboard: false,
+                    manage_routes: false,
+                    manage_shipments: false,
+                    manage_vehicles: false,
+                    view_pod_audit: true,
+                    export_reports: true,
+                    view_messages: false,
+                    manage_users: false
+                };
+                if (!String(this.editingUser.role_title || '').trim()) this.editingUser.role_title = 'Billing Officer';
+            } else if (preset === 'driver') {
+                this.editingUser.role = 'Field Driver';
+                this.editingUser.permissions = {
+                    view_dashboard: false,
+                    manage_routes: false,
+                    manage_shipments: false,
+                    manage_vehicles: false,
+                    view_pod_audit: false,
+                    export_reports: false,
+                    view_messages: true,
+                    manage_users: false
+                };
+                if (!String(this.editingUser.role_title || '').trim()) this.editingUser.role_title = 'Field Driver';
+            }
+        },
+        permissionSummaryLabel(u) {
+            const total = Number(u.permissions_total_count || this.permissionDefs.length);
+            const granted = u.role === 'Super Admin'
+                ? total
+                : Number(u.permissions_granted_count ?? this.permissionDefs.reduce((acc, p) => acc + (u.permissions?.[p.key] ? 1 : 0), 0));
+            return `${granted}/${total} Permissions`;
+        },
+        permissionSummaryBadgeClass(u) {
+            const total = Number(u.permissions_total_count || this.permissionDefs.length);
+            const granted = u.role === 'Super Admin'
+                ? total
+                : Number(u.permissions_granted_count ?? 0);
+            if (granted >= total) return 'bg-royal-50 text-royal-800 border-royal-200';
+            if (granted >= 5) return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+            if (granted >= 1) return 'bg-amber-50 text-amber-800 border-amber-200';
+            return 'bg-slate-100 text-slate-600 border-slate-200';
+        },
+        permissionTooltip(u) {
+            if (u.role === 'Super Admin') return 'Full Access: ' + this.permissionDefs.map(p => p.label).join(', ');
+            const granted = this.permissionDefs.filter(p => u.permissions?.[p.key]).map(p => p.label);
+            return granted.length > 0 ? ('Allowed: ' + granted.join(' • ')) : 'No admin modules checked';
+        },
+        formatDbCell(colName, val) {
+            if (colName === 'password_hash') return '••••••••';
+            if (val === null || val === undefined) return '';
+            if (typeof val === 'object') return JSON.stringify(val);
+            return String(val);
         },
         async loadRegionsAndProjects() {
             const [rRes, pRes] = await Promise.all([fetch('/api/v1/regions'), fetch('/api/v1/projects')]);
@@ -560,9 +818,13 @@ function adminUsersDbApp() {
             if (res.ok) {
                 const data = await res.json();
                 this.users = data.users || [];
+                if (Array.isArray(data.permission_definitions) && data.permission_definitions.length > 0) {
+                    this.permissionDefs = data.permission_definitions;
+                }
             }
         },
         async loadDbMeta() {
+            if (!this.isSuperAdmin) return;
             const res = await fetch('/api/v1/admin/db/tables');
             if (res.ok) {
                 const data = await res.json();
@@ -587,6 +849,8 @@ function adminUsersDbApp() {
                 email: '',
                 password: '',
                 role: 'Region Coordinator',
+                role_title: '',
+                permissions: this.defaultPermissionsForRole('Region Coordinator'),
                 project_id: defaultProjId,
                 allowed_projects: 'ALL',
                 assigned_region: 'All Regions',
@@ -597,23 +861,29 @@ function adminUsersDbApp() {
             this.regionDropdownOpen = false;
             this.userModalOpen = true;
             this.loadRegionsForProject(defaultProjId);
+            this.$nextTick(() => lucide.createIcons());
         },
         openEditUser(u) {
             const projId = Number(u.project_id || window.__GKE_PROJECT__?.id || 1);
             this.editingUser = {
                 ...u,
+                role_title: u.role_title || '',
+                permissions: this.normalizePermsObj(u.permissions, u.role),
                 project_id: projId,
                 assigned_region: u.assigned_region ?? 'All Regions'
             };
             this.regionDropdownOpen = false;
             this.userModalOpen = true;
             this.loadRegionsForProject(projId);
+            this.$nextTick(() => lucide.createIcons());
         },
         async saveUser() {
             const isEdit = Boolean(this.editingUser.id);
             const url = isEdit ? `/api/v1/admin/users/${this.editingUser.id}` : '/api/v1/admin/users';
             const payload = {
                 ...this.editingUser,
+                role_title: String(this.editingUser.role_title || '').trim(),
+                permissions: this.normalizePermsObj(this.editingUser.permissions, this.editingUser.role),
                 assigned_region: String(this.editingUser.assigned_region || '').trim() || 'All Regions'
             };
             const res = await fetch(url, {
@@ -659,7 +929,10 @@ function adminUsersDbApp() {
             this.editingRowId = row ? row.id : null;
             this.editingRowData = {};
             for (const col of this.editableCols) {
-                this.editingRowData[col.name] = row ? (row[col.name] ?? '') : '';
+                const rawVal = row ? row[col.name] : '';
+                this.editingRowData[col.name] = (rawVal !== null && rawVal !== undefined && typeof rawVal === 'object')
+                    ? JSON.stringify(rawVal)
+                    : (rawVal ?? '');
             }
             this.rowModalOpen = true;
         },

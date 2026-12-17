@@ -70,13 +70,15 @@
             <div class="px-3 pt-3 pb-2.5 border-b border-blue-900/60 bg-royal-950/25 relative" @click.away="projectMenuOpen = false">
                 <div class="flex items-center justify-between px-1 mb-1.5">
                     <span class="text-[9px] font-black tracking-wider text-blue-300/80 uppercase">Active Contract / Project</span>
-                    <button x-show="!authUser || authUser.role === 'Super Admin' || authUser.role === 'Region Coordinator'"
+                    <!--@perm:manage_users|manage_routes-->
+                    <button x-show="canAny(['manage_users', 'manage_routes'])"
                             @click="openNewProjectModal()"
                             class="text-[10px] font-bold text-emerald-300 hover:text-emerald-200 flex items-center gap-0.5 transition"
                             title="Create a new delivery contract workspace">
                         <i data-lucide="plus" class="w-3 h-3"></i>
                         <span>New</span>
                     </button>
+                    <!--/@perm-->
                 </div>
 
                 <button type="button" @click="projectMenuOpen = !projectMenuOpen"
@@ -119,27 +121,34 @@
                             </button>
                         </template>
                     </div>
-                    <div class="p-2 bg-royal-950/90 border-t border-blue-900/70">
+                    <!--@perm:manage_users|manage_routes-->
+                    <div x-show="canAny(['manage_users', 'manage_routes'])" class="p-2 bg-royal-950/90 border-t border-blue-900/70">
                         <button type="button" @click="projectMenuOpen = false; openNewProjectModal()"
                                 class="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-xs">
                             <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i>
                             <span>+ New Project / Contract</span>
                         </button>
                     </div>
+                    <!--/@perm-->
                 </div>
             </div>
 
             <!-- Navigation Links -->
             <div class="flex-1 px-3 py-3.5 space-y-1 overflow-y-auto custom-scrollbar">
+                <!--@perm:view_dashboard|manage_vehicles|manage_shipments|view_messages-->
                 <div class="px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">Main Menu</div>
+                <!--/@perm-->
 
-                <a href="/dashboard" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:view_dashboard-->
+                <a x-show="can('view_dashboard')" href="/dashboard" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath === '/dashboard' || currentPath === '/' ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
                     <span>Dashboard</span>
                 </a>
+                <!--/@perm-->
 
-                <a href="/tracking" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:view_dashboard|manage_vehicles-->
+                <a x-show="canAny(['view_dashboard', 'manage_vehicles'])" href="/tracking" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.includes('/tracking') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="map-pin" class="w-4 h-4"></i>
@@ -147,16 +156,20 @@
                     </div>
                     <span class="px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-blue-200 uppercase bg-blue-500/30 rounded border border-blue-400/40 animate-pulse">Live</span>
                 </a>
+                <!--/@perm-->
 
-                <a href="/shipments" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:manage_shipments-->
+                <a x-show="can('manage_shipments')" href="/shipments" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.includes('/shipments') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="package-search" class="w-4 h-4"></i>
                         <span>Shipments</span>
                     </div>
                 </a>
+                <!--/@perm-->
 
-                <a href="/messages" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:view_messages-->
+                <a x-show="can('view_messages')" href="/messages" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.startsWith('/messages') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="messages-square" class="w-4 h-4 text-sky-300"></i>
@@ -169,10 +182,14 @@
                           class="px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 bg-emerald-500/25 rounded border border-emerald-400/30"
                           x-text="chatOnlineCount + ' On'"></span>
                 </a>
+                <!--/@perm-->
 
+                <!--@perm:manage_routes|view_dashboard|manage_shipments|view_pod_audit|export_reports-->
                 <div class="pt-4 px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">DepEd Operations</div>
+                <!--/@perm-->
 
-                <a href="/routes" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:manage_routes-->
+                <a x-show="can('manage_routes')" href="/routes" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.includes('/routes') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="route" class="w-4 h-4 text-emerald-400"></i>
@@ -180,8 +197,10 @@
                     </div>
                     <span class="px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 bg-emerald-500/30 rounded border border-emerald-400/30">Roads</span>
                 </a>
+                <!--/@perm-->
 
-                <a href="/schools" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:view_dashboard|manage_routes|manage_shipments-->
+                <a x-show="canAny(['view_dashboard', 'manage_routes', 'manage_shipments'])" href="/schools" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.includes('/schools') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="school" class="w-4 h-4"></i>
@@ -190,8 +209,10 @@
                     <span class="px-1.5 py-0.5 text-[9px] font-bold text-blue-100 bg-blue-500/30 rounded"
                           x-text="(activeProject?.school_count || 0).toLocaleString()"></span>
                 </a>
+                <!--/@perm-->
 
-                <a href="/pod-audit" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:view_pod_audit-->
+                <a x-show="can('view_pod_audit')" href="/pod-audit" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.includes('/pod-audit') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="camera" class="w-4 h-4"></i>
@@ -199,8 +220,10 @@
                     </div>
                     <span class="px-2 py-0.5 text-[10px] font-bold text-amber-900 bg-amber-400 rounded-full">Review</span>
                 </a>
+                <!--/@perm-->
 
-                <a href="/admin/photo-archive" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:view_pod_audit-->
+                <a x-show="can('view_pod_audit')" href="/admin/photo-archive" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.includes('/photo-archive') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="folder-archive" class="w-4 h-4"></i>
@@ -208,8 +231,10 @@
                     </div>
                     <span class="px-1.5 py-0.5 text-[9px] font-bold text-blue-100 bg-blue-500/30 rounded">ZIP</span>
                 </a>
+                <!--/@perm-->
 
-                <a href="/iar-custody" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:view_pod_audit|manage_shipments-->
+                <a x-show="canAny(['view_pod_audit', 'manage_shipments'])" href="/iar-custody" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.includes('/iar-custody') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="file-check-2" class="w-4 h-4"></i>
@@ -217,8 +242,10 @@
                     </div>
                     <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
                 </a>
+                <!--/@perm-->
 
-                <a href="/reports/pdf-collage" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:export_reports-->
+                <a x-show="can('export_reports')" href="/reports/pdf-collage" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.startsWith('/reports/pdf-collage') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="file-text" class="w-4 h-4"></i>
@@ -226,28 +253,38 @@
                     </div>
                     <span class="px-1.5 py-0.5 text-[9px] font-bold text-blue-100 bg-blue-500/30 rounded">2-Pg</span>
                 </a>
+                <!--/@perm-->
 
+                <!--@perm:manage_vehicles|manage_routes|manage_shipments|manage_users-->
                 <div class="pt-4 px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">Fleet &amp; Administration</div>
+                <!--/@perm-->
 
-                <a href="/vehicles" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:manage_vehicles-->
+                <a x-show="can('manage_vehicles')" href="/vehicles" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath === '/fleet' || currentPath === '/vehicles' ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <i data-lucide="truck" class="w-4 h-4"></i>
                     <span>Vehicles</span>
                 </a>
+                <!--/@perm-->
 
-                <a href="/maintenance" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:manage_vehicles-->
+                <a x-show="can('manage_vehicles')" href="/maintenance" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.startsWith('/maintenance') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <i data-lucide="wrench" class="w-4 h-4 text-amber-300"></i>
                     <span>Maintenance</span>
                 </a>
+                <!--/@perm-->
 
-                <a href="/drivers" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:manage_vehicles|manage_routes|manage_shipments-->
+                <a x-show="canAny(['manage_vehicles', 'manage_routes', 'manage_shipments'])" href="/drivers" class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.startsWith('/drivers') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <i data-lucide="users" class="w-4 h-4"></i>
                     <span>Drivers</span>
                 </a>
+                <!--/@perm-->
 
-                <a x-show="!authUser || authUser.role === 'Super Admin'" href="/admin/users" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
+                <!--@perm:manage_users-->
+                <a x-show="can('manage_users')" href="/admin/users" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors hover:bg-blue-800/60 hover:text-white"
                    :class="currentPath.includes('/admin/users') ? 'bg-royal-600 text-white shadow-sm font-semibold' : 'text-blue-100/90'">
                     <div class="flex items-center gap-3">
                         <i data-lucide="database" class="w-4 h-4 text-sky-300"></i>
@@ -255,16 +292,19 @@
                     </div>
                     <span class="px-1.5 py-0.5 text-[9px] font-bold text-sky-200 bg-sky-500/30 rounded">Admin</span>
                 </a>
+                <!--/@perm-->
 
+                <!--@perm:manage_routes|manage_shipments|manage_vehicles-->
                 <div class="pt-4 px-3 pb-2 text-[10px] font-semibold tracking-wider text-blue-300/70 uppercase">Mobile Field App</div>
 
-                <a href="/driver/pwa" target="_blank" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 hover:bg-emerald-600/50 hover:text-white">
+                <a x-show="canAny(['manage_routes', 'manage_shipments', 'manage_vehicles'])" href="/driver/pwa" target="_blank" class="flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-all bg-emerald-600/30 border border-emerald-500/40 text-emerald-200 hover:bg-emerald-600/50 hover:text-white">
                     <div class="flex items-center gap-3">
                         <i data-lucide="smartphone" class="w-4 h-4 text-emerald-400"></i>
                         <span>Driver Portal</span>
                     </div>
                     <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
                 </a>
+                <!--/@perm-->
             </div>
 
             <!-- User Status & Sign Out -->
@@ -274,7 +314,7 @@
                          x-text="(authUser?.name || 'A').charAt(0).toUpperCase()"></div>
                     <div class="flex-1 min-w-0 text-left">
                         <p class="text-xs font-semibold text-white truncate" x-text="authUser?.name || 'Admin User'"></p>
-                        <p class="text-[10px] text-blue-300 truncate" x-text="(authUser?.role || 'Super Admin') + (authUser?.assigned_region && authUser.assigned_region !== 'All Regions' ? ' • ' + authUser.assigned_region : '')"></p>
+                        <p class="text-[10px] text-blue-300 truncate" x-text="(authUser?.role_title || authUser?.role || 'Super Admin') + (authUser?.assigned_region && authUser.assigned_region !== 'All Regions' ? ' • ' + authUser.assigned_region : '')"></p>
                     </div>
                     <span class="w-2 h-2 rounded-full bg-emerald-400 ring-4 ring-emerald-400/20"></span>
                 </div>
@@ -310,18 +350,22 @@
 
                 <div class="flex items-center gap-3">
                     <!-- Quick Global School Search -->
-                    <form @submit.prevent="if (globalSearch.trim()) window.location.href = '/schools?q=' + encodeURIComponent(globalSearch.trim())" class="relative w-60 hidden md:block">
+                    <!--@perm:view_dashboard|manage_routes|manage_shipments-->
+                    <form x-show="canAny(['view_dashboard', 'manage_routes', 'manage_shipments'])" @submit.prevent="if (globalSearch.trim()) window.location.href = '/schools?q=' + encodeURIComponent(globalSearch.trim())" class="relative w-60 hidden md:block">
                         <i data-lucide="search" class="absolute w-4 h-4 -translate-y-1/2 left-3 top-1/2 text-slate-400"></i>
                         <input type="text" x-model="globalSearch" :placeholder="'Search ' + (activeProject?.code || 'project') + ' schools or ID...'"
                                class="w-full py-1.5 pl-9 pr-4 text-xs bg-slate-100 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-royal-500 focus:bg-white transition" />
                     </form>
+                    <!--/@perm-->
 
                     <!-- Messages / Operations Chat Drawer Button -->
-                    <button @click="openMessages()" class="relative p-2 text-slate-500 transition rounded-lg hover:bg-slate-100 hover:text-slate-700" title="Operations Chat & Live Dispatch Messenger">
+                    <!--@perm:view_messages-->
+                    <button x-show="can('view_messages')" @click="openMessages()" class="relative p-2 text-slate-500 transition rounded-lg hover:bg-slate-100 hover:text-slate-700" title="Operations Chat & Live Dispatch Messenger">
                         <i data-lucide="message-square" class="w-4 h-4"></i>
                         <span x-show="chatTotalUnread > 0" x-cloak class="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-rose-600 text-white text-[9px] font-black rounded-full flex items-center justify-center" x-text="chatTotalUnread"></span>
                         <span x-show="chatTotalUnread === 0" class="absolute top-1.5 right-1.5 w-2 h-2 bg-emerald-500 rounded-full ring-2 ring-white"></span>
                     </button>
+                    <!--/@perm-->
 
                     <!-- Notifications Drawer Button -->
                     <button @click="openNotifications()" class="relative p-2 text-slate-500 transition rounded-lg hover:bg-slate-100 hover:text-slate-700" title="Notifications">
@@ -334,10 +378,12 @@
                     </button>
 
                     <!-- Quick Primary Action -->
-                    <a href="/routes" class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white rounded-lg shadow-sm bg-royal-600 hover:bg-royal-700 transition">
+                    <!--@perm:manage_routes-->
+                    <a x-show="can('manage_routes')" href="/routes" class="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white rounded-lg shadow-sm bg-royal-600 hover:bg-royal-700 transition">
                         <i data-lucide="route" class="w-3.5 h-3.5"></i>
                         <span>Plan Route</span>
                     </a>
+                    <!--/@perm-->
                 </div>
             </header>
 
@@ -461,7 +507,7 @@
                 <!-- Drawer Scrollable Body -->
                 <div class="flex-1 overflow-y-auto divide-y divide-slate-200 bg-slate-50/60">
                     <!-- Priority / Urgent Alerts Section -->
-                    <div class="p-4 bg-white">
+                    <div x-show="can('view_messages')" class="p-4 bg-white">
                         <div class="flex items-center justify-between mb-2.5">
                             <span class="text-[10px] font-black uppercase tracking-wider text-rose-700 flex items-center gap-1.5">
                                 <i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i>
@@ -880,12 +926,20 @@
                 newChatText: '',
                 chatTimer: null,
                 heartbeatTimer: null,
+                can(permKey) {
+                    if (!this.authUser) return true;
+                    if (String(this.authUser.role || '').trim().toLowerCase() === 'super admin') return true;
+                    return Boolean(this.authUser.permissions && this.authUser.permissions[permKey]);
+                },
+                canAny(keys) {
+                    return Array.isArray(keys) && keys.some(k => this.can(k));
+                },
                 get chatOnlineCount() {
                     return this.chatOnlineUsers.filter(u => u.is_online).length;
                 },
                 get notificationBadgeCount() {
                     const unreadSys = this.systemNotifications.filter(n => !n.read).length;
-                    return Number(this.chatPriorityUnread || 0) + unreadSys;
+                    return (this.can('view_messages') ? Number(this.chatPriorityUnread || 0) : 0) + unreadSys;
                 },
                 initShell() {
                     window.gkeNotify = (message, type = 'success', title = '') => {
@@ -897,14 +951,16 @@
                     });
                     this.loadProjects();
                     this.sendChatHeartbeat();
-                    this.loadChatOverview();
                     this.heartbeatTimer = setInterval(() => this.sendChatHeartbeat(), 20000);
-                    this.chatTimer = setInterval(() => {
+                    if (this.can('view_messages')) {
                         this.loadChatOverview();
-                        if (this.messagesOpen && this.drawerActiveChannel) {
-                            this.loadChatMessages(false);
-                        }
-                    }, 3000);
+                        this.chatTimer = setInterval(() => {
+                            this.loadChatOverview();
+                            if (this.messagesOpen && this.drawerActiveChannel) {
+                                this.loadChatMessages(false);
+                            }
+                        }, 3000);
+                    }
                     this.$nextTick(() => lucide.createIcons());
                 },
                 pushToast(message, type = 'success', title = '') {
@@ -929,7 +985,7 @@
                 },
                 openNotifications() {
                     this.notificationsOpen = true;
-                    this.loadChatOverview();
+                    if (this.can('view_messages')) this.loadChatOverview();
                     this.$nextTick(() => lucide.createIcons());
                 },
                 markAllSystemNotificationsRead() {
@@ -956,6 +1012,7 @@
                     try { await fetch('/api/chat/heartbeat', { method: 'POST' }); } catch (_) {}
                 },
                 async loadChatOverview() {
+                    if (!this.can('view_messages')) return;
                     try {
                         const res = await fetch('/api/chat/channels');
                         if (!res.ok) return;

@@ -17,6 +17,14 @@ import { fileURLToPath } from 'node:url';
 import {
     db,
     ALLOWED_TABLES,
+    PERMISSION_DEFINITIONS,
+    ALL_PERMISSION_KEYS,
+    getDefaultPermissionsForRole,
+    resolveUserPermissions,
+    sanitizePermissionsForStorage,
+    hasPermission,
+    hasAnyPermission,
+    countGrantedPermissions,
     sortRegionNames,
     normalizeRegionName,
     parseJsonSafe,
@@ -737,7 +745,61 @@ function escHtml(s) {
 function sanitizeUser(u) {
     if (!u) return null;
     const { password_hash, ...safe } = u;
-    return safe;
+    const effectivePermissions = resolveUserPermissions(safe);
+    const hasCustomPermissions = safe.permissions !== null && safe.permissions !== undefined && safe.permissions !== '';
+    const cleanTitle = safe.role_title ? String(safe.role_title).trim() : null;
+    return {
+        ...safe,
+        role_title: cleanTitle,
+        display_role: cleanTitle || safe.role || 'Staff',
+        permissions: effectivePermissions,
+        has_custom_permissions: hasCustomPermissions,
+        permissions_granted_count: countGrantedPermissions(effectivePermissions),
+        permissions_total_count: ALL_PERMISSION_KEYS.length
+    };
+}
+
+function getPermissionLabel(key) {
+    const def = PERMISSION_DEFINITIONS.find(p => p.key === key);
+    return def ? def.label : key;
+}
+
+function requireApiPermission(res, authUser, permKeys) {
+    const keys = Array.isArray(permKeys) ? permKeys : [permKeys];
+    if (hasAnyPermission(authUser, keys)) return true;
+    const labels = keys.map(k => `${getPermissionLabel(k)} (${k})`).join(' or ');
+    sendJson(res, {
+        error: `Access denied. Required permission: ${labels}.`,
+        required_permissions: keys
+    }, 403);
+    return false;
+}
+
+function getFirstAllowedPageForUser(authUser) {
+    if (!authUser) return { path: '/login', label: 'Sign In' };
+    if (isDriverRole(authUser.role)) return { path: '/driver/pwa', label: 'Open Driver Portal' };
+    if (hasPermission(authUser, 'view_dashboard')) return { path: '/dashboard', label: 'Go to Dashboard' };
+    if (hasPermission(authUser, 'view_pod_audit')) return { path: '/pod-audit', label: 'Go to POD Photo Audit' };
+    if (hasPermission(authUser, 'export_reports')) return { path: '/reports/pdf-collage', label: 'Go to PDF Collage Reports' };
+    if (hasPermission(authUser, 'manage_shipments')) return { path: '/shipments', label: 'Go to Shipments' };
+    if (hasPermission(authUser, 'manage_routes')) return { path: '/routes', label: 'Go to Route Planner' };
+    if (hasPermission(authUser, 'manage_vehicles')) return { path: '/vehicles', label: 'Go to Fleet Vehicles' };
+    if (hasPermission(authUser, 'view_messages')) return { path: '/messages', label: 'Go to Operations Chat' };
+    if (hasPermission(authUser, 'manage_users')) return { path: '/admin/users', label: 'Go to Users & Roles' };
+    return { path: '/login', label: 'Return to Sign In' };
+}
+
+function sendForbiddenPage(res, authUser, projectCtx, permKeys, featureName) {
+    const keys = Array.isArray(permKeys) ? permKeys : [permKeys];
+    const fallback = getFirstAllowedPageForUser(authUser);
+    const html = renderView('errors/forbidden.blade.php', {
+        deniedFeature: escHtml(featureName || 'this module'),
+        userDisplayRole: escHtml(authUser?.display_role || authUser?.role_title || authUser?.role || 'Staff'),
+        requiredPermission: escHtml(keys.join(' / ')),
+        fallbackPath: fallback.path,
+        fallbackLabel: escHtml(fallback.label)
+    }, authUser, projectCtx);
+    return sendHtml(res, html, 403);
 }
 
 function isDriverRole(role) {
@@ -983,6 +1045,12 @@ function renderView(viewPath, data = {}, authUser = null, projectCtx = null) {
     layout = layout.replace(/\{\{\s*\$authUserJson\s*\?\?\s*([^\}]+)\}\}/g, safeUserJson);
     layout = layout.replace(/\{\{\s*\$activeProjectJson\s*\?\?\s*([^\}]+)\}\}/g, safeProjectJson);
     layout = layout.replace(/\{\{\s*\$projectsJson\s*\?\?\s*([^\}]+)\}\}/g, safeProjectsJson);
+    if (authUser) {
+        layout = layout.replace(/<!--@perm:([a-z0-9_|]+)-->([\s\S]*?)<!--\/@perm-->/g, (m, keysStr, inner) => {
+            const keys = keysStr.split('|').filter(Boolean);
+            return hasAnyPermission(authUser, keys) ? inner : '';
+        });
+    }
     layout = layout.replace(/@yield\('title',\s*'([^']+)'\)/g, title);
     layout = layout.replace(/@yield\('page_title',\s*'([^']+)'\)/g, pageTitle);
     layout = layout.replace(/@yield\('content'\)/g, body);
@@ -1465,6 +1533,9 @@ async function handleRequest(req, res) {
             return redirect(res, '/driver/pwa');
         }
         const projectCtx = await resolveActiveProject(req, url, authUser);
+        if (!hasPermission(authUser, 'export_reports')) {
+            return sendForbiddenPage(res, authUser, projectCtx, 'export_reports', 'PDF Collage Reports');
+        }
         const idPart = decodeURIComponent(pathname.split('/')[3] || '');
         const viewData = await buildCollageViewData(idPart, projectCtx.activeProject.id);
         if (!viewData) {
@@ -1533,6 +1604,8 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true, user_id: authUser.id, last_seen_at: now });
         }
 
+        if (!requireApiPermission(res, authUser, 'view_messages')) return;
+
         // 2. Real-Time SSE Stream (/api/chat/stream)
         if (pathname === '/api/chat/stream' && method === 'GET') {
             res.writeHead(200, {
@@ -1598,7 +1671,7 @@ async function handleRequest(req, res) {
 
             // Fetch all active users for presence strip & DM directory
             const allUsersRaw = await db.query(
-                `SELECT id, name, email, role, assigned_region, truck_plate, phone, status, last_seen_at, last_login_at
+                `SELECT id, name, email, role, role_title, assigned_region, truck_plate, phone, status, last_seen_at, last_login_at
                  FROM users WHERE COALESCE(status, 'Active') != 'Inactive' ORDER BY id ASC`
             );
             const usersById = new Map();
@@ -1899,7 +1972,7 @@ async function handleRequest(req, res) {
 
                 const rows = afterId > 0
                     ? await db.query(
-                        `SELECT m.*, u.name as sender_name, u.role as sender_role, u.assigned_region as sender_region, u.truck_plate as sender_truck_plate
+                        `SELECT m.*, u.name as sender_name, u.role as sender_role, u.role_title as sender_role_title, u.assigned_region as sender_region, u.truck_plate as sender_truck_plate
                          FROM chat_messages m
                          LEFT JOIN users u ON u.id = m.sender_id
                          WHERE m.channel_id = ? AND m.id > ?
@@ -1908,7 +1981,7 @@ async function handleRequest(req, res) {
                     )
                     : await db.query(
                         `SELECT * FROM (
-                            SELECT m.*, u.name as sender_name, u.role as sender_role, u.assigned_region as sender_region, u.truck_plate as sender_truck_plate
+                            SELECT m.*, u.name as sender_name, u.role as sender_role, u.role_title as sender_role_title, u.assigned_region as sender_region, u.truck_plate as sender_truck_plate
                             FROM chat_messages m
                             LEFT JOIN users u ON u.id = m.sender_id
                             WHERE m.channel_id = ?
@@ -1923,6 +1996,7 @@ async function handleRequest(req, res) {
                     sender_role: m.sender_role || 'Staff',
                     role_badge: formatUserRoleBadge({
                         role: m.sender_role,
+                        role_title: m.sender_role_title,
                         assigned_region: m.sender_region,
                         truck_plate: m.sender_truck_plate
                     })
@@ -2061,9 +2135,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/projects' && method === 'POST') {
-            if (authUser.role !== 'Super Admin' && authUser.role !== 'Region Coordinator') {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to create a project.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['manage_users', 'manage_routes'])) return;
             try {
                 const b = await readJsonBody(req);
                 const name = String(b.name || '').trim();
@@ -2237,6 +2309,7 @@ async function handleRequest(req, res) {
 
         // 1. Multi-Region & Division Dashboard Analytics (100% Dynamic Regions scoped by project_id)
         if (pathname === '/api/v1/dashboard/analytics' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, 'view_dashboard')) return;
             const rawRegParam = url.searchParams.get('region');
             let reqReg = getEffectiveRegion(rawRegParam);
 
@@ -2498,6 +2571,7 @@ async function handleRequest(req, res) {
 
         // 2. Item Checklists (Scoped to Active Project)
         if (pathname === '/api/v1/item-checklists' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, ['view_dashboard', 'manage_routes', 'manage_shipments'])) return;
             const items = await db.query(
                 'SELECT * FROM item_checklists WHERE project_id = ? ORDER BY lot_no, source_sheet, id',
                 [activeProjectId]
@@ -2507,6 +2581,7 @@ async function handleRequest(req, res) {
 
         // 3. Schools Search / List (Scoped to Active Project + Dynamic Regions & Divisions)
         if (pathname === '/api/v1/schools' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, ['view_dashboard', 'manage_routes', 'manage_shipments', 'view_pod_audit', 'export_reports'])) return;
             const q = (url.searchParams.get('q') || '').trim();
             const rawReg = url.searchParams.get('region') || 'All Regions';
             const division = (url.searchParams.get('division') || '').trim();
@@ -2692,10 +2767,7 @@ async function handleRequest(req, res) {
 
         // 3B. Manually Add a Single School (Scoped to Active Project + RBAC + Dynamic Region Sync)
         if (pathname === '/api/v1/schools' && method === 'POST') {
-            const allowedAddRoles = new Set(['Super Admin', 'Region Coordinator', 'Warehouse Supervisor']);
-            if (!allowedAddRoles.has(authUser.role)) {
-                return sendJson(res, { error: 'Only Super Admins, Region Coordinators, and Warehouse Supervisors can add schools.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['manage_routes', 'manage_shipments'])) return;
 
             try {
                 const body = await readJsonBody(req);
@@ -2888,10 +2960,7 @@ async function handleRequest(req, res) {
         // 3B2. Edit an Existing School (Scoped to Active Project + Staff RBAC + Cross-Contract Contact Sync)
         const schoolCrudMatch = pathname.match(/^\/api\/v1\/schools\/(\d+)$/);
         if (schoolCrudMatch && method === 'PUT') {
-            const allowedEditRoles = new Set(['Super Admin', 'Region Coordinator', 'Warehouse Supervisor']);
-            if (!allowedEditRoles.has(authUser.role)) {
-                return sendJson(res, { error: 'Only Super Admins, Region Coordinators, and Warehouse Supervisors can edit schools.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['manage_routes', 'manage_shipments'])) return;
             const schoolDbId = Number(schoolCrudMatch[1]);
             const existing = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
             if (!existing) {
@@ -3091,10 +3160,7 @@ async function handleRequest(req, res) {
         // 3C. Delete a School (Scoped to Active Project + Staff RBAC + Dynamic Region Cleanup)
         const deleteSchoolMatch = schoolCrudMatch;
         if (deleteSchoolMatch && method === 'DELETE') {
-            const allowedDeleteRoles = new Set(['Super Admin', 'Region Coordinator', 'Warehouse Supervisor']);
-            if (!allowedDeleteRoles.has(authUser.role)) {
-                return sendJson(res, { error: 'Only Super Admins, Region Coordinators, and Warehouse Supervisors can delete schools.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['manage_routes', 'manage_shipments'])) return;
             const schoolDbId = Number(deleteSchoolMatch[1]);
             const existing = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
             if (!existing) {
@@ -3145,9 +3211,7 @@ async function handleRequest(req, res) {
         // 4. Pin-Drop Editor: Save Updated School Coordinates (Scoped to Active Project + Staff RBAC)
         const coordMatch = pathname.match(/^\/api\/v1\/schools\/(\d+)\/coordinates$/);
         if (coordMatch && method === 'PATCH') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to edit school coordinates.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['manage_routes', 'manage_shipments'])) return;
             const schoolDbId = Number(coordMatch[1]);
             const existing = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
             if (!existing) return sendJson(res, { error: 'School not found in active project.' }, 404);
@@ -3168,9 +3232,7 @@ async function handleRequest(req, res) {
         // 5. Inline School Delivery Status, Remarks & Authorization Update (Scoped to Active Project + Staff RBAC)
         const statusMatch = pathname.match(/^\/api\/v1\/schools\/(\d+)\/(status|details)$/);
         if (statusMatch && method === 'PATCH') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to edit school records.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['manage_routes', 'manage_shipments'])) return;
             const schoolDbId = Number(statusMatch[1]);
             const body = await readJsonBody(req);
             const existing = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
@@ -3489,6 +3551,7 @@ async function handleRequest(req, res) {
         };
 
         if (pathname === '/api/v1/routes' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, 'manage_routes')) return;
             const routes = await db.query(
                 `SELECT r.*, u.name as driver_name, u.status as driver_status
                  FROM routes r
@@ -3501,6 +3564,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/routes/dispatch' && method === 'POST') {
+            if (!requireApiPermission(res, authUser, 'manage_routes')) return;
             const body = await readJsonBody(req);
             const stopIds = Array.isArray(body.stop_school_ids) ? body.stop_school_ids.map(Number).filter(Boolean) : [];
             const stopStatuses = Array.isArray(body.stop_statuses) ? body.stop_statuses : [];
@@ -3559,6 +3623,7 @@ async function handleRequest(req, res) {
 
         // 6B. Fleet Vehicles CRUD (/api/v1/vehicles)
         if (pathname === '/api/v1/vehicles' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, 'manage_vehicles')) return;
             const vehicles = await db.query(
                 `SELECT v.*,
                         CASE WHEN u.id IS NOT NULL THEN v.assigned_driver_id ELSE NULL END as assigned_driver_id,
@@ -3572,6 +3637,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/vehicles' && method === 'POST') {
+            if (!requireApiPermission(res, authUser, 'manage_vehicles')) return;
             const b = await readJsonBody(req);
             if (!b.truck_code || !b.plate_number || !b.truck_model) {
                 return sendJson(res, { error: 'Truck code, plate number, and truck model are required.' }, 400);
@@ -3623,6 +3689,7 @@ async function handleRequest(req, res) {
         });
 
         if (pathname === '/api/v1/maintenance' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, 'manage_vehicles')) return;
             const vParam = url.searchParams.get('vehicle');
             let logs;
             if (vParam) {
@@ -3646,9 +3713,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/maintenance' && method === 'POST') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to log maintenance.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_vehicles')) return;
             const b = await readJsonBody(req);
             if (!b.vehicle_id || !b.service_type || !b.service_date) {
                 return sendJson(res, { error: 'Vehicle, service type, and service date are required.' }, 400);
@@ -3697,9 +3762,7 @@ async function handleRequest(req, res) {
 
         const maintIdMatch = pathname.match(/^\/api\/v1\/maintenance\/(\d+)$/);
         if (maintIdMatch && method === 'PUT') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to edit maintenance records.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_vehicles')) return;
             const logId = Number(maintIdMatch[1]);
             const existing = await db.get('SELECT * FROM maintenance_logs WHERE id = ?', [logId]);
             if (!existing) return sendJson(res, { error: 'Maintenance log not found.' }, 404);
@@ -3775,9 +3838,7 @@ async function handleRequest(req, res) {
         }
 
         if (maintIdMatch && method === 'PATCH') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to update maintenance records.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_vehicles')) return;
             const logId = Number(maintIdMatch[1]);
             const b = await readJsonBody(req);
             const log = await db.get('SELECT * FROM maintenance_logs WHERE id = ?', [logId]);
@@ -3794,9 +3855,7 @@ async function handleRequest(req, res) {
         }
 
         if (maintIdMatch && method === 'DELETE') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to delete maintenance records.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_vehicles')) return;
             const logId = Number(maintIdMatch[1]);
             const existing = await db.get('SELECT * FROM maintenance_logs WHERE id = ?', [logId]);
             if (!existing) return sendJson(res, { error: 'Maintenance log not found.' }, 404);
@@ -3807,9 +3866,7 @@ async function handleRequest(req, res) {
 
         // 6D. Drivers CRUD & Driver-Specific School Manifest + Multi-School Assignment (Scoped to Active Project + Staff RBAC)
         if (pathname === '/api/v1/drivers' && method === 'GET') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['manage_vehicles', 'manage_routes', 'manage_shipments'])) return;
             const rows = await db.query(
                 `SELECT id, name, email, role, assigned_region, phone, license_no, license_expiry, years_exp, rating, total_trips, home_base, assigned_vehicle_id, truck_plate, status
                  FROM users WHERE role = 'Field Driver' ORDER BY id ASC`
@@ -3837,9 +3894,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/drivers' && method === 'POST') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to create drivers.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['manage_vehicles', 'manage_users'])) return;
             const b = await readJsonBody(req);
             if (!b.name || !b.email || !b.password) {
                 return sendJson(res, { error: 'Full name, login email, and password are required.' }, 400);
@@ -3901,8 +3956,12 @@ async function handleRequest(req, res) {
         const drvShipMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/shipments$/);
         if (drvShipMatch && method === 'GET') {
             const drvId = Number(drvShipMatch[1]);
-            if (isDriverRole(authUser.role) && Number(authUser.id) !== drvId) {
-                return sendJson(res, { error: 'Drivers can only view their own manifest.' }, 403);
+            if (isDriverRole(authUser.role)) {
+                if (Number(authUser.id) !== drvId) {
+                    return sendJson(res, { error: 'Drivers can only view their own manifest.' }, 403);
+                }
+            } else if (!requireApiPermission(res, authUser, ['manage_routes', 'manage_shipments', 'manage_vehicles'])) {
+                return;
             }
             const scopeProject = url.searchParams.get('project_scope') !== '0';
             const reqShipmentId = Number(url.searchParams.get('shipment_id') || 0) || null;
@@ -4035,9 +4094,7 @@ async function handleRequest(req, res) {
 
         const drvAssignMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/assign-schools$/);
         if (drvAssignMatch && method === 'POST') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to assign schools.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_routes')) return;
             const drvId = Number(drvAssignMatch[1]);
             const drv = await db.get('SELECT * FROM users WHERE id = ?', [drvId]);
             if (!drv) return sendJson(res, { error: 'Driver not found.' }, 404);
@@ -4147,9 +4204,7 @@ async function handleRequest(req, res) {
 
         const drvStopStatusMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/stops\/(\d+)\/status$/);
         if (drvStopStatusMatch && method === 'PATCH') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_routes')) return;
             const drvId = Number(drvStopStatusMatch[1]);
             const schoolDbId = Number(drvStopStatusMatch[2]);
             const sc = await db.get('SELECT id FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
@@ -4178,9 +4233,7 @@ async function handleRequest(req, res) {
 
         const drvStopDelMatch = pathname.match(/^\/api\/v1\/drivers\/(\d+)\/stops\/(\d+)$/);
         if (drvStopDelMatch && method === 'DELETE') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_routes')) return;
             const drvId = Number(drvStopDelMatch[1]);
             const schoolDbId = Number(drvStopDelMatch[2]);
             const targetShipmentId = Number(url.searchParams.get('shipment_id') || 0) || null;
@@ -4212,6 +4265,7 @@ async function handleRequest(req, res) {
 
         // 6E. Shipments CRUD (/api/v1/shipments — Scoped to Active Project & Accurate Per-Shipment Counts)
         if (pathname === '/api/v1/shipments' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, 'manage_shipments')) return;
             const driverIdParam = url.searchParams.get('driver_id');
             let rows;
             if (driverIdParam) {
@@ -4326,9 +4380,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/shipments' && method === 'POST') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to create shipments.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_shipments')) return;
             const b = await readJsonBody(req);
             if (!b.tracking_number || !b.driver_id) {
                 return sendJson(res, { error: 'Tracking number and Driver are required.' }, 400);
@@ -4412,6 +4464,7 @@ async function handleRequest(req, res) {
 
         // 7. Live Synced Chat Messages (Scoped strictly by activeProjectId)
         if (pathname === '/api/v1/messages' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, 'view_messages')) return;
             const messages = await db.query(
                 'SELECT * FROM messages WHERE project_id = ? ORDER BY id ASC LIMIT 100',
                 [activeProjectId]
@@ -4420,6 +4473,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/messages' && method === 'POST') {
+            if (!requireApiPermission(res, authUser, 'view_messages')) return;
             const body = await readJsonBody(req);
             const text = String(body.message || '').trim();
             if (!text) return sendJson(res, { error: 'Message text required' }, 400);
@@ -4899,6 +4953,7 @@ async function handleRequest(req, res) {
 
         // 8C. List & Manage Field Delay Reports (Scoped to Active Project + Region Coordinator Lock)
         if (pathname === '/api/v1/field-delays' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, ['manage_shipments', 'manage_routes', 'view_dashboard'])) return;
             const schoolParam = (url.searchParams.get('school_id') || '').trim();
             const shipmentParam = (url.searchParams.get('shipment_id') || '').trim();
             const driverParam = (url.searchParams.get('driver_id') || '').trim();
@@ -4968,9 +5023,7 @@ async function handleRequest(req, res) {
 
         const resolveDelayMatch = pathname.match(/^\/api\/v1\/field-delays\/(\d+)\/resolve$/);
         if (resolveDelayMatch && (method === 'PATCH' || method === 'POST')) {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to resolve delay reports.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_shipments')) return;
             const delayId = Number(resolveDelayMatch[1]);
             const existing = await db.get('SELECT * FROM field_delays WHERE id = ? AND project_id = ?', [delayId, activeProjectId]);
             if (!existing) {
@@ -5106,9 +5159,7 @@ async function handleRequest(req, res) {
 
         const delDelayMatch = pathname.match(/^\/api\/v1\/field-delays\/(\d+)$/);
         if (delDelayMatch && method === 'DELETE') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to delete delay reports.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'manage_shipments')) return;
             const delayId = Number(delDelayMatch[1]);
             const existing = await db.get('SELECT * FROM field_delays WHERE id = ? AND project_id = ?', [delayId, activeProjectId]);
             if (!existing) {
@@ -5120,9 +5171,7 @@ async function handleRequest(req, res) {
 
         // 9. POD Audit Desk Data (Scoped to Active Project — Admin / Coordinator only)
         if (pathname === '/api/v1/pod-audit' && method === 'GET') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required for POD Audit Desk.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'view_pod_audit')) return;
             const delRows = await db.query(
                 `SELECT d.*, s.school_id as school_code, s.school_name, s.region, s.division, s.municipality, s.contract_no, s.lot_no,
                         s.latitude, s.longitude, s.altitude_m, s.lot2_carton, s.lot9_carton, s.lot11_carton, s.total_cartons as school_total_cartons,
@@ -5172,9 +5221,7 @@ async function handleRequest(req, res) {
 
         const podSchoolMatch = pathname.match(/^\/api\/v1\/pod-audit\/school\/([^/]+)$/);
         if (podSchoolMatch && method === 'GET') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required for POD Audit Desk.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'view_pod_audit')) return;
             const key = decodeURIComponent(podSchoolMatch[1]);
             const school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, key])
                 || (/^\d+$/.test(key) ? await db.get('SELECT * FROM schools WHERE project_id = ? AND id = ?', [activeProjectId, Number(key)]) : null);
@@ -5247,9 +5294,7 @@ async function handleRequest(req, res) {
 
         // 9B. Photo Archive Folder Listing & ZIP Export (/api/v1/photo-archive & /api/v1/photo-archive/export.zip)
         if (pathname === '/api/v1/photo-archive' && method === 'GET') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required for Photo Archive.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'view_pod_audit')) return;
             const regionFilter = (url.searchParams.get('region') || '').trim();
             const q = (url.searchParams.get('q') || '').trim().toLowerCase();
             const rows = await db.query(
@@ -5313,9 +5358,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/photo-archive/export.zip' && method === 'GET') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to export Photo Archive.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'export_reports')) return;
             const schoolCode = (url.searchParams.get('school_id') || '').trim();
             const regionFilter = (url.searchParams.get('region') || '').trim();
             const conds = ['s.project_id = ?'];
@@ -5380,6 +5423,7 @@ async function handleRequest(req, res) {
         // Cached Binary Image Endpoint for PostgreSQL/SQLite Base64 POD Photos (keeps /api/v1/pod-audit fast)
         const podImageMatch = pathname.match(/^\/api\/v1\/pod-photos\/(\d+)\/image$/);
         if (podImageMatch && method === 'GET') {
+            if (!isDriverRole(authUser.role) && !requireApiPermission(res, authUser, ['view_pod_audit', 'export_reports'])) return;
             const photoId = Number(podImageMatch[1]);
             const row = await db.get(
                 `SELECT p.*, d.school_id as del_school_id, d.recipient_name, d.recipient_designation, d.recipient_contact, d.delivered_at,
@@ -5459,9 +5503,7 @@ async function handleRequest(req, res) {
 
         const podAuditMatch = pathname.match(/^\/api\/v1\/pod-photos\/(\d+)\/audit$/);
         if (podAuditMatch && method === 'PATCH') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Only Admins, Coordinators, or Warehouse Supervisors can audit POD photos.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, 'view_pod_audit')) return;
             const photoId = Number(podAuditMatch[1]);
             const body = await readJsonBody(req);
             const newAuditStatus = body.audit_status || 'Approved';
@@ -5582,9 +5624,7 @@ async function handleRequest(req, res) {
         const VALID_IAR_STAGES = ['Signed at School', 'In-Transit', 'Received at Warehouse', 'Submitted to DepEd'];
 
         if (pathname === '/api/v1/iar-documents' && method === 'GET') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin, Coordinator, or Warehouse Supervisor permission required for IAR Custody Tracker.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['view_pod_audit', 'manage_shipments'])) return;
             const reqReg = getEffectiveRegion(url.searchParams.get('region'));
             const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
             const statusFilter = String(url.searchParams.get('status') || '').trim();
@@ -5661,9 +5701,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/iar-documents' && method === 'POST') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin, Coordinator, or Warehouse Supervisor permission required to log IAR custody records.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['view_pod_audit', 'manage_shipments'])) return;
             try {
                 const body = await readJsonBody(req);
                 let school = null;
@@ -5767,9 +5805,7 @@ async function handleRequest(req, res) {
 
         const iarIdMatch = pathname.match(/^\/api\/v1\/iar-documents\/(\d+)$/);
         if (iarIdMatch && (method === 'PATCH' || method === 'PUT')) {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin, Coordinator, or Warehouse Supervisor permission required to transfer IAR custody.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['view_pod_audit', 'manage_shipments'])) return;
             const iarId = Number(iarIdMatch[1]);
             const existing = await db.get(
                 `SELECT i.*, COALESCE(i.project_id, s.project_id, 1) as resolved_project_id
@@ -5820,9 +5856,7 @@ async function handleRequest(req, res) {
         }
 
         if (iarIdMatch && method === 'DELETE') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to remove IAR records.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['view_pod_audit', 'manage_shipments'])) return;
             const iarId = Number(iarIdMatch[1]);
             const existing = await db.get('SELECT id, project_id FROM iar_documents WHERE id = ? AND project_id = ?', [iarId, activeProjectId]);
             if (!existing) return sendJson(res, { error: 'IAR document not found in active project.' }, 404);
@@ -5832,9 +5866,7 @@ async function handleRequest(req, res) {
 
         // 10. Excel (.xlsx) Import & Export (Scoped to Active Project + Staff RBAC)
         if (pathname === '/api/v1/excel/import' && method === 'POST') {
-            if (isDriverRole(authUser.role)) {
-                return sendJson(res, { error: 'Admin or Coordinator permission required to import Excel workbooks.' }, 403);
-            }
+            if (!requireApiPermission(res, authUser, ['manage_routes', 'manage_shipments', 'manage_users'])) return;
             try {
                 const rawBuf = await readRawBody(req, 35 * 1024 * 1024);
                 if (!rawBuf.length) return sendJson(res, { error: 'Empty file uploaded.' }, 400);
@@ -5853,6 +5885,7 @@ async function handleRequest(req, res) {
         }
 
         if (pathname === '/api/v1/excel/export' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, 'export_reports')) return;
             try {
                 const reqReg = getEffectiveRegion(url.searchParams.get('region'));
                 const regionArg = reqReg && reqReg !== 'All Regions' && reqReg !== 'NATIONWIDE' ? reqReg : null;
@@ -5873,38 +5906,57 @@ async function handleRequest(req, res) {
         }
 
         // -----------------------------------------------------------------
-        // SUPER ADMIN ONLY: Users (/api/v1/admin/users & /api/v1/users) & DB Explorer
+        // USER MANAGEMENT (manage_users permission) & DB EXPLORER (Super Admin)
         // -----------------------------------------------------------------
         if (pathname.startsWith('/api/v1/admin/') || pathname === '/api/v1/users' || pathname.startsWith('/api/v1/users/')) {
-            if (authUser.role !== 'Super Admin') {
-                return sendJson(res, { error: 'Super Admin access required.' }, 403);
+            const isDbExplorerRoute = pathname.startsWith('/api/v1/admin/db/');
+            if (isDbExplorerRoute) {
+                if (authUser.role !== 'Super Admin') {
+                    return sendJson(res, { error: 'Super Admin access required for Database Explorer.' }, 403);
+                }
+            } else {
+                if (!requireApiPermission(res, authUser, 'manage_users')) return;
             }
 
             // Users CRUD (supports both /api/v1/admin/users and /api/v1/users)
             if ((pathname === '/api/v1/admin/users' || pathname === '/api/v1/users') && method === 'GET') {
                 const rows = await db.query(
-                    `SELECT u.id, u.name, u.email, u.role, u.project_id, u.allowed_projects, u.assigned_region, u.phone, u.license_no, u.truck_plate, u.status, u.last_login_at, u.created_at,
+                    `SELECT u.id, u.name, u.email, u.role, u.role_title, u.permissions, u.project_id, u.allowed_projects, u.assigned_region, u.phone, u.license_no, u.truck_plate, u.status, u.last_login_at, u.created_at,
                             p.code as project_code, p.name as project_name
                      FROM users u
                      LEFT JOIN projects p ON p.id = u.project_id
                      ORDER BY u.id ASC`
                 );
-                return sendJson(res, { users: rows });
+                return sendJson(res, {
+                    users: rows.map(sanitizeUser),
+                    permission_definitions: PERMISSION_DEFINITIONS
+                });
             }
 
             if ((pathname === '/api/v1/admin/users' || pathname === '/api/v1/users') && method === 'POST') {
                 const b = await readJsonBody(req);
                 if (!b.name || !b.email || !b.password) return sendJson(res, { error: 'Name, email, and password are required.' }, 400);
+                const roleVal = String(b.role || 'Field Driver').trim();
+                if (roleVal === 'Super Admin' && authUser.role !== 'Super Admin') {
+                    return sendJson(res, { error: 'Only a Super Admin can create another Super Admin account.' }, 403);
+                }
                 try {
                     const assignedRegion = String(b.assigned_region ?? '').trim() || 'All Regions';
+                    const roleTitle = b.role_title !== undefined && String(b.role_title || '').trim() !== ''
+                        ? String(b.role_title).trim().slice(0, 120)
+                        : null;
+                    const normalizedPerms = sanitizePermissionsForStorage(b.permissions, roleVal);
+                    const permsStorage = normalizedPerms ? JSON.stringify(normalizedPerms) : null;
                     const r = await db.run(
-                        `INSERT INTO users (name, email, password_hash, role, project_id, allowed_projects, assigned_region, phone, license_no, truck_plate, status, created_at)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        `INSERT INTO users (name, email, password_hash, role, role_title, permissions, project_id, allowed_projects, assigned_region, phone, license_no, truck_plate, status, created_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                         [
                             String(b.name).trim(),
                             String(b.email).trim().toLowerCase(),
                             hashPassword(b.password),
-                            b.role || 'Field Driver',
+                            roleVal,
+                            roleTitle,
+                            permsStorage,
                             Number(b.project_id || activeProjectId || 1),
                             b.allowed_projects || 'ALL',
                             assignedRegion,
@@ -5925,6 +5977,11 @@ async function handleRequest(req, res) {
             const userResetMatch = pathname.match(/^\/api\/v1\/(?:admin\/)?users\/(\d+)\/reset-password$/);
             if (userResetMatch && method === 'POST') {
                 const uid = Number(userResetMatch[1]);
+                const targetUser = await db.get('SELECT id, role FROM users WHERE id = ?', [uid]);
+                if (!targetUser) return sendJson(res, { error: 'User not found.' }, 404);
+                if (targetUser.role === 'Super Admin' && authUser.role !== 'Super Admin') {
+                    return sendJson(res, { error: 'Only a Super Admin can reset a Super Admin password.' }, 403);
+                }
                 const b = await readJsonBody(req);
                 if (!b.password || String(b.password).length < 6) return sendJson(res, { error: 'Password must be at least 6 characters.' }, 400);
                 await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(b.password), uid]);
@@ -5939,18 +5996,38 @@ async function handleRequest(req, res) {
                 if (!existing) return sendJson(res, { error: 'User not found.' }, 404);
                 const nextName = String(b.name ?? existing.name).trim();
                 const nextEmail = String(b.email ?? existing.email).trim().toLowerCase();
-                const nextRole = b.role ?? existing.role;
+                const nextRole = String(b.role ?? existing.role).trim();
+                if ((existing.role === 'Super Admin' || nextRole === 'Super Admin') && authUser.role !== 'Super Admin') {
+                    return sendJson(res, { error: 'Only a Super Admin can modify or assign the Super Admin role.' }, 403);
+                }
+                const nextRoleTitle = b.role_title !== undefined
+                    ? (String(b.role_title || '').trim() ? String(b.role_title).trim().slice(0, 120) : null)
+                    : (existing.role_title || null);
+                let nextPermsStorage;
+                if (b.permissions !== undefined) {
+                    const normalizedPerms = sanitizePermissionsForStorage(b.permissions, nextRole);
+                    nextPermsStorage = normalizedPerms ? JSON.stringify(normalizedPerms) : null;
+                } else if (existing.permissions !== null && existing.permissions !== undefined && existing.permissions !== '') {
+                    const existingPermsObj = typeof existing.permissions === 'string'
+                        ? existing.permissions
+                        : JSON.stringify(existing.permissions);
+                    nextPermsStorage = existingPermsObj;
+                } else {
+                    nextPermsStorage = null;
+                }
                 const nextTruckPlate = b.truck_plate !== undefined ? String(b.truck_plate || '').trim() : (existing.truck_plate || '');
                 const nextStatus = b.status || existing.status || 'Active';
                 const assignedRegion = b.assigned_region !== undefined
                     ? (String(b.assigned_region ?? '').trim() || 'All Regions')
                     : (existing.assigned_region || 'All Regions');
                 await db.run(
-                    `UPDATE users SET name = ?, email = ?, role = ?, project_id = ?, allowed_projects = ?, assigned_region = ?, phone = ?, truck_plate = ?, status = ? WHERE id = ?`,
+                    `UPDATE users SET name = ?, email = ?, role = ?, role_title = ?, permissions = ?, project_id = ?, allowed_projects = ?, assigned_region = ?, phone = ?, truck_plate = ?, status = ? WHERE id = ?`,
                     [
                         nextName,
                         nextEmail,
                         nextRole,
+                        nextRoleTitle,
+                        nextPermsStorage,
                         Number(b.project_id || existing.project_id || 1),
                         b.allowed_projects || existing.allowed_projects || 'ALL',
                         assignedRegion,
@@ -5979,8 +6056,11 @@ async function handleRequest(req, res) {
             if (userIdMatch && method === 'DELETE') {
                 const uid = Number(userIdMatch[1]);
                 if (uid === authUser.id) return sendJson(res, { error: 'Cannot delete your own active admin account.' }, 400);
-                const existing = await db.get('SELECT id, name FROM users WHERE id = ?', [uid]);
+                const existing = await db.get('SELECT id, name, role FROM users WHERE id = ?', [uid]);
                 if (!existing) return sendJson(res, { error: 'User not found.' }, 404);
+                if (existing.role === 'Super Admin' && authUser.role !== 'Super Admin') {
+                    return sendJson(res, { error: 'Only a Super Admin can delete a Super Admin account.' }, 403);
+                }
 
                 // Clean up ALL dependent references so no orphaned/stale driver data remains across any view
                 await db.run('DELETE FROM sessions WHERE user_id = ?', [uid]);
@@ -6071,7 +6151,15 @@ async function handleRequest(req, res) {
                     }
                     const cnt = await db.get(`SELECT COUNT(*) as c FROM ${tbl} ${where}`, params);
                     const rows = await db.query(`SELECT * FROM ${tbl} ${where} ORDER BY id DESC LIMIT ? OFFSET ?`, [...params, limit, offset]);
-                    const sanitizedRows = tbl === 'users' ? rows.map(sanitizeUser) : rows;
+                    const sanitizedRows = tbl === 'users'
+                        ? rows.map(r => {
+                            const { password_hash, ...rest } = r;
+                            if (rest.permissions && typeof rest.permissions === 'object') {
+                                rest.permissions = JSON.stringify(rest.permissions);
+                            }
+                            return rest;
+                        })
+                        : rows;
                     return sendJson(res, { columns, rows: sanitizedRows, total: Number(cnt?.c || 0), page, limit });
                 }
 
@@ -6117,56 +6205,98 @@ async function handleRequest(req, res) {
 
     // School-First PDF Collage Master List (/reports/pdf-collage)
     if (pathname === '/reports/pdf-collage' || pathname === '/reports/pdf-collage/') {
+        if (!hasPermission(authUser, 'export_reports')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'export_reports', 'PDF Collage Reports');
+        }
         return sendHtml(res, renderView('reports/pdf-collage-list.blade.php', {}, authUser, pageProjectCtx));
     }
 
-    // Super Admin Users & DB Screen
+    // Users & Roles Administration Screen (manage_users permission)
     if (pathname === '/admin/users') {
-        if (authUser.role !== 'Super Admin') {
-            return redirect(res, '/dashboard');
+        if (!hasPermission(authUser, 'manage_users')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'manage_users', 'Users & Role Management');
         }
         return sendHtml(res, renderView('admin/users.blade.php', {}, authUser, pageProjectCtx));
     }
 
-    // Standard Admin Portal Views
+    // Standard Admin Portal Views (Granular Permission Enforcement)
     if (pathname === '/' || pathname === '/dashboard') {
+        if (!hasPermission(authUser, 'view_dashboard')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'view_dashboard', 'Dashboard & Analytics');
+        }
         return sendHtml(res, renderView('dashboard/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/messages' || pathname.startsWith('/messages/')) {
+        if (!hasPermission(authUser, 'view_messages')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'view_messages', 'Operations Chat & Priority Alerts');
+        }
         return sendHtml(res, renderView('messages/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/routes' || pathname.startsWith('/routes/')) {
+        if (!hasPermission(authUser, 'manage_routes')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'manage_routes', 'Route Planner & School Assignment');
+        }
         return sendHtml(res, renderView('routes/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/tracking' || pathname.startsWith('/tracking/')) {
+        if (!hasAnyPermission(authUser, ['view_dashboard', 'manage_vehicles'])) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, ['view_dashboard', 'manage_vehicles'], 'Live Fleet Tracking');
+        }
         return sendHtml(res, renderView('tracking/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/shipments' || pathname.startsWith('/shipments/')) {
+        if (!hasPermission(authUser, 'manage_shipments')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'manage_shipments', 'Shipments & Dispatch');
+        }
         return sendHtml(res, renderView('shipments/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/schools' || pathname.startsWith('/schools/')) {
+        if (!hasAnyPermission(authUser, ['view_dashboard', 'manage_routes', 'manage_shipments'])) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, ['view_dashboard', 'manage_routes', 'manage_shipments'], 'School Directory');
+        }
         return sendHtml(res, renderView('schools/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/pod-audit' || pathname.startsWith('/pod-audit/') || pathname === '/admin/pod-audit' || pathname.startsWith('/admin/pod-audit/')) {
+        if (!hasPermission(authUser, 'view_pod_audit')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'view_pod_audit', 'POD Photo Audit');
+        }
         return sendHtml(res, renderView('pod-audit/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/photo-archive' || pathname === '/admin/photo-archive' || pathname.startsWith('/admin/photo-archive/')) {
+        if (!hasPermission(authUser, 'view_pod_audit')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'view_pod_audit', 'POD Photo Archive');
+        }
         return sendHtml(res, renderView('pod-audit/archive.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/iar-custody' || pathname.startsWith('/iar-custody/')) {
+        if (!hasAnyPermission(authUser, ['view_pod_audit', 'manage_shipments'])) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, ['view_pod_audit', 'manage_shipments'], 'IAR Chain-of-Custody');
+        }
         return sendHtml(res, renderView('iar-custody/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/fleet' || pathname === '/vehicles' || pathname.startsWith('/vehicles/')) {
+        if (!hasPermission(authUser, 'manage_vehicles')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'manage_vehicles', 'Fleet Vehicles');
+        }
         return sendHtml(res, renderView('fleet/index.blade.php', {}, authUser, pageProjectCtx));
     }
     if (pathname === '/maintenance' || pathname.startsWith('/maintenance/')) {
+        if (!hasPermission(authUser, 'manage_vehicles')) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, 'manage_vehicles', 'Fleet Maintenance');
+        }
         return sendHtml(res, renderView('fleet/maintenance.blade.php', {}, authUser, pageProjectCtx));
     }
     const driverManifestMatch = pathname.match(/^\/drivers\/(\d+)\/shipments$/);
     if (driverManifestMatch) {
+        if (!hasAnyPermission(authUser, ['manage_vehicles', 'manage_routes', 'manage_shipments'])) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, ['manage_vehicles', 'manage_routes', 'manage_shipments'], 'Driver Manifest');
+        }
         return sendHtml(res, renderView('fleet/driver-shipments.blade.php', { driverId: driverManifestMatch[1] }, authUser, pageProjectCtx));
     }
     if (pathname === '/drivers' || pathname.startsWith('/drivers/')) {
+        if (!hasAnyPermission(authUser, ['manage_vehicles', 'manage_routes', 'manage_shipments'])) {
+            return sendForbiddenPage(res, authUser, pageProjectCtx, ['manage_vehicles', 'manage_routes', 'manage_shipments'], 'Drivers Roster');
+        }
         return sendHtml(res, renderView('fleet/drivers.blade.php', {}, authUser, pageProjectCtx));
     }
 
