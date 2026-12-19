@@ -118,6 +118,7 @@
                         <th class="py-3 px-3.5">Region / Division</th>
                         <th class="py-3 px-3.5">Lots &amp; Cartons / Receiver</th>
                         <th class="py-3 px-3.5">Status</th>
+                        <th class="py-3 px-3.5 whitespace-nowrap">Signed Docs / Paper Date</th>
                         <th class="py-3 px-3.5 min-w-[180px]">REMARKS (Editable)</th>
                         <th class="py-3 px-3.5 min-w-[200px]">AUTHORIZATION (Editable)</th>
                         <th class="py-3 px-3.5 text-right">Actions</th>
@@ -126,12 +127,12 @@
                 <tbody class="divide-y divide-slate-100">
                     <template x-if="loading">
                         <tr>
-                            <td colspan="7" class="py-10 text-center text-slate-400 font-semibold">Loading DepEd schools...</td>
+                            <td colspan="8" class="py-10 text-center text-slate-400 font-semibold">Loading DepEd schools...</td>
                         </tr>
                     </template>
                     <template x-if="!loading && schools.length === 0">
                         <tr>
-                            <td colspan="7" class="py-10 text-center text-slate-400 font-semibold"
+                            <td colspan="8" class="py-10 text-center text-slate-400 font-semibold"
                                 x-text="regions.length === 0 ? 'No regions loaded yet — Upload this contract\'s Excel file to populate its regions and schools.' : 'No schools match your current search/filter.'"></td>
                         </tr>
                     </template>
@@ -181,6 +182,31 @@
                                     <option value="Done">Done</option>
                                     <option value="Rejected">Rejected</option>
                                 </select>
+                                <div x-show="normalizeStatus(s.delivery_status) === 'Done' && s.delivered_at"
+                                     class="mt-1 text-[10px] text-slate-500 font-medium"
+                                     x-text="'Delivered: ' + formatDateTimeDisplay(s.delivered_at)"></div>
+                            </td>
+                            <!-- SIGNED DOCS / PHYSICAL PAPER TURNOVER DATE COLUMN -->
+                            <td class="py-3 px-3.5 whitespace-nowrap">
+                                <template x-if="normalizeStatus(s.delivery_status) !== 'Done' && !s.delivered_at">
+                                    <span class="text-slate-400 font-semibold">&mdash;</span>
+                                </template>
+                                <template x-if="normalizeStatus(s.delivery_status) === 'Done' || s.delivered_at">
+                                    <div>
+                                        <template x-if="s.paper_turnover_status === 'Received by Coordinator'">
+                                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-black"
+                                                  :title="s.paper_turnover_date ? ('Received: ' + formatDateTimeDisplay(s.paper_turnover_date)) : 'Received by Coordinator'">
+                                                <span>✓</span>
+                                                <span x-text="formatShortDateDisplay(s.paper_turnover_date)"></span>
+                                            </span>
+                                        </template>
+                                        <template x-if="s.paper_turnover_status !== 'Received by Coordinator'">
+                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-black">
+                                                Pending Hardcopy
+                                            </span>
+                                        </template>
+                                    </div>
+                                </template>
                             </td>
                             <!-- INLINE EDITABLE REMARKS COLUMN -->
                             <td class="py-3 px-3.5">
@@ -857,6 +883,23 @@ function schoolsDirectory() {
             if (s === 'rejected') return 'Rejected';
             return 'Pending';
         },
+        formatDateTimeDisplay(val) {
+            if (!val) return '';
+            const raw = String(val).trim();
+            if (!raw) return '';
+            const d = new Date(raw);
+            if (Number.isNaN(d.getTime())) return raw;
+            if (/^\d{4}-\d{2}-\d{2}$/.test(raw) || raw.endsWith('T00:00:00.000Z')) {
+                return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+            }
+            return d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+        },
+        formatShortDateDisplay(val) {
+            if (!val) return 'Received';
+            const d = new Date(String(val).trim());
+            if (Number.isNaN(d.getTime())) return String(val).slice(0, 10);
+            return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        },
 
         async init() {
             const urlP = new URLSearchParams(window.location.search);
@@ -883,7 +926,7 @@ function schoolsDirectory() {
                     status: this.selectedStatus,
                     auth_filter: this.selectedAuthFilter
                 });
-                const res = await fetch('/api/v1/schools?' + p.toString());
+                const res = await fetch('/api/v1/schools?' + p.toString(), { cache: 'no-store' });
                 if (res.ok) {
                     const data = await res.json();
                     if (data.project) this.activeProject = data.project;

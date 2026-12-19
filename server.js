@@ -153,21 +153,45 @@ function formatDateOnly(val) {
 function formatTimestampIso(val) {
     if (val === undefined || val === null || val === '') return null;
     if (val instanceof Date) {
-        return Number.isNaN(val.getTime()) ? null : val.toISOString();
+        const y = val.getUTCFullYear();
+        return Number.isNaN(val.getTime()) || y < 2000 || y > 2100 ? null : val.toISOString();
     }
     const s = String(val).trim();
     if (!s) return null;
-    // Handle 'YYYY-MM-DD HH:MM' or 'YYYY-MM-DD HH:MM:SS' (treat as UTC ISO for consistent display)
+    // Handle Excel serial date numbers (e.g. "46322" -> 2026-10-27)
+    if (/^\d{5}(\.\d+)?$/.test(s)) {
+        const serial = Number(s);
+        if (serial >= 36526 && serial <= 73050) {
+            const ms = Math.round((serial - 25569) * 86400 * 1000);
+            const d = new Date(ms);
+            if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10) + 'T00:00:00.000Z';
+        }
+        return null;
+    }
+    // Handle 'YYYY-MM-DD HH:MM' or 'YYYY-MM-DD HH:MM:SS'
     if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(:\d{2})?$/.test(s)) {
         const normalized = s.replace(' ', 'T') + (s.length === 16 ? ':00Z' : 'Z');
         const d = new Date(normalized);
-        return Number.isNaN(d.getTime()) ? s : d.toISOString();
+        return Number.isNaN(d.getTime()) ? null : d.toISOString();
     }
     if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
         return `${s}T00:00:00.000Z`;
     }
+    // Handle loose Excel dates like '10 - 22 - 26' or '10/22/2026'
+    const looseMdy = s.match(/^(\d{1,2})\s*[-/]\s*(\d{1,2})\s*[-/]\s*(\d{2,4})$/);
+    if (looseMdy) {
+        const mo = Number(looseMdy[1]);
+        const da = Number(looseMdy[2]);
+        let yr = Number(looseMdy[3]);
+        if (yr < 100) yr += 2000;
+        if (mo >= 1 && mo <= 12 && da >= 1 && da <= 31 && yr >= 2000 && yr <= 2100) {
+            return `${yr}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}T00:00:00.000Z`;
+        }
+    }
     const d = new Date(s);
-    return Number.isNaN(d.getTime()) ? s : d.toISOString();
+    if (Number.isNaN(d.getTime())) return null;
+    const y = d.getUTCFullYear();
+    return y >= 2000 && y <= 2100 ? d.toISOString() : null;
 }
 
 function normalizePaperTurnoverStatus(raw, fallback = 'Pending Hardcopy') {
@@ -3109,8 +3133,12 @@ async function handleRequest(req, res) {
 
                 const delDetailRows = await db.query(
                     `SELECT d.id, d.school_id, d.delivered_at, d.paper_turnover_date, d.paper_turnover_status, d.delivery_status,
+                            sh.delivered_at as ship_delivered_at,
+                            sh.paper_turnover_date as ship_paper_turnover_date,
+                            sh.paper_turnover_status as ship_paper_turnover_status,
                             (SELECT COUNT(*) FROM pod_photos p WHERE p.delivery_id = d.id) as photo_cnt
                      FROM deliveries d
+                     LEFT JOIN shipments sh ON sh.id = d.shipment_id
                      WHERE d.school_id IN (${placeholders})
                      ORDER BY CASE WHEN EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = d.id) THEN 0 ELSE 1 END ASC,
                               CASE WHEN d.delivered_at IS NOT NULL AND d.delivered_at != '' THEN 0 ELSE 1 END ASC,
@@ -3158,9 +3186,15 @@ async function handleRequest(req, res) {
                     assigned_driver_name: asg ? asg.driver_name : '',
                     assigned_route_id: asg ? asg.route_id : null,
                     latest_delivery_id: ld ? Number(ld.id) : (pm ? Number(pm.latest_delivery_id || 0) : null),
-                    delivered_at: formatTimestampIso(ld?.delivered_at || (isCompletedDeliveryStatus(s.delivery_status) ? s.date_received : null)),
-                    paper_turnover_date: formatTimestampIso(ld?.paper_turnover_date),
-                    paper_turnover_status: normalizePaperTurnoverStatus(ld?.paper_turnover_status, 'Pending Hardcopy'),
+                    delivered_at: formatTimestampIso(ld?.delivered_at || ld?.ship_delivered_at || (isCompletedDeliveryStatus(s.delivery_status) ? s.date_received : null)),
+                    paper_turnover_date: formatTimestampIso(ld?.paper_turnover_date || ld?.ship_paper_turnover_date),
+                    paper_turnover_status: normalizePaperTurnoverStatus(
+                        (ld?.paper_turnover_status === 'Received by Coordinator' ? ld.paper_turnover_status : null)
+                        || (ld?.ship_paper_turnover_status === 'Received by Coordinator' ? ld.ship_paper_turnover_status : null)
+                        || ld?.paper_turnover_status
+                        || ld?.ship_paper_turnover_status,
+                        'Pending Hardcopy'
+                    ),
                     has_signature: pm ? Boolean(Number(pm.has_signature || 0)) : false,
                     delivery_photos_count: pm ? Number(pm.del_cnt || 0) : 0,
                     id_photos_count: pm ? Number(pm.id_cnt || 0) : 0,
