@@ -25,6 +25,32 @@
                     <span> &bull; <span class="text-amber-300 font-bold" x-text="activeProject.cargo_type"></span></span>
                 </template>
             </p>
+            <!-- DepEd Quotation, Transaction & Target Completion Dates -->
+            <div class="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-blue-100">
+                    <i data-lucide="file-text" class="w-3 h-3 text-sky-300"></i>
+                    <span class="text-blue-200/80">Quotation:</span>
+                    <strong class="font-mono text-white" x-text="formatDateDisplay(activeProject?.quotation_date)"></strong>
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-blue-100">
+                    <i data-lucide="calendar-check" class="w-3 h-3 text-emerald-300"></i>
+                    <span class="text-blue-200/80">Transaction:</span>
+                    <strong class="font-mono text-white" x-text="formatDateDisplay(activeProject?.transaction_date)"></strong>
+                </span>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-blue-100">
+                    <i data-lucide="flag" class="w-3 h-3 text-amber-300"></i>
+                    <span class="text-blue-200/80">Target Completion:</span>
+                    <strong class="font-mono text-white" x-text="formatDateDisplay(activeProject?.target_completion_date)"></strong>
+                </span>
+                <button type="button"
+                        x-show="canEditContractDates"
+                        @click="openContractDatesModal()"
+                        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/40 text-amber-100 font-bold transition"
+                        title="Edit DepEd Quotation, Transaction & Target Completion Dates">
+                    <i data-lucide="calendar-cog" class="w-3 h-3"></i>
+                    <span>Edit Dates</span>
+                </button>
+            </div>
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
@@ -80,30 +106,49 @@
             <span>All clear &mdash; No urgent messages, roadblocks, or active delay alerts right now.</span>
         </div>
 
-        <div x-show="priorityMessages.length > 0" x-cloak class="divide-y divide-slate-100 max-h-60 overflow-y-auto">
-            <template x-for="pm in priorityMessages.slice(0, 6)" :key="pm.id">
-                <a :href="pm.link || '/messages'"
-                   class="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-rose-50/40 transition block"
-                   :class="pm.is_unread ? 'bg-rose-50/25' : ''">
-                    <div class="min-w-0 space-y-0.5">
+        <div x-show="priorityMessages.length > 0" x-cloak class="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+            <template x-for="pm in priorityMessages.slice(0, 8)" :key="pm.id">
+                <div class="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs hover:bg-rose-50/40 transition"
+                     :class="pm.is_unread ? 'bg-rose-50/25' : ''">
+                    <div class="min-w-0 space-y-1 flex-1">
                         <div class="flex flex-wrap items-center gap-1.5">
                             <span x-show="pm.is_unread" class="w-2 h-2 rounded-full bg-rose-600 flex-shrink-0" title="Unread priority message"></span>
                             <span class="px-2 py-0.5 rounded-md border font-black text-[10px]"
                                   :class="pm.priority_severity === 'critical' ? 'bg-rose-100 border-rose-300 text-rose-900' : 'bg-amber-100 border-amber-300 text-amber-950'"
                                   x-text="(pm.priority_icon || '⚠️') + ' ' + pm.priority_tag"></span>
+                            <span x-show="pm.resolution_status"
+                                  class="px-2 py-0.5 rounded-full text-[10px] font-black border"
+                                  :class="resolutionStatusClass(pm.resolution_status)"
+                                  x-text="pm.resolution_status"></span>
                             <span x-show="pm.region && pm.region !== 'All Regions'"
                                   class="px-1.5 py-0.5 rounded bg-royal-50 text-royal-800 font-bold text-[10px]"
                                   x-text="pm.region"></span>
                             <span class="font-bold text-slate-900" x-text="pm.sender_name || 'Operations'"></span>
                             <span class="text-[10px] text-slate-400" x-text="'in ' + (pm.channel_name || 'Messages')"></span>
                         </div>
-                        <p class="text-[11px] text-slate-700 line-clamp-1" :class="pm.is_unread ? 'font-bold' : ''" x-text="pm.message"></p>
+                        <p class="text-[11px] text-slate-700 line-clamp-2" :class="pm.is_unread ? 'font-bold' : ''" x-text="pm.message"></p>
+                        <div x-show="pm.backup_driver_name || pm.resolution_note" class="flex flex-wrap items-center gap-2 text-[10px] pt-0.5">
+                            <span x-show="pm.backup_driver_name"
+                                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-sky-900 font-bold">
+                                <i data-lucide="user-check" class="w-3 h-3"></i>
+                                <span x-text="'Backup: ' + pm.backup_driver_name + (pm.backup_driver_plate ? ' (' + pm.backup_driver_plate + ')' : '')"></span>
+                            </span>
+                            <span x-show="pm.resolution_note" class="text-slate-500 italic truncate max-w-md" x-text="pm.resolution_note"></span>
+                        </div>
                     </div>
-                    <div class="flex items-center gap-2 text-[10px] text-slate-500 flex-shrink-0">
-                        <span class="font-mono" x-text="(pm.created_at || '').slice(0, 16).replace('T', ' ')"></span>
-                        <span class="px-2 py-1 rounded-lg bg-royal-50 text-royal-700 font-bold">View &rarr;</span>
+                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500 flex-shrink-0">
+                        <span class="font-mono mr-1" x-text="(pm.created_at || '').slice(0, 16).replace('T', ' ')"></span>
+                        <button type="button"
+                                x-show="pm.delay_id && pm.resolution_status !== 'Resolved' && canResolveIncidents"
+                                @click="openBackupResolutionModal(pm)"
+                                class="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-black shadow-2xs flex items-center gap-1 transition">
+                            <i data-lucide="shield-plus" class="w-3 h-3"></i>
+                            <span>Find Available Backup</span>
+                        </button>
+                        <a :href="pm.link || '/messages'"
+                           class="px-2.5 py-1.5 rounded-lg bg-royal-50 hover:bg-royal-100 text-royal-700 font-bold transition">View &rarr;</a>
                     </div>
-                </a>
+                </div>
             </template>
         </div>
     </div>
@@ -315,6 +360,92 @@
         </div>
     </div>
 
+    <!-- 5B. DRIVER WORKLOAD & AVAILABILITY SUMMARY (Strictly Read-Only Live Counts) -->
+    <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+                <div class="p-2 rounded-xl bg-royal-50 text-royal-700 border border-royal-100">
+                    <i data-lucide="gauge" class="w-4 h-4"></i>
+                </div>
+                <div>
+                    <h2 class="text-sm font-black text-slate-900">Driver Workload &amp; Availability</h2>
+                    <p class="text-[11px] text-slate-500">
+                        Live read-only dispatch load from active shipments &amp; school stops &bull; <strong x-text="selectedRegion"></strong>
+                    </p>
+                </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-black">
+                <span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200"
+                      x-text="'Available: ' + (driverWorkloadCounts.available || 0)"></span>
+                <span class="px-2.5 py-1 rounded-full bg-blue-100 text-blue-800 border border-blue-200"
+                      x-text="'Active: ' + (driverWorkloadCounts.active || 0)"></span>
+                <span class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 border border-rose-200"
+                      x-text="'Heavy Load: ' + (driverWorkloadCounts.heavy_load || 0)"></span>
+                <span class="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-200"
+                      x-text="'On Backup / Rest: ' + (driverWorkloadCounts.on_backup_rest || 0)"></span>
+                <a href="/drivers" class="ml-1 px-2.5 py-1 rounded-lg bg-royal-50 hover:bg-royal-100 text-royal-800 border border-royal-200 transition">
+                    All Drivers &rarr;
+                </a>
+            </div>
+        </div>
+
+        <div x-show="driverWorkload.length === 0" class="px-5 py-6 text-center text-xs text-slate-400">
+            No field drivers matched for <strong x-text="selectedRegion"></strong>.
+        </div>
+
+        <div x-show="driverWorkload.length > 0" class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-200">
+                    <tr>
+                        <th class="py-2.5 px-4">Driver &amp; Region</th>
+                        <th class="py-2.5 px-4">Assigned Truck Plate</th>
+                        <th class="py-2.5 px-4 text-right">Completed (Total / Today)</th>
+                        <th class="py-2.5 px-4 text-right">Pending Stops</th>
+                        <th class="py-2.5 px-4 text-center">Workload Status</th>
+                        <th class="py-2.5 px-4 text-right">Manifest</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    <template x-for="dw in driverWorkload" :key="'dw-' + dw.id">
+                        <tr class="hover:bg-blue-50/35 transition">
+                            <td class="py-2.5 px-4">
+                                <div class="font-bold text-slate-900" x-text="dw.name"></div>
+                                <span class="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-royal-50 text-royal-800 text-[10px] font-bold"
+                                      x-text="dw.assigned_region || 'All Regions'"></span>
+                            </td>
+                            <td class="py-2.5 px-4">
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono font-semibold text-[11px] text-slate-700">
+                                    <i data-lucide="truck" class="w-3 h-3 text-slate-500"></i>
+                                    <span x-text="dw.truck_plate || 'Unassigned'"></span>
+                                </span>
+                            </td>
+                            <td class="py-2.5 px-4 text-right font-mono">
+                                <span class="font-black text-emerald-700" x-text="dw.completed_total || 0"></span>
+                                <span class="text-slate-400 mx-0.5">/</span>
+                                <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-bold text-[10px]"
+                                      x-text="(dw.completed_today || 0) + ' today'"></span>
+                            </td>
+                            <td class="py-2.5 px-4 text-right font-mono font-black"
+                                :class="(dw.pending_stops || 0) >= 4 ? 'text-rose-700' : ((dw.pending_stops || 0) > 0 ? 'text-amber-700' : 'text-emerald-700')"
+                                x-text="dw.pending_stops || 0"></td>
+                            <td class="py-2.5 px-4 text-center">
+                                <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black border"
+                                      :class="workloadBadgeClass(dw.workload_badge)"
+                                      x-text="dw.workload_badge"></span>
+                            </td>
+                            <td class="py-2.5 px-4 text-right">
+                                <a :href="'/drivers/' + dw.id + '/shipments'"
+                                   class="px-2.5 py-1 bg-slate-100 hover:bg-royal-600 hover:text-white text-slate-700 rounded font-bold transition text-[11px]">
+                                    View &rarr;
+                                </a>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
     <!-- 6. DIVISION-LEVEL BREAKDOWN TABLE (Paginated + Pending Sort) -->
     <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
         <div class="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -430,6 +561,171 @@
         </div>
     </div>
 
+    <!-- MODAL: EDIT CONTRACT / DEPED DATES -->
+    <div x-show="contractDatesModalOpen" x-cloak @keydown.escape.window="if (contractDatesModalOpen) contractDatesModalOpen = false"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+        <div @click.away="contractDatesModalOpen = false"
+             class="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="px-5 py-4 bg-royal-sidebar text-white flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="calendar-cog" class="w-5 h-5 text-amber-300"></i>
+                    <div>
+                        <h3 class="text-sm font-black">DepEd Quotation &amp; Transaction Dates</h3>
+                        <p class="text-[11px] text-blue-200 truncate" x-text="activeProject?.name || 'Active Contract'"></p>
+                    </div>
+                </div>
+                <button type="button" @click="contractDatesModalOpen = false" class="text-blue-200 hover:text-white text-xl leading-none">&times;</button>
+            </div>
+            <form @submit.prevent="saveContractDates()" class="p-5 space-y-4 text-xs">
+                <div x-show="contractDatesError" x-cloak class="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-bold" x-text="contractDatesError"></div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Contract No.</label>
+                    <input type="text" x-model="contractDatesForm.contract_no" placeholder="e.g. 2025-BLR4(001)-BVI-CB002"
+                           class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono">
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Quotation Date</label>
+                        <input type="date" x-model="contractDatesForm.quotation_date"
+                               class="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Transaction Date</label>
+                        <input type="date" x-model="contractDatesForm.transaction_date"
+                               class="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Target Completion</label>
+                        <input type="date" x-model="contractDatesForm.target_completion_date"
+                               class="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono">
+                    </div>
+                </div>
+                <p class="text-[10px] text-slate-400">Leave any date empty to clear it. Saved directly to the active contract workspace.</p>
+                <div class="pt-2 border-t border-slate-100 flex justify-end gap-2">
+                    <button type="button" @click="contractDatesModalOpen = false"
+                            class="px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg font-bold text-slate-700">Cancel</button>
+                    <button type="submit" :disabled="savingContractDates"
+                            class="px-4 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-lg font-black shadow-xs disabled:opacity-60">
+                        <span x-text="savingContractDates ? 'Saving...' : 'Save Dates'"></span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: FIND AVAILABLE BACKUP & RESOLVE DELAY INCIDENT -->
+    <div x-show="backupModalOpen" x-cloak @keydown.escape.window="if (backupModalOpen) backupModalOpen = false"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+        <div @click.away="backupModalOpen = false"
+             class="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+            <div class="px-5 py-3.5 bg-gradient-to-r from-amber-600 via-royal-800 to-royal-sidebar text-white flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="shield-plus" class="w-5 h-5 text-amber-200"></i>
+                    <div>
+                        <h3 class="text-sm font-black">Incident Resolution &amp; Available Backup Helper</h3>
+                        <p class="text-[11px] text-blue-100" x-text="(activeIncident?.region || 'All Regions') + ' • Sorted by fewest pending stops'"></p>
+                    </div>
+                </div>
+                <button type="button" @click="backupModalOpen = false" class="text-blue-200 hover:text-white text-xl leading-none">&times;</button>
+            </div>
+            <div class="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+                <div x-show="backupError" x-cloak class="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-bold" x-text="backupError"></div>
+
+                <!-- Incident Summary -->
+                <div class="p-3 rounded-xl bg-rose-50/60 border border-rose-200 space-y-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-2 py-0.5 rounded bg-rose-100 text-rose-900 font-black text-[10px]"
+                                  x-text="(activeIncident?.priority_icon || '⚠️') + ' ' + (activeIncident?.category || activeIncident?.priority_tag || 'Delay Report')"></span>
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-black border"
+                                  :class="resolutionStatusClass(activeIncident?.resolution_status || 'Open')"
+                                  x-text="activeIncident?.resolution_status || 'Open'"></span>
+                        </div>
+                        <span class="text-[10px] font-mono text-slate-500" x-text="(activeIncident?.created_at || '').slice(0, 16).replace('T', ' ')"></span>
+                    </div>
+                    <div class="font-bold text-slate-900" x-text="(activeIncident?.sender_name || 'Field Driver') + (activeIncident?.school_name ? ' • ' + activeIncident.school_name : '')"></div>
+                    <p class="text-[11px] text-slate-700 whitespace-pre-line" x-text="activeIncident?.message"></p>
+                </div>
+
+                <!-- Available / Light-Load Backup Drivers in Same Region -->
+                <div>
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="font-black uppercase tracking-wider text-[10px] text-slate-600">
+                            Suggested Backup Drivers (<span x-text="backupRegionLabel"></span>)
+                        </span>
+                        <button type="button" x-show="selectedBackupDriverId" @click="selectedBackupDriverId = ''"
+                                class="text-[10px] font-bold text-slate-500 hover:text-rose-600">Clear Selection</button>
+                    </div>
+
+                    <div x-show="loadingBackups" class="p-4 text-center text-slate-400">Checking live driver workloads...</div>
+
+                    <div x-show="!loadingBackups && backupCandidates.length === 0"
+                         class="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-slate-500">
+                        No other active drivers found. You can still mark this incident resolved with a note below.
+                    </div>
+
+                    <div x-show="!loadingBackups && backupCandidates.length > 0" class="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">
+                        <template x-for="cand in backupCandidates" :key="'bc-' + cand.id">
+                            <label class="flex items-center justify-between gap-2 p-2.5 rounded-xl border cursor-pointer transition"
+                                   :class="String(selectedBackupDriverId) === String(cand.id)
+                                       ? 'bg-emerald-50 border-emerald-400 ring-1 ring-emerald-200'
+                                       : 'bg-white border-slate-200 hover:bg-blue-50/40'">
+                                <div class="flex items-center gap-2.5 min-w-0">
+                                    <input type="radio" name="dashBackupDriver" :value="String(cand.id)" x-model="selectedBackupDriverId"
+                                           class="w-4 h-4 text-emerald-600">
+                                    <div class="min-w-0">
+                                        <div class="flex flex-wrap items-center gap-1.5">
+                                            <span class="font-black text-slate-900" x-text="cand.name"></span>
+                                            <span x-show="cand.same_region"
+                                                  class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black">Same Region</span>
+                                            <span x-show="!cand.same_region"
+                                                  class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9px] font-bold"
+                                                  x-text="cand.assigned_region || 'All Regions'"></span>
+                                        </div>
+                                        <div class="text-[10px] text-slate-500 font-mono truncate"
+                                             x-text="(cand.truck_plate || 'Unassigned') + (cand.phone ? ' • ' + cand.phone : '')"></div>
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-2 flex-shrink-0">
+                                    <div class="text-right">
+                                        <div class="font-mono font-black text-slate-800" x-text="(cand.pending_stops || 0) + ' pending'"></div>
+                                        <div class="text-[9px] text-slate-400" x-text="(cand.completed_total || 0) + ' done'"></div>
+                                    </div>
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black border"
+                                          :class="workloadBadgeClass(cand.workload_badge)"
+                                          x-text="cand.workload_badge"></span>
+                                </div>
+                            </label>
+                        </template>
+                    </div>
+                </div>
+
+                <!-- Resolution Note -->
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Resolution / Dispatch Note</label>
+                    <textarea x-model="backupResolutionNote" rows="2" maxlength="500"
+                              placeholder="e.g. Dispatched backup truck to transfer cargo / road cleared and route resumed..."
+                              class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+                </div>
+
+                <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
+                    <button type="button" @click="backupModalOpen = false"
+                            class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg font-bold text-slate-700">Cancel</button>
+                    <button type="button" :disabled="savingBackupResolution"
+                            @click="submitIncidentResolution('Backup Requested')"
+                            class="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-black shadow-xs disabled:opacity-60">
+                        <span x-text="savingBackupResolution ? 'Saving...' : 'Request Backup'"></span>
+                    </button>
+                    <button type="button" :disabled="savingBackupResolution"
+                            @click="submitIncidentResolution('Resolved')"
+                            class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black shadow-xs disabled:opacity-60">
+                        <span x-text="savingBackupResolution ? 'Saving...' : 'Assign Backup & Mark Resolved'"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL: ITEM CHECKLISTS (from Item Parameters & Raw Item list) -->
     <div x-show="checklistModalOpen" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
         <div class="w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[85vh] flex flex-col">
@@ -498,6 +794,26 @@ function dashboardAnalytics() {
         activeDelays: [],
         priorityMessages: [],
         priorityUnreadCount: 0,
+        driverWorkload: [],
+        driverWorkloadCounts: { total: 0, available: 0, active: 0, heavy_load: 0, on_backup_rest: 0 },
+        contractDatesModalOpen: false,
+        savingContractDates: false,
+        contractDatesError: '',
+        contractDatesForm: {
+            contract_no: '',
+            quotation_date: '',
+            transaction_date: '',
+            target_completion_date: ''
+        },
+        backupModalOpen: false,
+        activeIncident: null,
+        backupRegionLabel: 'All Regions',
+        backupCandidates: [],
+        loadingBackups: false,
+        selectedBackupDriverId: '',
+        backupResolutionNote: '',
+        savingBackupResolution: false,
+        backupError: '',
         lots: {
             lot2: { cartons: 0, cbm: 0, gross_wt: 0 },
             lot9: { cartons: 0, cbm: 0, gross_wt: 0 },
@@ -512,6 +828,127 @@ function dashboardAnalytics() {
         checklistModalOpen: false,
         checklists: [],
         checklistLotFilter: 'All',
+
+        get canEditContractDates() {
+            if (!this.authUser) return false;
+            if (String(this.authUser.role || '').toLowerCase() === 'super admin') return true;
+            const p = this.authUser.permissions || {};
+            return Boolean(p.manage_shipments || p.manage_routes || p.manage_users);
+        },
+        get canResolveIncidents() {
+            const r = String(this.authUser?.role || '').toLowerCase();
+            return Boolean(this.authUser) && !r.includes('driver');
+        },
+        formatDateDisplay(d) {
+            if (!d) return 'Not set';
+            return String(d).slice(0, 10);
+        },
+        workloadBadgeClass(badge) {
+            if (badge === 'Available') return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+            if (badge === 'Active') return 'bg-blue-100 text-blue-800 border-blue-200';
+            if (badge === 'Heavy Load') return 'bg-rose-100 text-rose-800 border-rose-200';
+            return 'bg-slate-100 text-slate-700 border-slate-200';
+        },
+        resolutionStatusClass(st) {
+            if (st === 'Resolved') return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+            if (st === 'Backup Requested') return 'bg-sky-100 text-sky-900 border-sky-300';
+            return 'bg-rose-100 text-rose-800 border-rose-300';
+        },
+        openContractDatesModal() {
+            this.contractDatesForm = {
+                contract_no: this.activeProject?.contract_no || '',
+                quotation_date: (this.activeProject?.quotation_date || '').slice(0, 10),
+                transaction_date: (this.activeProject?.transaction_date || '').slice(0, 10),
+                target_completion_date: (this.activeProject?.target_completion_date || '').slice(0, 10)
+            };
+            this.contractDatesError = '';
+            this.contractDatesModalOpen = true;
+            this.$nextTick(() => lucide.createIcons());
+        },
+        async saveContractDates() {
+            if (!this.activeProject?.id) return;
+            this.savingContractDates = true;
+            this.contractDatesError = '';
+            try {
+                const res = await fetch('/api/v1/projects/' + encodeURIComponent(this.activeProject.id), {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.contractDatesForm)
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    this.contractDatesError = data.error || 'Failed to save contract dates.';
+                    return;
+                }
+                if (data.project) {
+                    this.activeProject = { ...this.activeProject, ...data.project };
+                    window.__GKE_PROJECT__ = this.activeProject;
+                }
+                this.contractDatesModalOpen = false;
+                window.gkeNotify?.('DepEd contract dates updated successfully.', 'success', 'Contract Dates Saved');
+            } catch (err) {
+                this.contractDatesError = err?.message || 'Network error while saving dates.';
+            } finally {
+                this.savingContractDates = false;
+            }
+        },
+        async openBackupResolutionModal(pm) {
+            this.activeIncident = pm;
+            this.backupRegionLabel = pm.region || 'All Regions';
+            this.selectedBackupDriverId = pm.backup_driver_id ? String(pm.backup_driver_id) : '';
+            this.backupResolutionNote = pm.resolution_note || '';
+            this.backupCandidates = [];
+            this.backupError = '';
+            this.backupModalOpen = true;
+            this.loadingBackups = true;
+            this.$nextTick(() => lucide.createIcons());
+            try {
+                const res = await fetch(`/api/v1/field-delays/${encodeURIComponent(pm.delay_id)}/backup-candidates`);
+                if (res.ok) {
+                    const data = await res.json();
+                    this.backupCandidates = data.candidates || [];
+                    if (data.region) this.backupRegionLabel = data.region;
+                    if (!this.selectedBackupDriverId && this.backupCandidates.length > 0 && this.backupCandidates[0].recommended) {
+                        this.selectedBackupDriverId = String(this.backupCandidates[0].id);
+                    }
+                }
+            } catch (_) {
+            } finally {
+                this.loadingBackups = false;
+            }
+        },
+        async submitIncidentResolution(targetStatus) {
+            if (!this.activeIncident?.delay_id) return;
+            this.savingBackupResolution = true;
+            this.backupError = '';
+            try {
+                const res = await fetch(`/api/v1/field-delays/${encodeURIComponent(this.activeIncident.delay_id)}/resolve`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        resolution_status: targetStatus,
+                        backup_driver_id: this.selectedBackupDriverId ? Number(this.selectedBackupDriverId) : null,
+                        resolution_note: this.backupResolutionNote
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    this.backupError = data.error || 'Failed to update incident status.';
+                    return;
+                }
+                this.backupModalOpen = false;
+                this.activeIncident = null;
+                await this.fetchAnalytics();
+                const msg = targetStatus === 'Resolved'
+                    ? 'Incident marked Resolved and regional chat notified.'
+                    : 'Backup driver requested and logged on this delay report.';
+                window.gkeNotify?.(msg, 'success', targetStatus === 'Resolved' ? 'Incident Resolved' : 'Backup Requested');
+            } catch (err) {
+                this.backupError = err?.message || 'Network error while updating incident.';
+            } finally {
+                this.savingBackupResolution = false;
+            }
+        },
 
         lotCardBg(idx) {
             const p = [
@@ -612,6 +1049,8 @@ function dashboardAnalytics() {
             this.activeDelays = data.activeDelays || [];
             this.priorityMessages = data.priorityMessages || [];
             this.priorityUnreadCount = Number(data.priorityUnreadCount || 0);
+            this.driverWorkload = data.driverWorkload || [];
+            this.driverWorkloadCounts = data.driverWorkloadCounts || { total: 0, available: 0, active: 0, heavy_load: 0, on_backup_rest: 0 };
             this.lots = data.lots || this.lots;
             this.activeTotals = data.activeTotals || this.activeTotals;
             this.loaded = true;

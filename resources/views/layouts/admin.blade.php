@@ -850,6 +850,25 @@
                     </div>
                 </div>
 
+                <!-- DepEd Quotation, Transaction & Target Completion Dates -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Quotation Date</label>
+                        <input type="date" x-model="newProjForm.quotation_date"
+                               class="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Transaction Date</label>
+                        <input type="date" x-model="newProjForm.transaction_date"
+                               class="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">Target Completion Date</label>
+                        <input type="date" x-model="newProjForm.target_completion_date"
+                               class="w-full px-2.5 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-royal-500">
+                    </div>
+                </div>
+
                 <!-- Immediate Master Excel (.xlsx) Upload Zone -->
                 <div class="p-4 rounded-xl bg-slate-50 border-2 border-dashed border-slate-300 hover:border-royal-400 transition">
                     <div class="flex items-start justify-between gap-3">
@@ -904,7 +923,10 @@
                     contract_no: '',
                     client_name: 'Department of Education (DepEd)',
                     cargo_type: 'Educational Equipment',
-                    description: ''
+                    description: '',
+                    quotation_date: '',
+                    transaction_date: '',
+                    target_completion_date: ''
                 },
                 settingsOpen: false,
                 notificationsOpen: false,
@@ -1066,7 +1088,10 @@
                         contract_no: '',
                         client_name: 'Department of Education (DepEd)',
                         cargo_type: 'Educational Equipment',
-                        description: ''
+                        description: '',
+                        quotation_date: '',
+                        transaction_date: '',
+                        target_completion_date: ''
                     };
                     this.newProjExcelFile = null;
                     this.newProjectError = '';

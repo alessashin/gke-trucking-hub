@@ -129,6 +129,285 @@ function getDelayCategoryIcon(category) {
     return '⚠️';
 }
 
+function formatDateOnly(val) {
+    if (val === undefined || val === null || val === '') return null;
+    if (val instanceof Date) {
+        if (Number.isNaN(val.getTime())) return null;
+        const y = val.getFullYear();
+        const m = String(val.getMonth() + 1).padStart(2, '0');
+        const d = String(val.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
+    const s = String(val).trim();
+    if (!s) return null;
+    const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (m) return m[1];
+    const parsed = new Date(s);
+    if (Number.isNaN(parsed.getTime())) return null;
+    const y = parsed.getFullYear();
+    const mo = String(parsed.getMonth() + 1).padStart(2, '0');
+    const da = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${mo}-${da}`;
+}
+
+const RESOLUTION_STATUSES = ['Open', 'Backup Requested', 'Resolved'];
+
+function normalizeResolutionStatus(raw, fallback = 'Open') {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return fallback;
+    if (s === 'resolved' || s === 'issue resolved' || s === 'closed') return 'Resolved';
+    if (s === 'backup requested' || s === 'backup_requested' || s === 'backup') return 'Backup Requested';
+    if (s === 'open' || s === 'active') return 'Open';
+    return fallback;
+}
+
+function isCompletedDeliveryStatus(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    return s === 'done' || s === 'delivered' || s === 'completed';
+}
+
+function computeDriverWorkloadBadge(pendingStops, driverStatus, isAssignedBackup = false) {
+    const st = String(driverStatus || '').trim().toLowerCase();
+    if (isAssignedBackup || /(backup|rest|off[- ]?duty|leave|inactive|standby)/i.test(st)) {
+        return 'On Backup / Rest';
+    }
+    const pending = Math.max(0, Number(pendingStops || 0));
+    if (pending === 0) return 'Available';
+    if (pending <= 3) return 'Active';
+    return 'Heavy Load';
+}
+
+async function getDriverWorkloadSummary(activeProjectId, regionFilter = null) {
+    const pid = Number(activeProjectId || 1);
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    let todayManila = todayUtc;
+    try {
+        todayManila = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    } catch (_) {}
+
+    const [driverRows, vehicleRows, deliveryRows, routeStopRows, shipmentRows, activeDelayRows] = await Promise.all([
+        db.query(
+            `SELECT id, name, email, assigned_region, phone, assigned_vehicle_id, truck_plate, status, home_base
+             FROM users
+             WHERE role = 'Field Driver'
+             ORDER BY id ASC`
+        ),
+        db.query(
+            `SELECT id, truck_code, plate_number, status, assigned_driver_id
+             FROM vehicles`
+        ),
+        db.query(
+            `SELECT d.id, d.driver_id, sh.driver_id as ship_driver_id, d.school_id,
+                    d.delivery_status as del_status, d.delivered_at,
+                    s.delivery_status as school_status, s.date_received, s.region as school_region
+             FROM deliveries d
+             LEFT JOIN shipments sh ON sh.id = d.shipment_id
+             LEFT JOIN schools s ON s.id = d.school_id
+             WHERE COALESCE(s.project_id, sh.project_id, d.project_id, 1) = ?`,
+            [pid]
+        ),
+        db.query(
+            `SELECT r.driver_id, rs.school_id, rs.status as stop_status,
+                    s.delivery_status as school_status, s.date_received, s.region as school_region
+             FROM route_stops rs
+             JOIN routes r ON r.id = rs.route_id
+             JOIN schools s ON s.id = rs.school_id
+             WHERE s.project_id = ?`,
+            [pid]
+        ),
+        db.query(
+            `SELECT id, driver_id, region, status
+             FROM shipments
+             WHERE project_id = ? AND driver_id IS NOT NULL`,
+            [pid]
+        ),
+        db.query(
+            `SELECT id, driver_id, backup_driver_id, status, resolution_status
+             FROM field_delays
+             WHERE project_id = ? AND COALESCE(status, 'Active') != 'Resolved'`,
+            [pid]
+        )
+    ]);
+
+    const vehById = new Map(vehicleRows.map(v => [Number(v.id), v]));
+    const vehByDriver = new Map();
+    for (const v of vehicleRows) {
+        if (v.assigned_driver_id) vehByDriver.set(Number(v.assigned_driver_id), v);
+    }
+
+    // Track unique stops per driver (school_id -> { completed, completedToday, region })
+    const driverStopMap = new Map();
+    const recordStop = (driverId, schoolId, statuses, dateValues, region) => {
+        const did = Number(driverId || 0);
+        const sid = Number(schoolId || 0);
+        if (!did || !sid) return;
+        if (!driverStopMap.has(did)) driverStopMap.set(did, new Map());
+        const sMap = driverStopMap.get(did);
+        const completed = statuses.some(isCompletedDeliveryStatus);
+        const completedToday = completed && dateValues.some(dv => {
+            const dStr = formatDateOnly(dv);
+            return Boolean(dStr && (dStr === todayManila || dStr === todayUtc));
+        });
+        const prev = sMap.get(sid);
+        if (!prev) {
+            sMap.set(sid, { completed, completedToday, region: region || '' });
+        } else {
+            prev.completed = prev.completed || completed;
+            prev.completedToday = prev.completedToday || completedToday;
+            if (!prev.region && region) prev.region = region;
+        }
+    };
+
+    for (const row of deliveryRows) {
+        const did = Number(row.driver_id || row.ship_driver_id || 0);
+        recordStop(did, row.school_id, [row.del_status, row.school_status], [row.delivered_at, row.date_received], row.school_region);
+    }
+    for (const row of routeStopRows) {
+        recordStop(row.driver_id, row.school_id, [row.stop_status, row.school_status], [row.date_received], row.school_region);
+    }
+
+    const activeShipMap = new Map();
+    const driverRegionsMap = new Map();
+    for (const sh of shipmentRows) {
+        const did = Number(sh.driver_id || 0);
+        if (!did) continue;
+        if (!isCompletedDeliveryStatus(sh.status)) {
+            activeShipMap.set(did, (activeShipMap.get(did) || 0) + 1);
+        }
+        if (sh.region) {
+            if (!driverRegionsMap.has(did)) driverRegionsMap.set(did, new Set());
+            driverRegionsMap.get(did).add(String(sh.region).trim());
+        }
+    }
+
+    const openDelayDriverMap = new Map();
+    const backupDriverSet = new Set();
+    for (const dl of activeDelayRows) {
+        if (dl.driver_id) {
+            const did = Number(dl.driver_id);
+            openDelayDriverMap.set(did, (openDelayDriverMap.get(did) || 0) + 1);
+        }
+        if (dl.backup_driver_id) {
+            backupDriverSet.add(Number(dl.backup_driver_id));
+        }
+    }
+
+    const normRegionFilter = regionFilter && regionFilter !== 'All Regions' && regionFilter !== 'NATIONWIDE'
+        ? String(regionFilter).trim().toLowerCase()
+        : '';
+
+    const summaryList = [];
+    for (const d of driverRows) {
+        const did = Number(d.id);
+        const veh = (d.assigned_vehicle_id ? vehById.get(Number(d.assigned_vehicle_id)) : null) || vehByDriver.get(did) || null;
+        const assignedTruckPlate = veh
+            ? `${veh.plate_number} (${veh.truck_code})`
+            : (String(d.truck_plate || '').trim() || 'Unassigned');
+
+        const sMap = driverStopMap.get(did) || new Map();
+        let completedTotal = 0;
+        let completedToday = 0;
+        let pendingStops = 0;
+        const stopRegions = new Set();
+        for (const info of sMap.values()) {
+            if (info.region) stopRegions.add(String(info.region).trim().toLowerCase());
+            if (info.completed) {
+                completedTotal += 1;
+                if (info.completedToday) completedToday += 1;
+            } else {
+                pendingStops += 1;
+            }
+        }
+
+        const shipRegs = driverRegionsMap.get(did) || new Set();
+        if (normRegionFilter) {
+            const drvReg = String(d.assigned_region || '').trim().toLowerCase();
+            const matchesRegion = drvReg === normRegionFilter
+                || drvReg === 'all regions'
+                || stopRegions.has(normRegionFilter)
+                || Array.from(shipRegs).some(r => r.toLowerCase() === normRegionFilter);
+            if (!matchesRegion) continue;
+        }
+
+        const isAssignedBackup = backupDriverSet.has(did);
+        const workloadBadge = computeDriverWorkloadBadge(pendingStops, d.status, isAssignedBackup);
+
+        summaryList.push({
+            id: did,
+            name: d.name,
+            email: d.email,
+            phone: d.phone || '',
+            assigned_region: d.assigned_region || 'All Regions',
+            home_base: d.home_base || '',
+            status: d.status || 'Active',
+            assigned_vehicle_id: veh ? Number(veh.id) : (d.assigned_vehicle_id ? Number(d.assigned_vehicle_id) : null),
+            truck_plate: assignedTruckPlate,
+            completed_total: completedTotal,
+            completed_today: completedToday,
+            pending_stops: pendingStops,
+            total_stops: completedTotal + pendingStops,
+            active_shipments: activeShipMap.get(did) || 0,
+            active_delays: openDelayDriverMap.get(did) || 0,
+            is_assigned_backup: isAssignedBackup,
+            workload_badge: workloadBadge
+        });
+    }
+
+    const badgeOrder = { 'Heavy Load': 0, 'Active': 1, 'Available': 2, 'On Backup / Rest': 3 };
+    summaryList.sort((a, b) => {
+        const bo = (badgeOrder[a.workload_badge] ?? 9) - (badgeOrder[b.workload_badge] ?? 9);
+        if (bo !== 0) return bo;
+        if (b.pending_stops !== a.pending_stops) return b.pending_stops - a.pending_stops;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
+    const counts = {
+        total: summaryList.length,
+        available: summaryList.filter(d => d.workload_badge === 'Available').length,
+        active: summaryList.filter(d => d.workload_badge === 'Active').length,
+        heavy_load: summaryList.filter(d => d.workload_badge === 'Heavy Load').length,
+        on_backup_rest: summaryList.filter(d => d.workload_badge === 'On Backup / Rest').length
+    };
+
+    return { drivers: summaryList, counts };
+}
+
+function buildBackupCandidatesList(workloadDrivers, targetRegion = '', excludeDriverId = null) {
+    const normTarget = String(targetRegion || '').trim().toLowerCase();
+    const hasRegionTarget = Boolean(normTarget && normTarget !== 'all regions' && normTarget !== 'nationwide');
+    const excluded = Number(excludeDriverId || 0);
+
+    const eligible = workloadDrivers
+        .filter(d => Number(d.id) !== excluded)
+        .map(d => {
+            const dReg = String(d.assigned_region || '').trim().toLowerCase();
+            const exactSameRegion = hasRegionTarget && dReg === normTarget;
+            const allRegionsCapable = dReg === 'all regions' || !dReg;
+            const inSameRegion = !hasRegionTarget || exactSameRegion || allRegionsCapable;
+            const isLightOrAvailable = d.workload_badge === 'Available' || d.workload_badge === 'Active';
+            return {
+                ...d,
+                same_region: exactSameRegion,
+                region_eligible: inSameRegion,
+                recommended: inSameRegion && isLightOrAvailable
+            };
+        });
+
+    // Prefer same-region drivers first; if any exist in same region/all regions, surface them first, sorted by fewest pending stops
+    eligible.sort((a, b) => {
+        if (a.same_region !== b.same_region) return a.same_region ? -1 : 1;
+        if (a.region_eligible !== b.region_eligible) return a.region_eligible ? -1 : 1;
+        const aRest = a.workload_badge === 'On Backup / Rest' ? 1 : 0;
+        const bRest = b.workload_badge === 'On Backup / Rest' ? 1 : 0;
+        if (aRest !== bRest) return aRest - bRest;
+        if (a.pending_stops !== b.pending_stops) return a.pending_stops - b.pending_stops;
+        if (a.completed_total !== b.completed_total) return a.completed_total - b.completed_total;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+
+    return eligible;
+}
+
 function classifyPriorityMessage(rawText) {
     const text = String(rawText || '').trim();
     if (!text) return null;
@@ -173,7 +452,31 @@ async function fetchPriorityMessagesForUser(activeProjectId, authUser) {
     );
 
     const priorityItems = [];
-    const seenDelayKeys = new Set();
+    const matchedDelayIds = new Set();
+
+    // Load active unresolved field delays first so chat advisories can be linked to their live incident record
+    const activeDelayRows = await db.query(
+        `SELECT fd.*, s.school_id as school_dep_id, s.school_name, s.region as school_region,
+                u.name as driver_name, u.truck_plate,
+                bu.name as backup_driver_name, bu.truck_plate as backup_driver_plate,
+                sh.tracking_number, sh.region as shipment_region
+         FROM field_delays fd
+         LEFT JOIN schools s ON s.id = fd.school_id
+         LEFT JOIN users u ON u.id = fd.driver_id
+         LEFT JOIN users bu ON bu.id = fd.backup_driver_id
+         LEFT JOIN shipments sh ON sh.id = fd.shipment_id
+         WHERE fd.project_id = ? AND COALESCE(fd.status, 'Active') != 'Resolved'
+         ORDER BY fd.reported_at DESC, fd.id DESC
+         LIMIT 25`,
+        [activeProjectId]
+    );
+
+    const delayByKey = new Map();
+    for (const dl of activeDelayRows) {
+        const reg = dl.school_region || dl.shipment_region || 'All Regions';
+        const k = `${String(reg).toLowerCase()}::${String(dl.reported_at || '').slice(0, 16)}`;
+        if (!delayByKey.has(k)) delayByKey.set(k, dl);
+    }
 
     for (const m of recentMsgs) {
         if (m.channel_type === 'all_coordinators' && userIsDriver) continue;
@@ -181,18 +484,40 @@ async function fetchPriorityMessagesForUser(activeProjectId, authUser) {
             const parts = getDmParticipants(m.dm_key);
             if (parts.length > 0 && !parts.includes(Number(authUser.id))) continue;
         }
+        if (String(m.message || '').includes('ISSUE RESOLVED')) continue;
         const cls = classifyPriorityMessage(m.message);
         if (!cls) continue;
         const lastReadId = readMap.get(Number(m.channel_id)) || 0;
         const isUnread = Number(m.id) > lastReadId && Number(m.sender_id) !== Number(authUser.id);
+        let linkedDelay = null;
+        if (m.message.includes('FIELD DELAY ADVISORY')) {
+            const dedupKey = `${String(m.channel_region || '').toLowerCase()}::${String(m.created_at || '').slice(0, 16)}`;
+            linkedDelay = delayByKey.get(dedupKey)
+                || activeDelayRows.find(d => !matchedDelayIds.has(Number(d.id)) && Number(d.driver_id) === Number(m.sender_id) && String(d.reported_at || '').slice(0, 13) === String(m.created_at || '').slice(0, 13))
+                || null;
+            if (linkedDelay) matchedDelayIds.add(Number(linkedDelay.id));
+        }
+        const linkedResStatus = linkedDelay
+            ? normalizeResolutionStatus(linkedDelay.resolution_status, linkedDelay.status === 'Resolved' ? 'Resolved' : 'Open')
+            : null;
         priorityItems.push({
             id: 'msg-' + m.id,
             message_id: Number(m.id),
-            source: 'chat',
+            delay_id: linkedDelay ? Number(linkedDelay.id) : null,
+            driver_id: linkedDelay ? Number(linkedDelay.driver_id) : (Number(m.sender_id) || null),
+            school_name: linkedDelay?.school_name || '',
+            school_code: linkedDelay ? (linkedDelay.school_code || linkedDelay.school_dep_id || '') : '',
+            category: linkedDelay?.category || '',
+            resolution_status: linkedResStatus,
+            backup_driver_id: linkedDelay?.backup_driver_id ? Number(linkedDelay.backup_driver_id) : null,
+            backup_driver_name: linkedDelay?.backup_driver_name || '',
+            backup_driver_plate: linkedDelay?.backup_driver_plate || '',
+            resolution_note: linkedDelay ? (linkedDelay.resolution_note || linkedDelay.resolution_notes || '') : '',
+            source: linkedDelay ? 'delay' : 'chat',
             channel_id: Number(m.channel_id),
             channel_name: m.channel_type === 'direct' ? (`DM: ${m.sender_name || 'User'}`) : (m.channel_name || 'Operations Chat'),
             channel_type: m.channel_type,
-            region: m.channel_region || m.sender_region || 'All Regions',
+            region: (linkedDelay && (linkedDelay.school_region || linkedDelay.shipment_region)) || m.channel_region || m.sender_region || 'All Regions',
             sender_name: m.sender_name || 'Staff',
             sender_role: m.sender_role || 'Staff',
             message: m.message,
@@ -203,36 +528,28 @@ async function fetchPriorityMessagesForUser(activeProjectId, authUser) {
             is_unread: isUnread,
             link: `/messages?channel=${m.channel_id}`
         });
-        if (m.message.includes('FIELD DELAY ADVISORY')) {
-            seenDelayKeys.add(`${String(m.channel_region || '').toLowerCase()}::${String(m.created_at || '').slice(0, 16)}`);
-        }
         if (priorityItems.length >= 25) break;
     }
 
-    // Also include active unresolved field delays across ALL regions of the active project
-    const activeDelayRows = await db.query(
-        `SELECT fd.*, s.school_id as school_dep_id, s.school_name, s.region as school_region,
-                u.name as driver_name, u.truck_plate, sh.tracking_number, sh.region as shipment_region
-         FROM field_delays fd
-         LEFT JOIN schools s ON s.id = fd.school_id
-         LEFT JOIN users u ON u.id = fd.driver_id
-         LEFT JOIN shipments sh ON sh.id = fd.shipment_id
-         WHERE fd.project_id = ? AND COALESCE(fd.status, 'Active') != 'Resolved'
-         ORDER BY fd.reported_at DESC, fd.id DESC
-         LIMIT 20`,
-        [activeProjectId]
-    );
-
     for (const dl of activeDelayRows) {
+        if (matchedDelayIds.has(Number(dl.id))) continue;
         const reg = dl.school_region || dl.shipment_region || 'All Regions';
-        const dedupKey = `${String(reg).toLowerCase()}::${String(dl.reported_at || '').slice(0, 16)}`;
-        if (seenDelayKeys.has(dedupKey)) continue;
         const schoolTitle = dl.school_name
             ? `${dl.school_name}${dl.school_code || dl.school_dep_id ? ' (' + (dl.school_code || dl.school_dep_id) + ')' : ''}`
             : (dl.tracking_number || 'Active Field Route');
+        const resStatus = normalizeResolutionStatus(dl.resolution_status, dl.status === 'Resolved' ? 'Resolved' : 'Open');
         priorityItems.push({
             id: 'delay-' + dl.id,
             delay_id: Number(dl.id),
+            driver_id: Number(dl.driver_id || 0) || null,
+            school_name: dl.school_name || '',
+            school_code: dl.school_code || dl.school_dep_id || '',
+            category: dl.category || '',
+            resolution_status: resStatus,
+            backup_driver_id: dl.backup_driver_id ? Number(dl.backup_driver_id) : null,
+            backup_driver_name: dl.backup_driver_name || '',
+            backup_driver_plate: dl.backup_driver_plate || '',
+            resolution_note: dl.resolution_note || dl.resolution_notes || '',
             source: 'delay',
             channel_id: null,
             channel_name: reg !== 'All Regions' ? `# ${reg} GC` : 'Dispatch Alerts',
@@ -843,6 +1160,9 @@ async function getProjectsWithStats(authUser = null) {
     return rows
         .map(p => ({
             ...p,
+            quotation_date: formatDateOnly(p.quotation_date),
+            transaction_date: formatDateOnly(p.transaction_date),
+            target_completion_date: formatDateOnly(p.target_completion_date),
             lot_schema: parseJsonSafe(p.lot_schema, []),
             regions_json: parseJsonSafe(p.regions_json, []),
             school_count: Number(p.school_count || 0),
@@ -2148,9 +2468,12 @@ async function handleRequest(req, res) {
                 }
 
                 const now = new Date().toISOString();
+                const quotationDate = formatDateOnly(b.quotation_date);
+                const transactionDate = formatDateOnly(b.transaction_date);
+                const targetCompletionDate = formatDateOnly(b.target_completion_date);
                 const ins = await db.run(
-                    `INSERT INTO projects (code, name, client_name, contract_no, cargo_type, description, status, created_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                    `INSERT INTO projects (code, name, client_name, contract_no, cargo_type, description, quotation_date, transaction_date, target_completion_date, status, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                     [
                         code,
                         name,
@@ -2158,6 +2481,9 @@ async function handleRequest(req, res) {
                         String(b.contract_no || '').trim(),
                         String(b.cargo_type || 'Educational Equipment').trim(),
                         String(b.description || '').trim(),
+                        quotationDate,
+                        transactionDate,
+                        targetCompletionDate,
                         String(b.status || 'Active').trim(),
                         now
                     ]
@@ -2178,6 +2504,9 @@ async function handleRequest(req, res) {
                     ok: true,
                     project: {
                         ...created,
+                        quotation_date: formatDateOnly(created?.quotation_date),
+                        transaction_date: formatDateOnly(created?.transaction_date),
+                        target_completion_date: formatDateOnly(created?.target_completion_date),
                         lot_schema: parseJsonSafe(created?.lot_schema, []),
                         regions_json: parseJsonSafe(created?.regions_json, []),
                         school_count: 0,
@@ -2187,6 +2516,50 @@ async function handleRequest(req, res) {
                 }, 201, extraHeaders);
             } catch (err) {
                 return sendJson(res, { error: err.message }, 400);
+            }
+        }
+
+        const projectUpdateMatch = pathname.match(/^\/api\/v1\/projects\/(\d+)$/);
+        if (projectUpdateMatch && (method === 'PATCH' || method === 'PUT')) {
+            if (!requireApiPermission(res, authUser, ['manage_users', 'manage_routes', 'manage_shipments'])) return;
+            const projId = Number(projectUpdateMatch[1]);
+            if (!userCanAccessProject(authUser, projId)) {
+                return sendJson(res, { error: 'Access denied for this contract workspace.' }, 403);
+            }
+            const existingProj = await db.get('SELECT * FROM projects WHERE id = ?', [projId]);
+            if (!existingProj) return sendJson(res, { error: 'Project / Contract not found.' }, 404);
+            try {
+                const b = await readJsonBody(req);
+                const hasField = (k) => Object.prototype.hasOwnProperty.call(b, k);
+                const nextName = hasField('name') && String(b.name || '').trim() ? String(b.name).trim() : existingProj.name;
+                const nextClient = hasField('client_name') ? String(b.client_name || '').trim() : existingProj.client_name;
+                const nextContract = hasField('contract_no') ? String(b.contract_no || '').trim() : existingProj.contract_no;
+                const nextCargo = hasField('cargo_type') ? String(b.cargo_type || '').trim() : existingProj.cargo_type;
+                const nextDesc = hasField('description') ? String(b.description || '').trim() : existingProj.description;
+                const nextQuotationDate = hasField('quotation_date') ? formatDateOnly(b.quotation_date) : formatDateOnly(existingProj.quotation_date);
+                const nextTransactionDate = hasField('transaction_date') ? formatDateOnly(b.transaction_date) : formatDateOnly(existingProj.transaction_date);
+                const nextTargetCompletionDate = hasField('target_completion_date') ? formatDateOnly(b.target_completion_date) : formatDateOnly(existingProj.target_completion_date);
+
+                await db.run(
+                    `UPDATE projects
+                     SET name = ?, client_name = ?, contract_no = ?, cargo_type = ?, description = ?,
+                         quotation_date = ?, transaction_date = ?, target_completion_date = ?
+                     WHERE id = ?`,
+                    [nextName, nextClient, nextContract, nextCargo, nextDesc, nextQuotationDate, nextTransactionDate, nextTargetCompletionDate, projId]
+                );
+                const refreshed = (await getProjectsWithStats(authUser)).find(p => Number(p.id) === projId)
+                    || await db.get('SELECT * FROM projects WHERE id = ?', [projId]);
+                return sendJson(res, {
+                    ok: true,
+                    project: refreshed ? {
+                        ...refreshed,
+                        quotation_date: formatDateOnly(refreshed.quotation_date),
+                        transaction_date: formatDateOnly(refreshed.transaction_date),
+                        target_completion_date: formatDateOnly(refreshed.target_completion_date)
+                    } : null
+                });
+            } catch (err) {
+                return sendJson(res, { error: err?.message || 'Failed to update contract details.' }, 400);
             }
         }
 
@@ -2518,17 +2891,22 @@ async function handleRequest(req, res) {
             const activeDelays = await db.query(
                 `SELECT fd.*, s.school_id as school_dep_id, s.school_name, s.region as school_region, s.division, s.municipality,
                         u.name as driver_name, u.truck_plate,
+                        bu.name as backup_driver_name, bu.truck_plate as backup_driver_plate,
                         sh.tracking_number, sh.region as shipment_region
                  FROM field_delays fd
                  LEFT JOIN schools s ON s.id = fd.school_id
                  LEFT JOIN users u ON u.id = fd.driver_id
+                 LEFT JOIN users bu ON bu.id = fd.backup_driver_id
                  LEFT JOIN shipments sh ON sh.id = fd.shipment_id
                  WHERE ${delayConds.join(' AND ')}
                  ORDER BY fd.reported_at DESC, fd.id DESC
                  LIMIT 20`,
                 delayParams
             );
-            const priorityData = await fetchPriorityMessagesForUser(activeProjectId, authUser);
+            const [priorityData, driverWorkload] = await Promise.all([
+                fetchPriorityMessagesForUser(activeProjectId, authUser),
+                getDriverWorkloadSummary(activeProjectId, filterBySingleRegion ? reqReg : null)
+            ]);
 
             return sendJson(res, {
                 project: activeProject,
@@ -2545,8 +2923,15 @@ async function handleRequest(req, res) {
                 },
                 priorityMessages: priorityData.items,
                 priorityUnreadCount: priorityData.unreadCount,
+                driverWorkload: driverWorkload.drivers,
+                driverWorkloadCounts: driverWorkload.counts,
                 activeDelays: activeDelays.map(d => ({
                     ...d,
+                    resolution_status: normalizeResolutionStatus(d.resolution_status, d.status === 'Resolved' ? 'Resolved' : 'Open'),
+                    backup_driver_id: d.backup_driver_id ? Number(d.backup_driver_id) : null,
+                    backup_driver_name: d.backup_driver_name || '',
+                    backup_driver_plate: d.backup_driver_plate || '',
+                    resolution_note: d.resolution_note || d.resolution_notes || '',
                     school_code: d.school_code || d.school_dep_id || '',
                     region: d.school_region || d.shipment_region || '',
                     icon: getDelayCategoryIcon(d.category)
@@ -3864,13 +4249,65 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true, deleted_id: logId, summary: computeMaintenanceSummary(allLogs) });
         }
 
-        // 6D. Drivers CRUD & Driver-Specific School Manifest + Multi-School Assignment (Scoped to Active Project + Staff RBAC)
+        // 6D. Drivers CRUD & Read-Only Workload / Availability Summary + Driver-Specific School Manifest
+        if (pathname === '/api/v1/drivers/workload' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, ['view_dashboard', 'manage_vehicles', 'manage_routes', 'manage_shipments', 'view_messages'])) return;
+            const rawReg = url.searchParams.get('region') || '';
+            const effReg = rawReg ? getEffectiveRegion(rawReg) : (authUser.role === 'Region Coordinator' ? getEffectiveRegion('') : null);
+            const summary = await getDriverWorkloadSummary(activeProjectId, effReg);
+            return sendJson(res, {
+                drivers: summary.drivers,
+                counts: summary.counts,
+                region: effReg || 'All Regions',
+                project_id: activeProjectId
+            });
+        }
+
+        if (pathname === '/api/v1/drivers/backup-candidates' && method === 'GET') {
+            if (!requireApiPermission(res, authUser, ['view_dashboard', 'manage_vehicles', 'manage_routes', 'manage_shipments', 'view_messages'])) return;
+            let targetRegion = String(url.searchParams.get('region') || '').trim();
+            let excludeDriverId = Number(url.searchParams.get('exclude_driver_id') || 0) || null;
+            const delayIdParam = Number(url.searchParams.get('delay_id') || 0) || null;
+            if (delayIdParam) {
+                const dlRow = await db.get(
+                    `SELECT fd.driver_id, s.region as school_region, sh.region as shipment_region, u.assigned_region as driver_region
+                     FROM field_delays fd
+                     LEFT JOIN schools s ON s.id = fd.school_id
+                     LEFT JOIN shipments sh ON sh.id = fd.shipment_id
+                     LEFT JOIN users u ON u.id = fd.driver_id
+                     WHERE fd.id = ? AND fd.project_id = ?`,
+                    [delayIdParam, activeProjectId]
+                );
+                if (dlRow) {
+                    if (!targetRegion || targetRegion === 'All Regions') {
+                        targetRegion = dlRow.school_region || dlRow.shipment_region || dlRow.driver_region || '';
+                    }
+                    if (!excludeDriverId && dlRow.driver_id) {
+                        excludeDriverId = Number(dlRow.driver_id);
+                    }
+                }
+            }
+            const summary = await getDriverWorkloadSummary(activeProjectId, null);
+            const candidates = buildBackupCandidatesList(summary.drivers, targetRegion, excludeDriverId);
+            return sendJson(res, {
+                region: targetRegion || 'All Regions',
+                exclude_driver_id: excludeDriverId,
+                same_region_count: candidates.filter(c => c.same_region).length,
+                candidates,
+                project_id: activeProjectId
+            });
+        }
+
         if (pathname === '/api/v1/drivers' && method === 'GET') {
             if (!requireApiPermission(res, authUser, ['manage_vehicles', 'manage_routes', 'manage_shipments'])) return;
-            const rows = await db.query(
-                `SELECT id, name, email, role, assigned_region, phone, license_no, license_expiry, years_exp, rating, total_trips, home_base, assigned_vehicle_id, truck_plate, status
-                 FROM users WHERE role = 'Field Driver' ORDER BY id ASC`
-            );
+            const [rows, workload] = await Promise.all([
+                db.query(
+                    `SELECT id, name, email, role, assigned_region, phone, license_no, license_expiry, years_exp, rating, total_trips, home_base, assigned_vehicle_id, truck_plate, status
+                     FROM users WHERE role = 'Field Driver' ORDER BY id ASC`
+                ),
+                getDriverWorkloadSummary(activeProjectId, null)
+            ]);
+            const workloadById = new Map(workload.drivers.map(w => [Number(w.id), w]));
             const drivers = [];
             for (const d of rows) {
                 const latestRoute = await db.get(
@@ -3888,9 +4325,18 @@ async function handleRequest(req, res) {
                     );
                     stopCount = Number(cRow?.c || 0);
                 }
-                drivers.push({ ...d, assigned_schools_count: stopCount });
+                const wl = workloadById.get(Number(d.id));
+                drivers.push({
+                    ...d,
+                    assigned_schools_count: stopCount,
+                    completed_total: wl ? wl.completed_total : 0,
+                    completed_today: wl ? wl.completed_today : 0,
+                    pending_stops: wl ? wl.pending_stops : 0,
+                    active_shipments: wl ? wl.active_shipments : 0,
+                    workload_badge: wl ? wl.workload_badge : computeDriverWorkloadBadge(0, d.status, false)
+                });
             }
-            return sendJson(res, { drivers, project_id: activeProjectId });
+            return sendJson(res, { drivers, workload_counts: workload.counts, project_id: activeProjectId });
         }
 
         if (pathname === '/api/v1/drivers' && method === 'POST') {
@@ -4349,10 +4795,12 @@ async function handleRequest(req, res) {
                 }
 
                 const delayRows = await db.query(
-                    `SELECT fd.*, sc.school_id as school_dep_id, sc.school_name, u.name as driver_name
+                    `SELECT fd.*, sc.school_id as school_dep_id, sc.school_name,
+                            u.name as driver_name, bu.name as backup_driver_name
                      FROM field_delays fd
                      LEFT JOIN schools sc ON sc.id = fd.school_id
                      LEFT JOIN users u ON u.id = fd.driver_id
+                     LEFT JOIN users bu ON bu.id = fd.backup_driver_id
                      WHERE fd.project_id = ? AND COALESCE(fd.status, 'Active') != 'Resolved'
                        AND (fd.shipment_id = ? OR (fd.shipment_id IS NULL AND fd.driver_id = ?))
                      ORDER BY fd.reported_at DESC, fd.id DESC`,
@@ -4361,12 +4809,19 @@ async function handleRequest(req, res) {
                 const latestDelay = delayRows[0]
                     ? {
                         ...delayRows[0],
+                        resolution_status: normalizeResolutionStatus(delayRows[0].resolution_status, delayRows[0].status === 'Resolved' ? 'Resolved' : 'Open'),
+                        backup_driver_id: delayRows[0].backup_driver_id ? Number(delayRows[0].backup_driver_id) : null,
+                        backup_driver_name: delayRows[0].backup_driver_name || '',
+                        resolution_note: delayRows[0].resolution_note || delayRows[0].resolution_notes || '',
                         school_code: delayRows[0].school_code || delayRows[0].school_dep_id || '',
                         icon: getDelayCategoryIcon(delayRows[0].category)
                     }
                     : null;
                 shipments.push({
                     ...s,
+                    quotation_date: formatDateOnly(s.quotation_date),
+                    transaction_date: formatDateOnly(s.transaction_date),
+                    target_completion_date: formatDateOnly(s.target_completion_date),
                     driver_id: resolvedDriverId,
                     driver_name: resolvedDriverName,
                     vehicle_plate: resolvedVehiclePlate,
@@ -4412,9 +4867,12 @@ async function handleRequest(req, res) {
             }
 
             try {
+                const quotationDate = formatDateOnly(b.quotation_date);
+                const transactionDate = formatDateOnly(b.transaction_date);
+                const targetCompletionDate = formatDateOnly(b.target_completion_date);
                 const ins = await db.run(
-                    `INSERT INTO shipments (project_id, tracking_number, batch_number, contract_no, lot_no, supplier_consignor, driver_id, driver_name, vehicle_id, vehicle_plate, region, origin_hub, status, dispatch_date, estimated_completion, total_cartons, remarks)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'In-Transit', ?, ?, ?, ?)`,
+                    `INSERT INTO shipments (project_id, tracking_number, batch_number, contract_no, lot_no, supplier_consignor, driver_id, driver_name, vehicle_id, vehicle_plate, region, origin_hub, status, dispatch_date, estimated_completion, quotation_date, transaction_date, target_completion_date, total_cartons, remarks)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'In-Transit', ?, ?, ?, ?, ?, ?, ?)`,
                     [
                         activeProjectId,
                         String(b.tracking_number).trim(),
@@ -4430,6 +4888,9 @@ async function handleRequest(req, res) {
                         b.origin_hub || 'GKE Cebu Central Logistics Hub',
                         b.dispatch_date || new Date().toISOString().slice(0, 10),
                         b.estimated_completion || new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10),
+                        quotationDate,
+                        transactionDate,
+                        targetCompletionDate,
                         totalCtns,
                         b.remarks || `${schoolsList.length} ${activeProject.code} school(s) assigned`
                     ]
@@ -4456,9 +4917,63 @@ async function handleRequest(req, res) {
                     }
                 }
                 const created = await db.get('SELECT * FROM shipments WHERE id = ?', [shipId]);
-                return sendJson(res, { ok: true, shipment: created }, 201);
+                return sendJson(res, {
+                    ok: true,
+                    shipment: created ? {
+                        ...created,
+                        quotation_date: formatDateOnly(created.quotation_date),
+                        transaction_date: formatDateOnly(created.transaction_date),
+                        target_completion_date: formatDateOnly(created.target_completion_date)
+                    } : null
+                }, 201);
             } catch (err) {
                 return sendJson(res, { error: err.message }, 400);
+            }
+        }
+
+        const shipmentUpdateMatch = pathname.match(/^\/api\/v1\/shipments\/(\d+)$/);
+        if (shipmentUpdateMatch && (method === 'PATCH' || method === 'PUT')) {
+            if (!requireApiPermission(res, authUser, 'manage_shipments')) return;
+            const shipId = Number(shipmentUpdateMatch[1]);
+            const existing = await db.get('SELECT * FROM shipments WHERE id = ? AND project_id = ?', [shipId, activeProjectId]);
+            if (!existing) return sendJson(res, { error: 'Shipment not found in active project.' }, 404);
+            try {
+                const b = await readJsonBody(req);
+                const hasField = (k) => Object.prototype.hasOwnProperty.call(b, k);
+                const nextDispatch = hasField('dispatch_date') && String(b.dispatch_date || '').trim()
+                    ? String(b.dispatch_date).trim()
+                    : existing.dispatch_date;
+                const nextEta = hasField('estimated_completion') && String(b.estimated_completion || '').trim()
+                    ? String(b.estimated_completion).trim()
+                    : existing.estimated_completion;
+                const nextQuotation = hasField('quotation_date') ? formatDateOnly(b.quotation_date) : formatDateOnly(existing.quotation_date);
+                const nextTransaction = hasField('transaction_date') ? formatDateOnly(b.transaction_date) : formatDateOnly(existing.transaction_date);
+                const nextTargetComp = hasField('target_completion_date') ? formatDateOnly(b.target_completion_date) : formatDateOnly(existing.target_completion_date);
+                const nextOrigin = hasField('origin_hub') && String(b.origin_hub || '').trim() ? String(b.origin_hub).trim() : existing.origin_hub;
+                const nextContractNo = hasField('contract_no') ? String(b.contract_no || '').trim() : existing.contract_no;
+                const nextLotNo = hasField('lot_no') ? String(b.lot_no || '').trim() : existing.lot_no;
+                const nextStatus = hasField('status') && String(b.status || '').trim() ? String(b.status).trim() : existing.status;
+                const nextRemarks = hasField('remarks') ? String(b.remarks || '').trim() : existing.remarks;
+
+                await db.run(
+                    `UPDATE shipments
+                     SET dispatch_date = ?, estimated_completion = ?, quotation_date = ?, transaction_date = ?, target_completion_date = ?,
+                         origin_hub = ?, contract_no = ?, lot_no = ?, status = ?, remarks = ?
+                     WHERE id = ? AND project_id = ?`,
+                    [nextDispatch, nextEta, nextQuotation, nextTransaction, nextTargetComp, nextOrigin, nextContractNo, nextLotNo, nextStatus, nextRemarks, shipId, activeProjectId]
+                );
+                const updated = await db.get('SELECT * FROM shipments WHERE id = ?', [shipId]);
+                return sendJson(res, {
+                    ok: true,
+                    shipment: updated ? {
+                        ...updated,
+                        quotation_date: formatDateOnly(updated.quotation_date),
+                        transaction_date: formatDateOnly(updated.transaction_date),
+                        target_completion_date: formatDateOnly(updated.target_completion_date)
+                    } : null
+                });
+            } catch (err) {
+                return sendJson(res, { error: err?.message || 'Failed to update shipment.' }, 400);
             }
         }
 
@@ -4820,8 +5335,8 @@ async function handleRequest(req, res) {
                 const ins = await db.run(
                     `INSERT INTO field_delays (
                         project_id, school_id, school_code, shipment_id, driver_id,
-                        category, notes, latitude, longitude, reported_at, status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`,
+                        category, notes, latitude, longitude, reported_at, status, resolution_status, resolution_note
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active', 'Open', '')`,
                     [
                         schoolProjectId,
                         school ? Number(school.id) : null,
@@ -4996,11 +5511,13 @@ async function handleRequest(req, res) {
                 `SELECT fd.*, s.school_id as school_dep_id, s.school_name, s.region as school_region, s.division, s.municipality,
                         s.delivery_status as school_delivery_status,
                         u.name as driver_name, u.truck_plate,
+                        bu.name as backup_driver_name, bu.truck_plate as backup_driver_plate,
                         ru.name as resolved_by_name,
                         sh.tracking_number, sh.region as shipment_region, sh.status as shipment_status
                  FROM field_delays fd
                  LEFT JOIN schools s ON s.id = fd.school_id
                  LEFT JOIN users u ON u.id = fd.driver_id
+                 LEFT JOIN users bu ON bu.id = fd.backup_driver_id
                  LEFT JOIN users ru ON ru.id = fd.resolved_by
                  LEFT JOIN shipments sh ON sh.id = fd.shipment_id
                  WHERE ${conds.join(' AND ')}
@@ -5013,6 +5530,11 @@ async function handleRequest(req, res) {
                 delays: rows.map(d => ({
                     ...d,
                     status: d.status || 'Active',
+                    resolution_status: normalizeResolutionStatus(d.resolution_status, d.status === 'Resolved' ? 'Resolved' : 'Open'),
+                    backup_driver_id: d.backup_driver_id ? Number(d.backup_driver_id) : null,
+                    backup_driver_name: d.backup_driver_name || '',
+                    backup_driver_plate: d.backup_driver_plate || '',
+                    resolution_note: d.resolution_note || d.resolution_notes || '',
                     school_code: d.school_code || d.school_dep_id || '',
                     region: d.school_region || d.shipment_region || '',
                     icon: getDelayCategoryIcon(d.category)
@@ -5021,27 +5543,85 @@ async function handleRequest(req, res) {
             });
         }
 
+        const delayBackupMatch = pathname.match(/^\/api\/v1\/field-delays\/(\d+)\/backup-candidates$/);
+        if (delayBackupMatch && method === 'GET') {
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Forbidden' }, 403);
+            }
+            if (!requireApiPermission(res, authUser, ['view_dashboard', 'manage_shipments', 'manage_routes', 'manage_vehicles', 'view_messages'])) return;
+            const delayId = Number(delayBackupMatch[1]);
+            const existing = await db.get(
+                `SELECT fd.*, s.region as school_region, sh.region as shipment_region, u.assigned_region as driver_region
+                 FROM field_delays fd
+                 LEFT JOIN schools s ON s.id = fd.school_id
+                 LEFT JOIN shipments sh ON sh.id = fd.shipment_id
+                 LEFT JOIN users u ON u.id = fd.driver_id
+                 WHERE fd.id = ? AND fd.project_id = ?`,
+                [delayId, activeProjectId]
+            );
+            if (!existing) {
+                return sendJson(res, { error: 'Delay report not found in active project.' }, 404);
+            }
+            const targetRegion = String(existing.school_region || existing.shipment_region || existing.driver_region || '').trim();
+            const summary = await getDriverWorkloadSummary(activeProjectId, null);
+            const candidates = buildBackupCandidatesList(summary.drivers, targetRegion, existing.driver_id);
+            return sendJson(res, {
+                delay_id: delayId,
+                region: targetRegion || 'All Regions',
+                same_region_count: candidates.filter(c => c.same_region).length,
+                candidates
+            });
+        }
+
         const resolveDelayMatch = pathname.match(/^\/api\/v1\/field-delays\/(\d+)\/resolve$/);
         if (resolveDelayMatch && (method === 'PATCH' || method === 'POST')) {
-            if (!requireApiPermission(res, authUser, 'manage_shipments')) return;
+            if (isDriverRole(authUser.role)) {
+                return sendJson(res, { error: 'Only coordinators or administrators can resolve delay incidents.' }, 403);
+            }
+            if (!requireApiPermission(res, authUser, ['manage_shipments', 'manage_routes', 'view_messages', 'view_dashboard'])) return;
             const delayId = Number(resolveDelayMatch[1]);
             const existing = await db.get('SELECT * FROM field_delays WHERE id = ? AND project_id = ?', [delayId, activeProjectId]);
             if (!existing) {
                 return sendJson(res, { error: 'Delay report not found in active project.' }, 404);
             }
             const body = await readJsonBody(req).catch(() => ({}));
-            const resolutionNotes = String(body.resolution_notes ?? '').trim().slice(0, 600);
-            const resolvedAt = new Date().toISOString();
+            const resolutionStatus = normalizeResolutionStatus(body.resolution_status, 'Resolved');
+            const rawNote = body.resolution_note !== undefined ? body.resolution_note : body.resolution_notes;
+            const resolutionNote = String(rawNote ?? existing.resolution_note ?? existing.resolution_notes ?? '').trim().slice(0, 600);
+            const hasBackupField = Object.prototype.hasOwnProperty.call(body, 'backup_driver_id');
+            let backupDriverId = hasBackupField
+                ? (body.backup_driver_id ? Number(body.backup_driver_id) : null)
+                : (existing.backup_driver_id ? Number(existing.backup_driver_id) : null);
+            let backupDriver = null;
+            if (backupDriverId) {
+                backupDriver = await db.get("SELECT id, name, truck_plate, assigned_region FROM users WHERE id = ? AND role = 'Field Driver'", [backupDriverId]);
+                if (!backupDriver) backupDriverId = null;
+            }
+
+            const nowIso = new Date().toISOString();
+            const isResolved = resolutionStatus === 'Resolved';
+            const nextStatus = isResolved ? 'Resolved' : 'Active';
 
             await db.run(
                 `UPDATE field_delays
-                 SET status = 'Resolved', resolved_at = ?, resolved_by = ?, resolution_notes = ?
+                 SET status = ?, resolution_status = ?, backup_driver_id = ?, resolution_note = ?, resolution_notes = ?,
+                     resolved_at = ?, resolved_by = ?
                  WHERE id = ? AND project_id = ?`,
-                [resolvedAt, authUser.id, resolutionNotes, delayId, activeProjectId]
+                [
+                    nextStatus,
+                    resolutionStatus,
+                    backupDriverId,
+                    resolutionNote,
+                    resolutionNote,
+                    isResolved ? nowIso : existing.resolved_at,
+                    isResolved ? authUser.id : existing.resolved_by,
+                    delayId,
+                    activeProjectId
+                ]
             );
 
-            // Restore route_stops from Delayed -> Pending if no other active delays remain for this school
-            if (existing.school_id) {
+            // Restore route_stops & shipments ONLY when marked Resolved and no other active delays remain
+            if (isResolved && existing.school_id) {
                 const remSchool = await db.get(
                     `SELECT COUNT(*) as c FROM field_delays
                      WHERE project_id = ? AND school_id = ? AND COALESCE(status, 'Active') != 'Resolved'`,
@@ -5056,8 +5636,7 @@ async function handleRequest(req, res) {
                 }
             }
 
-            // Restore shipment from Delayed -> In-Transit if no other active delays remain for this shipment
-            if (existing.shipment_id) {
+            if (isResolved && existing.shipment_id) {
                 const remShip = await db.get(
                     `SELECT COUNT(*) as c FROM field_delays
                      WHERE project_id = ? AND shipment_id = ? AND COALESCE(status, 'Active') != 'Resolved'`,
@@ -5072,7 +5651,7 @@ async function handleRequest(req, res) {
                 }
             }
 
-            // Broadcast resolution update to matching regional chat channel
+            // Broadcast resolution / backup request update to matching regional chat channel
             try {
                 const school = existing.school_id ? await db.get('SELECT * FROM schools WHERE id = ?', [existing.school_id]) : null;
                 const shipment = existing.shipment_id ? await db.get('SELECT * FROM shipments WHERE id = ?', [existing.shipment_id]) : null;
@@ -5096,18 +5675,27 @@ async function handleRequest(req, res) {
                     const targetLabel = school
                         ? `${school.school_name} (ID: ${school.school_id})`
                         : (shipment ? `Shipment ${shipment.tracking_number}` : 'Active Field Route');
+                    const backupLine = backupDriver
+                        ? `Backup Driver Assigned: ${backupDriver.name}${backupDriver.truck_plate ? ' (' + backupDriver.truck_plate + ')' : ''}`
+                        : '';
+                    const headerLine = isResolved
+                        ? `✅ ISSUE RESOLVED — [${existing.category}]`
+                        : (resolutionStatus === 'Backup Requested'
+                            ? `🚚 BACKUP REQUESTED — [${existing.category}]`
+                            : `🔄 INCIDENT REOPENED — [${existing.category}]`);
                     const lines = [
-                        `✅ ISSUE RESOLVED — [${existing.category}]`,
+                        headerLine,
                         `School: ${targetLabel}`,
-                        `Resolved By: ${authUser.name} (${authUser.role})`,
-                        resolutionNotes ? `Resolution Notes: ${resolutionNotes}` : '',
-                        `Time: ${resolvedAt.slice(0, 16).replace('T', ' ')} UTC`
+                        backupLine,
+                        `${isResolved ? 'Resolved By' : 'Updated By'}: ${authUser.name} (${authUser.role})`,
+                        resolutionNote ? `Resolution Note: ${resolutionNote}` : '',
+                        `Time: ${nowIso.slice(0, 16).replace('T', ' ')} UTC`
                     ].filter(Boolean);
                     const msgText = lines.join('\n');
                     const msgIns = await db.run(
                         `INSERT INTO chat_messages (channel_id, sender_id, recipient_id, message, attachment_url, is_read, created_at)
                          VALUES (?, ?, NULL, ?, '', 0, ?)`,
-                        [targetChannel.id, authUser.id, msgText, resolvedAt]
+                        [targetChannel.id, authUser.id, msgText, nowIso]
                     );
                     broadcastChatEvent('message', {
                         channel_id: Number(targetChannel.id),
@@ -5122,7 +5710,7 @@ async function handleRequest(req, res) {
                             message: msgText,
                             attachment_url: '',
                             is_read: 0,
-                            created_at: resolvedAt,
+                            created_at: nowIso,
                             sender_name: authUser.name,
                             sender_role: authUser.role,
                             sender_region: authUser.assigned_region,
@@ -5135,11 +5723,14 @@ async function handleRequest(req, res) {
 
             const updated = await db.get(
                 `SELECT fd.*, s.school_id as school_dep_id, s.school_name, s.region as school_region, s.division, s.municipality,
-                        u.name as driver_name, u.truck_plate, ru.name as resolved_by_name,
+                        u.name as driver_name, u.truck_plate,
+                        bu.name as backup_driver_name, bu.truck_plate as backup_driver_plate,
+                        ru.name as resolved_by_name,
                         sh.tracking_number, sh.region as shipment_region
                  FROM field_delays fd
                  LEFT JOIN schools s ON s.id = fd.school_id
                  LEFT JOIN users u ON u.id = fd.driver_id
+                 LEFT JOIN users bu ON bu.id = fd.backup_driver_id
                  LEFT JOIN users ru ON ru.id = fd.resolved_by
                  LEFT JOIN shipments sh ON sh.id = fd.shipment_id
                  WHERE fd.id = ?`,
@@ -5149,7 +5740,12 @@ async function handleRequest(req, res) {
                 ok: true,
                 delay: updated ? {
                     ...updated,
-                    status: updated.status || 'Resolved',
+                    status: updated.status || nextStatus,
+                    resolution_status: normalizeResolutionStatus(updated.resolution_status, resolutionStatus),
+                    backup_driver_id: updated.backup_driver_id ? Number(updated.backup_driver_id) : null,
+                    backup_driver_name: updated.backup_driver_name || '',
+                    backup_driver_plate: updated.backup_driver_plate || '',
+                    resolution_note: updated.resolution_note || updated.resolution_notes || '',
                     school_code: updated.school_code || updated.school_dep_id || '',
                     region: updated.school_region || updated.shipment_region || '',
                     icon: getDelayCategoryIcon(updated.category)
@@ -6074,6 +6670,7 @@ async function handleRequest(req, res) {
                 await db.run("UPDATE shipments SET driver_id = NULL, driver_name = 'Unassigned' WHERE driver_id = ?", [uid]);
                 await db.run('UPDATE deliveries SET driver_id = NULL WHERE driver_id = ?', [uid]);
                 await db.run('DELETE FROM field_delays WHERE driver_id = ?', [uid]);
+                await db.run('UPDATE field_delays SET backup_driver_id = NULL WHERE backup_driver_id = ?', [uid]);
                 await db.run('UPDATE field_delays SET resolved_by = NULL WHERE resolved_by = ?', [uid]);
                 await db.run('DELETE FROM chat_channel_reads WHERE user_id = ?', [uid]);
 

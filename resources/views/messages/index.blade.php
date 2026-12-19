@@ -124,33 +124,46 @@
                     No urgent alerts right now. Delay reports, roadblocks, and flagged deliveries appear here automatically across all regions.
                 </div>
 
-                <div x-show="priorityMessages.length > 0" class="divide-y divide-rose-100/80 max-h-56 overflow-y-auto bg-white">
+                <div x-show="priorityMessages.length > 0" class="divide-y divide-rose-100/80 max-h-64 overflow-y-auto bg-white">
                     <template x-for="pm in priorityMessages" :key="pm.id">
-                        <button type="button" @click="openPriorityMessage(pm)"
-                                class="w-full px-3 py-2 text-left hover:bg-rose-50/70 transition flex items-start gap-2"
-                                :class="pm.is_unread ? 'bg-rose-50/40' : ''">
+                        <div class="w-full px-3 py-2 text-left hover:bg-rose-50/70 transition flex items-start gap-2"
+                             :class="pm.is_unread ? 'bg-rose-50/40' : ''">
                             <span class="text-sm leading-none mt-0.5 flex-shrink-0" x-text="pm.priority_icon || '⚠️'"></span>
                             <div class="flex-1 min-w-0">
-                                <div class="flex items-center justify-between gap-1">
-                                    <div class="flex items-center gap-1 min-w-0">
-                                        <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase flex-shrink-0"
-                                              :class="pm.priority_severity === 'critical' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-900'"
-                                              x-text="pm.priority_tag"></span>
-                                        <span x-show="pm.region && pm.region !== 'All Regions'"
-                                              class="px-1 py-0.5 rounded bg-royal-50 text-royal-800 text-[9px] font-bold truncate"
-                                              x-text="pm.region"></span>
+                                <button type="button" @click="openPriorityMessage(pm)" class="w-full text-left">
+                                    <div class="flex items-center justify-between gap-1">
+                                        <div class="flex flex-wrap items-center gap-1 min-w-0">
+                                            <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase flex-shrink-0"
+                                                  :class="pm.priority_severity === 'critical' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-900'"
+                                                  x-text="pm.priority_tag"></span>
+                                            <span x-show="pm.resolution_status"
+                                                  class="px-1.5 py-0.5 rounded-full text-[9px] font-black border"
+                                                  :class="resolutionStatusClass(pm.resolution_status)"
+                                                  x-text="pm.resolution_status"></span>
+                                            <span x-show="pm.region && pm.region !== 'All Regions'"
+                                                  class="px-1 py-0.5 rounded bg-royal-50 text-royal-800 text-[9px] font-bold truncate"
+                                                  x-text="pm.region"></span>
+                                        </div>
+                                        <div class="flex items-center gap-1 flex-shrink-0">
+                                            <span x-show="pm.is_unread" class="w-2 h-2 rounded-full bg-rose-600"></span>
+                                            <span class="text-[9px] text-slate-400 font-mono" x-text="shortTime(pm.created_at)"></span>
+                                        </div>
                                     </div>
-                                    <div class="flex items-center gap-1 flex-shrink-0">
-                                        <span x-show="pm.is_unread" class="w-2 h-2 rounded-full bg-rose-600"></span>
-                                        <span class="text-[9px] text-slate-400 font-mono" x-text="shortTime(pm.created_at)"></span>
-                                    </div>
+                                    <p class="text-[11px] text-slate-800 mt-1 line-clamp-2"
+                                       :class="pm.is_unread ? 'font-bold' : 'font-medium'"
+                                       x-text="(pm.sender_name ? firstName(pm.sender_name) + ': ' : '') + pm.message"></p>
+                                    <div class="text-[9px] text-slate-400 mt-0.5 truncate" x-text="pm.channel_name"></div>
+                                </button>
+                                <div x-show="pm.delay_id && pm.resolution_status !== 'Resolved' && !isDriver" class="mt-1.5 flex items-center gap-1.5">
+                                    <button type="button" @click="openBackupHelper(pm)"
+                                            class="px-2 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[9px] font-black transition">
+                                        Find Available Backup
+                                    </button>
+                                    <span x-show="pm.backup_driver_name" class="text-[9px] font-bold text-sky-800 truncate"
+                                          x-text="'Backup: ' + pm.backup_driver_name"></span>
                                 </div>
-                                <p class="text-[11px] text-slate-800 mt-1 line-clamp-2"
-                                   :class="pm.is_unread ? 'font-bold' : 'font-medium'"
-                                   x-text="(pm.sender_name ? firstName(pm.sender_name) + ': ' : '') + pm.message"></p>
-                                <div class="text-[9px] text-slate-400 mt-0.5 truncate" x-text="pm.channel_name"></div>
                             </div>
-                        </button>
+                        </div>
                     </template>
                 </div>
             </div>
@@ -438,6 +451,79 @@
         </form>
     </section>
 
+    <!-- MODAL: FIND AVAILABLE BACKUP & RESOLVE DELAY INCIDENT -->
+    <div x-show="backupModalOpen" x-cloak @keydown.escape.window="if (backupModalOpen) backupModalOpen = false"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+        <div @click.away="backupModalOpen = false"
+             class="w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+            <div class="px-5 py-3.5 bg-gradient-to-r from-amber-600 via-royal-800 to-royal-sidebar text-white flex items-center justify-between">
+                <div>
+                    <h3 class="text-sm font-black">Incident Resolution &amp; Available Backup Helper</h3>
+                    <p class="text-[11px] text-blue-100" x-text="(backupRegionLabel || 'All Regions') + ' • Sorted by fewest pending stops'"></p>
+                </div>
+                <button type="button" @click="backupModalOpen = false" class="text-blue-200 hover:text-white text-xl leading-none">&times;</button>
+            </div>
+            <div class="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+                <div x-show="backupError" x-cloak class="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-bold" x-text="backupError"></div>
+                <div class="p-3 rounded-xl bg-rose-50/60 border border-rose-200 space-y-1">
+                    <div class="font-bold text-slate-900" x-text="(activeIncident?.sender_name || 'Field Driver') + (activeIncident?.school_name ? ' • ' + activeIncident.school_name : '')"></div>
+                    <p class="text-[11px] text-slate-700 whitespace-pre-line" x-text="activeIncident?.message"></p>
+                </div>
+                <div>
+                    <div class="flex items-center justify-between mb-2">
+                        <span class="font-black uppercase tracking-wider text-[10px] text-slate-600">
+                            Available / Light-Load Backup Drivers (<span x-text="backupRegionLabel"></span>)
+                        </span>
+                        <button type="button" x-show="selectedBackupDriverId" @click="selectedBackupDriverId = ''"
+                                class="text-[10px] font-bold text-slate-500 hover:text-rose-600">Clear Selection</button>
+                    </div>
+                    <div x-show="loadingBackups" class="p-4 text-center text-slate-400">Checking live driver workloads...</div>
+                    <div x-show="!loadingBackups && backupCandidates.length === 0" class="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-slate-500">
+                        No other active drivers found.
+                    </div>
+                    <div x-show="!loadingBackups && backupCandidates.length > 0" class="space-y-1.5 max-h-48 overflow-y-auto">
+                        <template x-for="cand in backupCandidates" :key="'msg-bc-' + cand.id">
+                            <label class="flex items-center justify-between gap-2 p-2.5 rounded-xl border cursor-pointer transition"
+                                   :class="String(selectedBackupDriverId) === String(cand.id)
+                                       ? 'bg-emerald-50 border-emerald-400'
+                                       : 'bg-white border-slate-200 hover:bg-blue-50/40'">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <input type="radio" name="chatBackupDriver" :value="String(cand.id)" x-model="selectedBackupDriverId" class="w-4 h-4 text-emerald-600">
+                                    <div class="min-w-0">
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="font-black text-slate-900" x-text="cand.name"></span>
+                                            <span x-show="cand.same_region" class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black">Same Region</span>
+                                        </div>
+                                        <div class="text-[10px] text-slate-500 font-mono truncate" x-text="cand.truck_plate || 'Unassigned'"></div>
+                                    </div>
+                                </div>
+                                <div class="flex items-center gap-2 flex-shrink-0">
+                                    <span class="font-mono font-black text-slate-800" x-text="(cand.pending_stops || 0) + ' pending'"></span>
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-black border"
+                                          :class="workloadBadgeClass(cand.workload_badge)"
+                                          x-text="cand.workload_badge"></span>
+                                </div>
+                            </label>
+                        </template>
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Resolution Note</label>
+                    <textarea x-model="backupResolutionNote" rows="2" maxlength="500"
+                              placeholder="Add dispatch / backup handoff note..."
+                              class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+                </div>
+                <div class="pt-2 border-t border-slate-100 flex flex-wrap justify-end gap-2">
+                    <button type="button" @click="backupModalOpen = false" class="px-3.5 py-2 bg-slate-100 rounded-lg font-bold text-slate-700">Cancel</button>
+                    <button type="button" :disabled="savingBackupResolution" @click="submitBackupResolution('Backup Requested')"
+                            class="px-3.5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-black disabled:opacity-60">Request Backup</button>
+                    <button type="button" :disabled="savingBackupResolution" @click="submitBackupResolution('Resolved')"
+                            class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black disabled:opacity-60">Assign Backup &amp; Mark Resolved</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
 </div>
 
 <script>
@@ -468,6 +554,87 @@ function operationsChatApp() {
         refQuery: '',
         refSchools: [],
         refShipments: [],
+
+        // Backup Driver & Incident Resolution Modal
+        backupModalOpen: false,
+        activeIncident: null,
+        backupRegionLabel: 'All Regions',
+        backupCandidates: [],
+        loadingBackups: false,
+        selectedBackupDriverId: '',
+        backupResolutionNote: '',
+        savingBackupResolution: false,
+        backupError: '',
+
+        get isDriver() {
+            const r = String(this.authUser?.role || '').toLowerCase();
+            return r.includes('driver');
+        },
+        workloadBadgeClass(badge) {
+            if (badge === 'Available') return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+            if (badge === 'Active') return 'bg-blue-100 text-blue-800 border-blue-200';
+            if (badge === 'Heavy Load') return 'bg-rose-100 text-rose-800 border-rose-200';
+            return 'bg-slate-100 text-slate-700 border-slate-200';
+        },
+        resolutionStatusClass(st) {
+            if (st === 'Resolved') return 'bg-emerald-100 text-emerald-800 border-emerald-300';
+            if (st === 'Backup Requested') return 'bg-sky-100 text-sky-900 border-sky-300';
+            return 'bg-rose-100 text-rose-800 border-rose-300';
+        },
+        async openBackupHelper(pm) {
+            this.activeIncident = pm;
+            this.backupRegionLabel = pm.region || 'All Regions';
+            this.selectedBackupDriverId = pm.backup_driver_id ? String(pm.backup_driver_id) : '';
+            this.backupResolutionNote = pm.resolution_note || '';
+            this.backupCandidates = [];
+            this.backupError = '';
+            this.backupModalOpen = true;
+            this.loadingBackups = true;
+            try {
+                const res = await fetch(`/api/v1/field-delays/${encodeURIComponent(pm.delay_id)}/backup-candidates`);
+                if (res.ok) {
+                    const data = await res.json();
+                    this.backupCandidates = data.candidates || [];
+                    if (data.region) this.backupRegionLabel = data.region;
+                    if (!this.selectedBackupDriverId && this.backupCandidates.length > 0 && this.backupCandidates[0].recommended) {
+                        this.selectedBackupDriverId = String(this.backupCandidates[0].id);
+                    }
+                }
+            } catch (_) {
+            } finally {
+                this.loadingBackups = false;
+            }
+        },
+        async submitBackupResolution(targetStatus) {
+            if (!this.activeIncident?.delay_id) return;
+            this.savingBackupResolution = true;
+            this.backupError = '';
+            try {
+                const res = await fetch(`/api/v1/field-delays/${encodeURIComponent(this.activeIncident.delay_id)}/resolve`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        resolution_status: targetStatus,
+                        backup_driver_id: this.selectedBackupDriverId ? Number(this.selectedBackupDriverId) : null,
+                        resolution_note: this.backupResolutionNote
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    this.backupError = data.error || 'Failed to update incident status.';
+                    return;
+                }
+                this.backupModalOpen = false;
+                this.activeIncident = null;
+                await this.loadBootstrap(false);
+                if (this.activeChannel) await this.pollActiveMessages();
+                window.gkeNotify?.(targetStatus === 'Resolved' ? 'Incident resolved & chat notified.' : 'Backup requested & chat notified.', 'success');
+            } catch (err) {
+                this.backupError = err?.message || 'Network error.';
+            } finally {
+                this.savingBackupResolution = false;
+            }
+        },
 
         get onlineUsersOnly() {
             return this.onlineUsers.filter(u => u.is_online);

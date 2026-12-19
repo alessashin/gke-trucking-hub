@@ -66,6 +66,82 @@
         </div>
     </div>
 
+    <!-- Compact Read-Only Driver Workload & Availability Table -->
+    <div class="bg-white rounded-xl shadow-xs border border-slate-200/80 overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+                <h4 class="text-xs font-black text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                    <i data-lucide="gauge" class="w-4 h-4 text-royal-600"></i>
+                    <span>Driver Workload &amp; Availability Summary</span>
+                </h4>
+                <p class="text-[11px] text-slate-500 mt-0.5">Read-only live counts from active shipments &amp; school stops</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-black">
+                <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200"
+                      x-text="'Available: ' + filteredDrivers.filter(d => d.workload_badge === 'Available').length"></span>
+                <span class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200"
+                      x-text="'Active: ' + filteredDrivers.filter(d => d.workload_badge === 'Active').length"></span>
+                <span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200"
+                      x-text="'Heavy Load: ' + filteredDrivers.filter(d => d.workload_badge === 'Heavy Load').length"></span>
+                <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200"
+                      x-text="'On Backup / Rest: ' + filteredDrivers.filter(d => d.workload_badge === 'On Backup / Rest').length"></span>
+            </div>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="bg-slate-50 text-slate-500 uppercase tracking-wider text-[10px] border-b border-slate-100">
+                    <tr>
+                        <th class="py-2.5 px-4">Driver &amp; Region</th>
+                        <th class="py-2.5 px-4">Assigned Truck Plate</th>
+                        <th class="py-2.5 px-4 text-right">Completed (Total / Today)</th>
+                        <th class="py-2.5 px-4 text-right">Pending Stops</th>
+                        <th class="py-2.5 px-4 text-center">Workload Badge</th>
+                        <th class="py-2.5 px-4 text-right">Manifest</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    <template x-if="filteredDrivers.length === 0">
+                        <tr>
+                            <td colspan="6" class="py-6 px-4 text-center text-slate-400">No field drivers found for this region filter.</td>
+                        </tr>
+                    </template>
+                    <template x-for="d in filteredDrivers" :key="'wl-' + d.id">
+                        <tr class="hover:bg-blue-50/35 transition">
+                            <td class="py-2.5 px-4">
+                                <div class="font-bold text-slate-900" x-text="d.name"></div>
+                                <span class="text-[10px] font-bold text-royal-700" x-text="d.assigned_region || 'All Regions'"></span>
+                            </td>
+                            <td class="py-2.5 px-4">
+                                <span class="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono font-semibold text-[11px] text-slate-700"
+                                      x-text="d.truck_plate || 'Unassigned'"></span>
+                            </td>
+                            <td class="py-2.5 px-4 text-right font-mono">
+                                <span class="font-black text-emerald-700" x-text="d.completed_total || 0"></span>
+                                <span class="text-slate-400 mx-0.5">/</span>
+                                <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 font-bold text-[10px]"
+                                      x-text="(d.completed_today || 0) + ' today'"></span>
+                            </td>
+                            <td class="py-2.5 px-4 text-right font-mono font-black"
+                                :class="(d.pending_stops || 0) >= 4 ? 'text-rose-700' : ((d.pending_stops || 0) > 0 ? 'text-amber-700' : 'text-emerald-700')"
+                                x-text="d.pending_stops || 0"></td>
+                            <td class="py-2.5 px-4 text-center">
+                                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-black border"
+                                      :class="workloadBadgeClass(d.workload_badge)"
+                                      x-text="d.workload_badge || 'Available'"></span>
+                            </td>
+                            <td class="py-2.5 px-4 text-right">
+                                <a :href="'/drivers/' + d.id + '/shipments'"
+                                   class="px-2.5 py-1 bg-slate-100 hover:bg-royal-600 hover:text-white text-slate-700 rounded font-bold text-[10px] transition">
+                                    Shipments &rarr;
+                                </a>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
     <!-- Drivers Cards Grid -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
         <template x-for="d in filteredDrivers" :key="d.id">
@@ -75,12 +151,15 @@
                          x-text="(d.name || 'D').charAt(0).toUpperCase()"></div>
                     <h4 class="mt-2 text-sm font-bold" x-text="d.name"></h4>
                     <p class="text-xs text-blue-200" x-text="(d.truck_plate || 'Unassigned Truck') + ' • ' + (d.years_exp || 5) + ' yrs exp.'"></p>
-                    <div class="mt-2 flex items-center justify-center gap-1.5">
+                    <div class="mt-2 flex flex-wrap items-center justify-center gap-1.5">
                         <span class="px-2 py-0.5 text-[10px] font-bold rounded border"
                               :class="d.status === 'On-Trip' ? 'text-emerald-300 bg-emerald-950/60 border-emerald-500/30' : 'text-sky-200 bg-blue-950/60 border-blue-400/30'"
                               x-text="'● ' + (d.status || 'Active')"></span>
                         <span class="px-2 py-0.5 text-[10px] font-bold text-amber-200 bg-amber-950/50 rounded border border-amber-400/30"
                               x-text="d.assigned_region || 'All Regions'"></span>
+                        <span class="px-2 py-0.5 text-[10px] font-black rounded-full border"
+                              :class="workloadBadgeClass(d.workload_badge)"
+                              x-text="d.workload_badge || 'Available'"></span>
                     </div>
                 </div>
 
@@ -272,6 +351,12 @@ function driversPageApp() {
         get filteredDrivers() {
             if (!this.regionFilter) return this.drivers;
             return this.drivers.filter(d => d.assigned_region === this.regionFilter);
+        },
+        workloadBadgeClass(badge) {
+            if (badge === 'Available') return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+            if (badge === 'Active') return 'bg-blue-100 text-blue-800 border-blue-200';
+            if (badge === 'Heavy Load') return 'bg-rose-100 text-rose-800 border-rose-200';
+            return 'bg-slate-100 text-slate-700 border-slate-200';
         },
 
         async init() {
