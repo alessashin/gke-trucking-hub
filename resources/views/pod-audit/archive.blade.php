@@ -67,6 +67,8 @@
                             <span class="px-2 py-0.5 rounded bg-royal-100 text-royal-800 font-mono font-bold text-[10px]" x-text="f.school_id"></span>
                             <span class="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold text-[10px]" x-text="f.region"></span>
                             <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]" x-text="f.photos.length + ' photos'"></span>
+                            <span x-show="f.delivered_at" class="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-semibold text-[10px]"
+                                  x-text="'Delivered: ' + formatDateTimeDisplay(f.delivered_at)"></span>
                         </div>
                         <h3 class="text-sm font-black text-slate-900 mt-1 truncate" x-text="f.school_name"></h3>
                         <p class="text-[11px] text-slate-500 truncate" x-text="[f.municipality, f.division].filter(Boolean).join(', ')"></p>
@@ -110,6 +112,12 @@ function photoArchiveApp() {
         searchQuery: '',
         selectedRegion: 'All Regions',
         loading: true,
+        formatDateTimeDisplay(val) {
+            if (!val) return '';
+            const d = new Date(String(val).trim());
+            if (Number.isNaN(d.getTime())) return String(val);
+            return d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+        },
         async init() {
             await this.loadArchive();
         },
@@ -119,7 +127,7 @@ function photoArchiveApp() {
                 const p = new URLSearchParams();
                 if (this.searchQuery.trim()) p.set('q', this.searchQuery.trim());
                 if (this.selectedRegion && this.selectedRegion !== 'All Regions') p.set('region', this.selectedRegion);
-                const res = await fetch('/api/v1/photo-archive?' + p.toString());
+                const res = await fetch('/api/v1/photo-archive?' + p.toString(), { cache: 'no-store' });
                 if (res.ok) {
                     const data = await res.json();
                     this.folders = data.folders || [];

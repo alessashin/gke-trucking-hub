@@ -263,7 +263,8 @@
                         <th class="py-3 px-4">Contract &amp; Lots</th>
                         <th class="py-3 px-4">Driver &amp; Vehicle</th>
                         <th class="py-3 px-4">Schools / Cartons</th>
-                        <th class="py-3 px-4">Dispatch &bull; ETA</th>
+                        <th class="py-3 px-4">Dispatch &bull; Dates</th>
+                        <th class="py-3 px-4">Delivered &amp; Physical Papers</th>
                         <th class="py-3 px-4">Status</th>
                         <th class="py-3 px-4 text-right">Actions</th>
                     </tr>
@@ -302,6 +303,44 @@
                                     <div x-show="s.quotation_date" x-text="'Quot: ' + s.quotation_date"></div>
                                     <div x-show="s.transaction_date" x-text="'Txn: ' + s.transaction_date"></div>
                                     <div x-show="s.target_completion_date" x-text="'Target: ' + s.target_completion_date"></div>
+                                </div>
+                            </td>
+                            <td class="py-3 px-4 whitespace-nowrap">
+                                <div class="space-y-1.5">
+                                    <div class="text-[11px]">
+                                        <span class="font-bold text-slate-400">Delivered:</span>
+                                        <span class="font-semibold text-slate-800 ml-0.5"
+                                              x-text="s.delivered_at ? formatDateTimeDisplay(s.delivered_at) : 'Pending'"></span>
+                                    </div>
+                                    <template x-if="s.delivered_at || (s.completed_stops_count || 0) > 0 || ['Completed','Delivered','Done'].includes(s.status)">
+                                        <div class="flex flex-wrap items-center gap-1">
+                                            <template x-if="s.paper_turnover_status === 'Received by Coordinator'">
+                                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-black">
+                                                    <span>✓</span>
+                                                    <span x-text="'Papers Received: ' + formatShortDateDisplay(s.paper_turnover_date)"></span>
+                                                </span>
+                                            </template>
+                                            <template x-if="s.paper_turnover_status !== 'Received by Coordinator'">
+                                                <div class="flex flex-wrap items-center gap-1">
+                                                    <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-black">
+                                                        Pending Hardcopy
+                                                    </span>
+                                                    <button type="button"
+                                                            @click="markShipmentPapersReceived(s)"
+                                                            :disabled="markingPaperShipId === s.id"
+                                                            class="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shadow-2xs transition disabled:opacity-50">
+                                                        <span x-text="markingPaperShipId === s.id ? 'Saving...' : '✓ Mark Papers Received'"></span>
+                                                    </button>
+                                                    <button type="button"
+                                                            @click="openPaperTurnoverModal(s)"
+                                                            class="p-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
+                                                            title="Pick custom paper turnover date">
+                                                        <i data-lucide="calendar" class="w-3 h-3"></i>
+                                                    </button>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </template>
                                 </div>
                             </td>
                             <td class="py-3 px-4">
@@ -458,6 +497,38 @@
                     <button type="button" @click="newModalOpen = false" class="px-4 py-2 bg-slate-100 rounded-lg font-bold text-slate-700">Cancel</button>
                     <button type="submit" :disabled="saving" class="px-5 py-2 bg-royal-600 hover:bg-royal-700 text-white rounded-lg font-bold shadow-xs">
                         <span x-text="saving ? 'Creating Shipment...' : 'Create & Dispatch Shipment'"></span>
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: PICK SHIPMENT PHYSICAL PAPER TURNOVER DATE -->
+    <div x-show="paperTurnoverModalOpen" x-cloak @keydown.escape.window="if (paperTurnoverModalOpen) paperTurnoverModalOpen = false"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+        <div @click.away="paperTurnoverModalOpen = false"
+             class="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="px-5 py-3.5 bg-emerald-700 text-white flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="file-check-2" class="w-4 h-4"></i>
+                    <h3 class="text-sm font-black">Physical IAR Paper Turnover Date</h3>
+                </div>
+                <button type="button" @click="paperTurnoverModalOpen = false" class="text-emerald-100 hover:text-white text-lg leading-none">&times;</button>
+            </div>
+            <form @submit.prevent="confirmCustomShipmentPaperDate()" class="p-5 space-y-4 text-xs">
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div class="font-bold font-mono text-royal-800" x-text="paperTurnoverTarget?.tracking_number || ''"></div>
+                    <div class="text-[11px] text-slate-600 mt-0.5" x-text="paperTurnoverTarget?.driver_name || ''"></div>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Date Physical Signed IAR Papers Received *</label>
+                    <input type="date" x-model="customPaperDate" required
+                           class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button type="button" @click="paperTurnoverModalOpen = false" class="px-3.5 py-2 bg-slate-100 rounded-lg font-bold text-slate-700">Cancel</button>
+                    <button type="submit" :disabled="savingPaperDate" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black disabled:opacity-50">
+                        <span x-text="savingPaperDate ? 'Saving...' : '✓ Confirm Papers Received'"></span>
                     </button>
                 </div>
             </form>
@@ -725,6 +796,11 @@ function shipmentsApp() {
             transaction_date: '',
             target_completion_date: ''
         },
+        markingPaperShipId: null,
+        paperTurnoverModalOpen: false,
+        paperTurnoverTarget: null,
+        customPaperDate: new Date().toISOString().slice(0, 10),
+        savingPaperDate: false,
         schoolSearch: '',
         candidateSchools: [],
         form: {
@@ -748,6 +824,65 @@ function shipmentsApp() {
         formatDateDisplay(d) {
             if (!d) return 'Not set';
             return String(d).slice(0, 10);
+        },
+        formatDateTimeDisplay(val) {
+            if (!val) return '';
+            const raw = String(val).trim();
+            if (!raw) return '';
+            const d = new Date(raw);
+            if (Number.isNaN(d.getTime())) return raw;
+            if (/^\d{4}-\d{2}-\d{2}$/.test(raw) || raw.endsWith('T00:00:00.000Z')) {
+                return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+            }
+            return d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+        },
+        formatShortDateDisplay(val) {
+            if (!val) return 'Today';
+            const d = new Date(String(val).trim());
+            if (Number.isNaN(d.getTime())) return String(val).slice(0, 10);
+            return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        },
+        openPaperTurnoverModal(s) {
+            this.paperTurnoverTarget = s;
+            this.customPaperDate = s?.paper_turnover_date
+                ? String(s.paper_turnover_date).slice(0, 10)
+                : new Date().toISOString().slice(0, 10);
+            this.paperTurnoverModalOpen = true;
+            this.$nextTick(() => lucide.createIcons());
+        },
+        async markShipmentPapersReceived(s, customDate = null) {
+            if (!s?.id) return;
+            this.markingPaperShipId = s.id;
+            try {
+                const body = { paper_turnover_status: 'Received by Coordinator' };
+                if (customDate) body.paper_turnover_date = customDate;
+                const res = await fetch(`/api/v1/shipments/${encodeURIComponent(s.id)}/paper-turnover`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    window.gkeNotify?.(data.error || 'Failed to mark papers received.', 'error');
+                    return;
+                }
+                s.paper_turnover_status = data.paper_turnover_status;
+                s.paper_turnover_date = data.paper_turnover_date;
+                window.gkeNotify?.(`Physical IAR papers marked Received for ${s.tracking_number} (${this.formatShortDateDisplay(data.paper_turnover_date)}).`, 'success', 'Papers Received');
+            } finally {
+                this.markingPaperShipId = null;
+            }
+        },
+        async confirmCustomShipmentPaperDate() {
+            if (!this.paperTurnoverTarget || !this.customPaperDate) return;
+            this.savingPaperDate = true;
+            try {
+                await this.markShipmentPapersReceived(this.paperTurnoverTarget, this.customPaperDate);
+                this.paperTurnoverModalOpen = false;
+                await this.loadShipments();
+            } finally {
+                this.savingPaperDate = false;
+            }
         },
         workloadBadgeClass(badge) {
             if (badge === 'Available') return 'bg-emerald-100 text-emerald-800 border-emerald-200';

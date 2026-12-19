@@ -3056,7 +3056,7 @@
                     const draftKey = this.makeDraftKey(activeStopObj);
                     const completedSchoolName = this.activeSchool.name || activeStopObj?.school_name || 'Assigned School';
                     const fallbackCoords = this.resolveCaptureCoords();
-                    const deliveredAtIso = new Date().toISOString().slice(0, 16).replace('T', ' ');
+                    const deliveredAtIso = new Date().toISOString();
 
                     // Ensure latest receiver details & signature are saved into `draft_pods` BEFORE attempting upload
                     await this.persistActiveStopDraft();
@@ -3069,8 +3069,8 @@
                     const payload = {
                         draftKey,
                         project_id: Number(this.activeSchool.projectId || activeStopObj?.project_id || 1),
-                        school_id: this.activeSchool.school_id,
-                        school_db_id: this.activeSchool.id,
+                        school_id: String(this.activeSchool.school_id || activeStopObj?.school_id || '').trim(),
+                        school_db_id: Number(activeStopObj?.school_db_id || this.activeSchool.id || 0) || null,
                         school_name: completedSchoolName,
                         date_received: new Date().toISOString().slice(0, 10),
                         delivered_at: deliveredAtIso,
@@ -3189,13 +3189,13 @@
                                 payload,
                                 'Session expired (401/403) — delivery & photos safely saved in IndexedDB. Sign in to finish sync.'
                             );
-                        } else if (res.status === 400 || res.status === 413) {
-                            // Validation or payload size rejection: do NOT enqueue invalid payload, revert optimistic Done state
+                        } else if (res.status === 400 || res.status === 404 || res.status === 413) {
+                            // Validation, missing school, or payload size rejection: do NOT enqueue invalid payload, revert optimistic Done state
                             let errData = null;
                             try { errData = await res.json(); } catch (_) {}
                             await revertOptimisticStop();
                             this.showBanner(
-                                errData?.error || 'POD upload rejected — ensure all 7 required photos (DEL-1..4 & ID-1..3) are valid and under 5 MB.',
+                                errData?.error || 'POD upload rejected — verify the assigned school and ensure all 7 required photos (DEL-1..4 & ID-1..3) are valid and under 5 MB.',
                                 'error',
                                 7000
                             );
@@ -3364,13 +3364,13 @@
                                     authBlocked = true;
                                     break;
                                 }
-                                if (res.status === 400 || res.status === 413) {
-                                    // Permanently invalid/incomplete queued payload: drop from queue but KEEP draft_pods so driver can complete missing photos
+                                if (res.status === 400 || res.status === 404 || res.status === 413) {
+                                    // Permanently invalid/stale queued payload: drop from queue so it never stays stuck in IndexedDB
                                     let errData = null;
                                     try { errData = await res.json(); } catch (_) {}
                                     await GkeDriverStore.deleteQueueItem(item.queueId);
                                     this.showBanner(
-                                        errData?.error || `Queued POD for ${item.school_name || item.school_id} was incomplete (<7 photos) — open the stop draft to capture remaining photos.`,
+                                        errData?.error || `Queued POD for ${item.school_name || item.school_id} could not be synced (HTTP ${res.status}) and was cleared from queue.`,
                                         'error',
                                         7500
                                     );

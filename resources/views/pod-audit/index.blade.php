@@ -105,6 +105,7 @@
                             <th class="py-3 px-4">School ID &amp; Name</th>
                             <th class="py-3 px-4">Region / Division</th>
                             <th class="py-3 px-4">Delivery Status</th>
+                            <th class="py-3 px-4">Delivered &amp; Physical Papers</th>
                             <th class="py-3 px-4">POD Photos Uploaded</th>
                             <th class="py-3 px-4">Remarks &amp; Authorization</th>
                             <th class="py-3 px-4 text-right">Audit Actions</th>
@@ -112,10 +113,10 @@
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         <template x-if="loadingList">
-                            <tr><td colspan="6" class="py-10 text-center text-slate-400 font-semibold">Loading schools...</td></tr>
+                            <tr><td colspan="7" class="py-10 text-center text-slate-400 font-semibold">Loading schools...</td></tr>
                         </template>
                         <template x-if="!loadingList && schools.length === 0">
-                            <tr><td colspan="6" class="py-10 text-center text-slate-400 font-semibold">No schools match your filter.</td></tr>
+                            <tr><td colspan="7" class="py-10 text-center text-slate-400 font-semibold">No schools match your filter.</td></tr>
                         </template>
                         <template x-for="s in schools" :key="s.id">
                             <tr class="hover:bg-blue-50/40 transition cursor-pointer" @click="inspectSchool(s.school_id)">
@@ -132,6 +133,47 @@
                                     <span class="px-2.5 py-0.5 text-[11px] font-bold text-white rounded-full"
                                           :style="'background:' + statusBadgeHex(s.delivery_status)"
                                           x-text="isDone(s.delivery_status) ? 'Done' : (s.delivery_status || 'Pending')"></span>
+                                </td>
+                                <td class="py-3 px-4 whitespace-nowrap" @click.stop>
+                                    <div class="space-y-1.5">
+                                        <!-- Structured Delivered Timestamp -->
+                                        <div class="text-[11px]">
+                                            <span class="font-bold text-slate-400">Delivered:</span>
+                                            <span class="font-semibold text-slate-800 ml-0.5"
+                                                  x-text="s.delivered_at ? formatDateTimeDisplay(s.delivered_at) : (isDone(s.delivery_status) ? (s.date_received || 'Recorded') : 'Not yet')"></span>
+                                        </div>
+                                        <!-- Physical Papers (IAR) Turnover Status + 1-Click Coordinator Button -->
+                                        <template x-if="isDone(s.delivery_status) || (s.delivery_photos_count + s.id_photos_count) > 0">
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <template x-if="s.paper_turnover_status === 'Received by Coordinator'">
+                                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-900 text-[10px] font-black">
+                                                        <span>✓</span>
+                                                        <span x-text="'Papers Received: ' + formatShortDateDisplay(s.paper_turnover_date)"></span>
+                                                    </span>
+                                                </template>
+                                                <template x-if="s.paper_turnover_status !== 'Received by Coordinator'">
+                                                    <div class="flex flex-wrap items-center gap-1">
+                                                        <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-black">
+                                                            Pending Hardcopy
+                                                        </span>
+                                                        <button type="button"
+                                                                @click="markPapersReceived(s)"
+                                                                :disabled="markingPaperId === s.id"
+                                                                class="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold shadow-2xs transition disabled:opacity-50"
+                                                                title="1-click: mark physical signed IAR papers received now">
+                                                            <span x-text="markingPaperId === s.id ? 'Saving...' : '✓ Mark Papers Received'"></span>
+                                                        </button>
+                                                        <button type="button"
+                                                                @click="openPaperDateModal(s)"
+                                                                class="p-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-600 transition"
+                                                                title="Pick custom paper turnover date">
+                                                            <i data-lucide="calendar" class="w-3 h-3"></i>
+                                                        </button>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                        </template>
+                                    </div>
                                 </td>
                                 <td class="py-3 px-4 whitespace-nowrap">
                                     <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-bold text-[11px]"
@@ -235,6 +277,39 @@
                             <span>Remarks: <strong class="text-slate-700" x-text="selectedSchool.remarks || '—'"></strong></span>
                             <template x-if="selectedSchool.authorization">
                                 <span class="px-1.5 py-0.5 bg-amber-100 text-amber-900 rounded font-bold" x-text="'Auth: ' + selectedSchool.authorization"></span>
+                            </template>
+                        </div>
+                        <!-- Delivered Timestamp & Physical IAR Paper Turnover Strip -->
+                        <div class="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
+                            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700">
+                                <i data-lucide="clock" class="w-3.5 h-3.5 text-royal-600"></i>
+                                <span class="text-slate-400 font-bold">Delivered:</span>
+                                <strong class="text-slate-900" x-text="formatDateTimeDisplay(selectedDelivery?.delivered_at || selectedSchool?.delivered_at || selectedSchool?.date_received) || 'Pending'"></strong>
+                            </span>
+                            <template x-if="selectedDelivery?.paper_turnover_status === 'Received by Coordinator'">
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-emerald-900 font-black">
+                                    <i data-lucide="file-check-2" class="w-3.5 h-3.5 text-emerald-700"></i>
+                                    <span x-text="'Papers Received: ' + formatShortDateDisplay(selectedDelivery?.paper_turnover_date)"></span>
+                                </span>
+                            </template>
+                            <template x-if="selectedDelivery?.paper_turnover_status !== 'Received by Coordinator'">
+                                <div class="inline-flex flex-wrap items-center gap-1.5">
+                                    <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 font-black">
+                                        <i data-lucide="file-clock" class="w-3.5 h-3.5 text-amber-700"></i>
+                                        <span>Physical Papers: Pending Hardcopy</span>
+                                    </span>
+                                    <button type="button"
+                                            @click="markSelectedPapersReceived()"
+                                            :disabled="markingPaperId === selectedSchool?.id"
+                                            class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black shadow-xs transition disabled:opacity-50">
+                                        <span x-text="markingPaperId === selectedSchool?.id ? 'Saving...' : '✓ Mark Papers Received'"></span>
+                                    </button>
+                                    <button type="button"
+                                            @click="openPaperDateModal({ id: selectedSchool.id, school_id: selectedSchool.school_id, school_name: selectedSchool.school_name, latest_delivery_id: selectedDelivery?.id, paper_turnover_date: selectedDelivery?.paper_turnover_date })"
+                                            class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold transition">
+                                        Pick Date
+                                    </button>
+                                </div>
                             </template>
                         </div>
                     </div>
@@ -468,8 +543,8 @@
                                 </div>
                                 <div class="p-3 bg-white rounded-xl border border-slate-200/80">
                                     <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Delivered / Signed Timestamp</span>
-                                    <span class="block mt-1 font-mono font-bold text-slate-800"
-                                          x-text="selectedDelivery?.delivered_at || selectedDelivery?.date_received || selectedSchool.date_received || 'Pending'"></span>
+                                    <span class="block mt-1 font-bold text-slate-800"
+                                          x-text="formatDateTimeDisplay(selectedDelivery?.delivered_at || selectedDelivery?.date_received || selectedSchool.date_received) || 'Pending'"></span>
                                 </div>
                             </div>
 
@@ -500,6 +575,38 @@
                 </div>
             </div>
         </template>
+    </div>
+
+    <!-- MODAL: PICK PHYSICAL PAPER (IAR) TURNOVER DATE -->
+    <div x-show="paperDateModalOpen" x-cloak @keydown.escape.window="if (paperDateModalOpen) paperDateModalOpen = false"
+         class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-xs">
+        <div @click.away="paperDateModalOpen = false"
+             class="w-full max-w-sm bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="px-5 py-3.5 bg-emerald-700 text-white flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="file-check-2" class="w-4 h-4"></i>
+                    <h3 class="text-sm font-black">Physical IAR Paper Turnover Date</h3>
+                </div>
+                <button type="button" @click="paperDateModalOpen = false" class="text-emerald-100 hover:text-white text-lg leading-none">&times;</button>
+            </div>
+            <form @submit.prevent="confirmCustomPaperDate()" class="p-5 space-y-4 text-xs">
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div class="font-bold text-slate-900" x-text="paperDateTarget?.school_name || 'School Delivery'"></div>
+                    <div class="text-[10px] font-mono text-slate-500 mt-0.5" x-text="paperDateTarget?.school_id ? ('DepEd ID: ' + paperDateTarget.school_id) : ''"></div>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">Date Physical Signed IAR Papers Received *</label>
+                    <input type="date" x-model="customPaperDate" required
+                           class="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button type="button" @click="paperDateModalOpen = false" class="px-3.5 py-2 bg-slate-100 rounded-lg font-bold text-slate-700">Cancel</button>
+                    <button type="submit" :disabled="savingPaperDate" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black disabled:opacity-50">
+                        <span x-text="savingPaperDate ? 'Saving...' : '✓ Confirm Papers Received'"></span>
+                    </button>
+                </div>
+            </form>
+        </div>
     </div>
 
     <!-- MODAL: REJECT FOR RE-TAKE WITH REMARKS -->
@@ -582,6 +689,94 @@ function podAuditApp() {
         rejectTargetPhoto: null,
         rejectRemarks: '',
         submittingReject: false,
+        markingPaperId: null,
+        paperDateModalOpen: false,
+        paperDateTarget: null,
+        customPaperDate: new Date().toISOString().slice(0, 10),
+        savingPaperDate: false,
+
+        formatDateTimeDisplay(val) {
+            if (!val) return '';
+            const raw = String(val).trim();
+            if (!raw) return '';
+            const d = new Date(raw);
+            if (Number.isNaN(d.getTime())) return raw;
+            if (/^\d{4}-\d{2}-\d{2}$/.test(raw) || raw.endsWith('T00:00:00.000Z')) {
+                return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+            }
+            return d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+        },
+        formatShortDateDisplay(val) {
+            if (!val) return 'Today';
+            const d = new Date(String(val).trim());
+            if (Number.isNaN(d.getTime())) return String(val).slice(0, 10);
+            return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        },
+        openPaperDateModal(schoolObj) {
+            this.paperDateTarget = schoolObj;
+            this.customPaperDate = schoolObj?.paper_turnover_date
+                ? String(schoolObj.paper_turnover_date).slice(0, 10)
+                : new Date().toISOString().slice(0, 10);
+            this.paperDateModalOpen = true;
+            this.$nextTick(() => lucide.createIcons());
+        },
+        async markPapersReceived(schoolObj, customDate = null) {
+            if (!schoolObj) return;
+            this.markingPaperId = schoolObj.id;
+            try {
+                const endpoint = schoolObj.latest_delivery_id
+                    ? `/api/v1/deliveries/${encodeURIComponent(schoolObj.latest_delivery_id)}/paper-turnover`
+                    : `/api/v1/schools/${encodeURIComponent(schoolObj.id)}/paper-turnover`;
+                const body = { paper_turnover_status: 'Received by Coordinator' };
+                if (customDate) body.paper_turnover_date = customDate;
+                const res = await fetch(endpoint, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    window.gkeNotify?.(data.error || 'Failed to mark papers received.', 'error');
+                    return;
+                }
+                schoolObj.paper_turnover_status = data.paper_turnover_status;
+                schoolObj.paper_turnover_date = data.paper_turnover_date;
+                if (data.delivery_id && !schoolObj.latest_delivery_id) schoolObj.latest_delivery_id = data.delivery_id;
+                if (this.selectedSchool && Number(this.selectedSchool.id) === Number(schoolObj.id) && this.selectedDelivery) {
+                    this.selectedDelivery.paper_turnover_status = data.paper_turnover_status;
+                    this.selectedDelivery.paper_turnover_date = data.paper_turnover_date;
+                }
+                this.toast = `Physical IAR papers marked Received for ${schoolObj.school_name || schoolObj.school_id} (${this.formatShortDateDisplay(data.paper_turnover_date)}).`;
+                setTimeout(() => this.toast = '', 4000);
+            } finally {
+                this.markingPaperId = null;
+            }
+        },
+        async markSelectedPapersReceived() {
+            if (!this.selectedSchool) return;
+            await this.markPapersReceived({
+                id: this.selectedSchool.id,
+                school_id: this.selectedSchool.school_id,
+                school_name: this.selectedSchool.school_name,
+                latest_delivery_id: this.selectedDelivery?.id || null
+            });
+            await this.inspectSchool(this.selectedSchool.school_id);
+        },
+        async confirmCustomPaperDate() {
+            if (!this.paperDateTarget || !this.customPaperDate) return;
+            this.savingPaperDate = true;
+            try {
+                await this.markPapersReceived(this.paperDateTarget, this.customPaperDate);
+                this.paperDateModalOpen = false;
+                if (this.selectedSchool && Number(this.selectedSchool.id) === Number(this.paperDateTarget.id)) {
+                    await this.inspectSchool(this.selectedSchool.school_id);
+                } else {
+                    await this.loadSchools();
+                }
+            } finally {
+                this.savingPaperDate = false;
+            }
+        },
 
         isDone(st) {
             return ['done', 'delivered', 'completed'].includes(String(st || '').toLowerCase());
@@ -610,7 +805,7 @@ function podAuditApp() {
         },
 
         async loadStats() {
-            const res = await fetch('/api/v1/pod-audit');
+            const res = await fetch('/api/v1/pod-audit', { cache: 'no-store' });
             if (res.ok) {
                 const data = await res.json();
                 this.stats = data.stats || this.stats;
@@ -629,7 +824,7 @@ function podAuditApp() {
                     status: this.selectedStatus,
                     sort: 'photos_first'
                 });
-                const res = await fetch('/api/v1/schools?' + p.toString());
+                const res = await fetch('/api/v1/schools?' + p.toString(), { cache: 'no-store' });
                 if (res.ok) {
                     const data = await res.json();
                     this.schools = data.schools || [];
@@ -646,7 +841,7 @@ function podAuditApp() {
         async inspectSchool(schoolCode) {
             this.loadingDetail = true;
             try {
-                const res = await fetch('/api/v1/pod-audit/school/' + encodeURIComponent(schoolCode));
+                const res = await fetch('/api/v1/pod-audit/school/' + encodeURIComponent(schoolCode), { cache: 'no-store' });
                 if (res.ok) {
                     const data = await res.json();
                     this.selectedSchool = data.school;
