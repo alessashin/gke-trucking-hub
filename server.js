@@ -150,6 +150,35 @@ function formatDateOnly(val) {
     return `${y}-${mo}-${da}`;
 }
 
+function formatTimestampIso(val) {
+    if (val === undefined || val === null || val === '') return null;
+    if (val instanceof Date) {
+        return Number.isNaN(val.getTime()) ? null : val.toISOString();
+    }
+    const s = String(val).trim();
+    if (!s) return null;
+    // Handle 'YYYY-MM-DD HH:MM' or 'YYYY-MM-DD HH:MM:SS' (treat as UTC ISO for consistent display)
+    if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(:\d{2})?$/.test(s)) {
+        const normalized = s.replace(' ', 'T') + (s.length === 16 ? ':00Z' : 'Z');
+        const d = new Date(normalized);
+        return Number.isNaN(d.getTime()) ? s : d.toISOString();
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+        return `${s}T00:00:00.000Z`;
+    }
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? s : d.toISOString();
+}
+
+function normalizePaperTurnoverStatus(raw, fallback = 'Pending Hardcopy') {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return fallback;
+    if (s.includes('received') || s === 'done' || s === 'turned over' || s === 'complete') {
+        return 'Received by Coordinator';
+    }
+    return 'Pending Hardcopy';
+}
+
 const RESOLUTION_STATUSES = ['Open', 'Backup Requested', 'Resolved'];
 
 function normalizeResolutionStatus(raw, fallback = 'Open') {
@@ -3040,7 +3069,12 @@ async function handleRequest(req, res) {
             const countRow = await db.get(`SELECT COUNT(*) as c FROM schools ${where}`, params);
 
             const orderSql = sortMode === 'photos_first'
-                ? `ORDER BY (CASE WHEN EXISTS (SELECT 1 FROM deliveries d JOIN pod_photos p ON p.delivery_id = d.id WHERE d.school_id = schools.id) THEN 1 ELSE 0 END) DESC, CASE WHEN delivery_status IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END DESC, pin_verified DESC, id ASC`
+                ? `ORDER BY (CASE WHEN EXISTS (SELECT 1 FROM deliveries d JOIN pod_photos p ON p.delivery_id = d.id WHERE d.school_id = schools.id) THEN 1 ELSE 0 END) DESC,
+                            COALESCE((SELECT MAX(COALESCE(NULLIF(d.delivered_at, ''), '')) FROM deliveries d WHERE d.school_id = schools.id AND EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = d.id)), '') DESC,
+                            COALESCE((SELECT MAX(d.id) FROM deliveries d WHERE d.school_id = schools.id AND EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = d.id)), 0) DESC,
+                            CASE WHEN delivery_status IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END DESC,
+                            COALESCE((SELECT MAX(COALESCE(NULLIF(d.delivered_at, ''), '')) FROM deliveries d WHERE d.school_id = schools.id), '') DESC,
+                            id DESC`
                 : `ORDER BY pin_verified DESC, CASE WHEN COALESCE("authorization",'') != '' THEN 1 ELSE 0 END DESC, id ASC`;
 
             const rawSchools = await db.query(
@@ -3048,8 +3082,9 @@ async function handleRequest(req, res) {
                 [...params, limit, offset]
             );
 
-            // Attach POD photo counts, latest delivery id & latest field delay for the current page cleanly
+            // Attach POD photo counts, latest delivery metadata (delivered_at, paper turnover) & latest field delay
             const photoMap = new Map();
+            const latestDelMap = new Map();
             const schoolDelayMap = new Map();
             if (rawSchools.length > 0) {
                 const ids = rawSchools.map(s => s.id);
@@ -3072,6 +3107,23 @@ async function handleRequest(req, res) {
                     photoMap.set(Number(r.school_id), r);
                 }
 
+                const delDetailRows = await db.query(
+                    `SELECT d.id, d.school_id, d.delivered_at, d.paper_turnover_date, d.paper_turnover_status, d.delivery_status,
+                            (SELECT COUNT(*) FROM pod_photos p WHERE p.delivery_id = d.id) as photo_cnt
+                     FROM deliveries d
+                     WHERE d.school_id IN (${placeholders})
+                     ORDER BY CASE WHEN EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = d.id) THEN 0 ELSE 1 END ASC,
+                              CASE WHEN d.delivered_at IS NOT NULL AND d.delivered_at != '' THEN 0 ELSE 1 END ASC,
+                              d.delivered_at DESC, d.id DESC`,
+                    ids
+                );
+                for (const dr of delDetailRows) {
+                    const sid = Number(dr.school_id);
+                    if (!latestDelMap.has(sid)) {
+                        latestDelMap.set(sid, dr);
+                    }
+                }
+
                 const dRows = await db.query(
                     `SELECT fd.*, u.name as driver_name, u.truck_plate
                      FROM field_delays fd
@@ -3092,6 +3144,7 @@ async function handleRequest(req, res) {
 
             const schools = rawSchools.map(s => {
                 const pm = photoMap.get(Number(s.id));
+                const ld = latestDelMap.get(Number(s.id));
                 const dm = schoolDelayMap.get(Number(s.id));
                 const asg = activeAssignmentsMap.get(Number(s.id)) || null;
                 const enriched = enrichSchoolDynamicLots(s);
@@ -3104,7 +3157,10 @@ async function handleRequest(req, res) {
                     assigned_driver_id: asg ? asg.driver_id : null,
                     assigned_driver_name: asg ? asg.driver_name : '',
                     assigned_route_id: asg ? asg.route_id : null,
-                    latest_delivery_id: pm ? Number(pm.latest_delivery_id || 0) : null,
+                    latest_delivery_id: ld ? Number(ld.id) : (pm ? Number(pm.latest_delivery_id || 0) : null),
+                    delivered_at: formatTimestampIso(ld?.delivered_at || (isCompletedDeliveryStatus(s.delivery_status) ? s.date_received : null)),
+                    paper_turnover_date: formatTimestampIso(ld?.paper_turnover_date),
+                    paper_turnover_status: normalizePaperTurnoverStatus(ld?.paper_turnover_status, 'Pending Hardcopy'),
                     has_signature: pm ? Boolean(Number(pm.has_signature || 0)) : false,
                     delivery_photos_count: pm ? Number(pm.del_cnt || 0) : 0,
                     id_photos_count: pm ? Number(pm.id_cnt || 0) : 0,
@@ -3147,7 +3203,7 @@ async function handleRequest(req, res) {
                 regions,
                 divisions,
                 warehouses
-            });
+            }, 200, { 'Cache-Control': 'no-store' });
         }
 
         // 3B. Manually Add a Single School (Scoped to Active Project + RBAC + Dynamic Region Sync)
@@ -3555,6 +3611,13 @@ async function handleRequest(req, res) {
                 return sendJson(res, { error: 'Access denied: school is outside your assigned region.' }, 403);
             }
 
+            const schoolDels = await db.query('SELECT id FROM deliveries WHERE school_id = ?', [schoolDbId]);
+            for (const sd of schoolDels) {
+                await db.run('DELETE FROM pod_photos WHERE delivery_id = ?', [sd.id]);
+                await db.run('DELETE FROM iar_documents WHERE delivery_id = ?', [sd.id]);
+            }
+            await db.run('DELETE FROM deliveries WHERE school_id = ?', [schoolDbId]);
+            await db.run('DELETE FROM field_delays WHERE school_id = ?', [schoolDbId]);
             await db.run('DELETE FROM route_stops WHERE school_id = ?', [schoolDbId]);
             await db.run('DELETE FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
 
@@ -4758,9 +4821,13 @@ async function handleRequest(req, res) {
                     ? `${s.live_veh_plate} (${s.live_veh_code})`
                     : (s.live_driver_plate || s.vehicle_plate || 'Unassigned');
 
-                // Always compute each shipment's own exact school_count & total_cartons from its own deliveries
+                // Always compute each shipment's own exact school_count, total_cartons & delivery/paper turnover summary
                 const cnt = await db.get(
                     `SELECT COUNT(DISTINCT d.school_id) as c,
+                            SUM(CASE WHEN d.delivery_status IN ('Done','Delivered','Completed') OR sc.delivery_status IN ('Done','Delivered','Completed') THEN 1 ELSE 0 END) as done_cnt,
+                            SUM(CASE WHEN COALESCE(d.paper_turnover_status, 'Pending Hardcopy') = 'Received by Coordinator' THEN 1 ELSE 0 END) as papers_received_cnt,
+                            MAX(CASE WHEN d.delivered_at IS NOT NULL AND d.delivered_at != '' THEN d.delivered_at ELSE NULL END) as latest_delivered_at,
+                            MAX(d.paper_turnover_date) as latest_paper_turnover_date,
                             COALESCE(SUM(COALESCE(NULLIF(sc.total_cartons, 0), d.total_cartons, 0)), 0) as ctns
                      FROM deliveries d
                      LEFT JOIN schools sc ON sc.id = d.school_id
@@ -4769,6 +4836,8 @@ async function handleRequest(req, res) {
                 );
                 let schoolCount = Number(cnt?.c || 0);
                 let totalCartons = schoolCount > 0 ? Number(cnt?.ctns || 0) : 0;
+                const completedStopsCount = Number(cnt?.done_cnt || 0);
+                const papersReceivedCount = Number(cnt?.papers_received_cnt || 0);
 
                 // Legacy fallback ONLY if this shipment has 0 linked deliveries AND is the driver's sole shipment
                 if (schoolCount === 0 && resolvedDriverId && driverShipCount.get(resolvedDriverId) === 1) {
@@ -4817,11 +4886,21 @@ async function handleRequest(req, res) {
                         icon: getDelayCategoryIcon(delayRows[0].category)
                     }
                     : null;
+                const resolvedDeliveredAt = formatTimestampIso(s.delivered_at || cnt?.latest_delivered_at || null);
+                const resolvedPaperDate = formatTimestampIso(s.paper_turnover_date || cnt?.latest_paper_turnover_date || null);
+                const resolvedPaperStatus = s.paper_turnover_status === 'Received by Coordinator' || (completedStopsCount > 0 && papersReceivedCount >= completedStopsCount)
+                    ? 'Received by Coordinator'
+                    : normalizePaperTurnoverStatus(s.paper_turnover_status, 'Pending Hardcopy');
                 shipments.push({
                     ...s,
                     quotation_date: formatDateOnly(s.quotation_date),
                     transaction_date: formatDateOnly(s.transaction_date),
                     target_completion_date: formatDateOnly(s.target_completion_date),
+                    delivered_at: resolvedDeliveredAt,
+                    paper_turnover_date: resolvedPaperDate,
+                    paper_turnover_status: resolvedPaperStatus,
+                    completed_stops_count: completedStopsCount,
+                    papers_received_count: papersReceivedCount,
                     driver_id: resolvedDriverId,
                     driver_name: resolvedDriverName,
                     vehicle_plate: resolvedVehiclePlate,
@@ -4977,6 +5056,159 @@ async function handleRequest(req, res) {
             }
         }
 
+        const shipmentPaperMatch = pathname.match(/^\/api\/v1\/shipments\/(\d+)\/paper-turnover$/);
+        if (shipmentPaperMatch && (method === 'PATCH' || method === 'POST')) {
+            if (isDriverRole(authUser.role)) return sendJson(res, { error: 'Forbidden' }, 403);
+            if (!requireApiPermission(res, authUser, ['manage_shipments', 'view_pod_audit'])) return;
+            const shipId = Number(shipmentPaperMatch[1]);
+            const existing = await db.get('SELECT * FROM shipments WHERE id = ? AND project_id = ?', [shipId, activeProjectId]);
+            if (!existing) return sendJson(res, { error: 'Shipment not found in active project.' }, 404);
+            const b = await readJsonBody(req).catch(() => ({}));
+            const nextStatus = normalizePaperTurnoverStatus(b.paper_turnover_status, 'Received by Coordinator');
+            const nowIso = new Date().toISOString();
+            const nextDate = nextStatus === 'Received by Coordinator'
+                ? (formatTimestampIso(b.paper_turnover_date) || nowIso)
+                : null;
+            await db.run(
+                `UPDATE shipments SET paper_turnover_status = ?, paper_turnover_date = ? WHERE id = ? AND project_id = ?`,
+                [nextStatus, nextDate, shipId, activeProjectId]
+            );
+            await db.run(
+                `UPDATE deliveries SET paper_turnover_status = ?, paper_turnover_date = ?, updated_at = ?
+                 WHERE shipment_id = ? AND delivery_status IN ('Done','Delivered','Completed')`,
+                [nextStatus, nextDate, nowIso, shipId]
+            );
+            return sendJson(res, {
+                ok: true,
+                shipment_id: shipId,
+                paper_turnover_status: nextStatus,
+                paper_turnover_date: nextDate
+            });
+        }
+
+        const deliveryPaperMatch = pathname.match(/^\/api\/v1\/deliveries\/(\d+)\/paper-turnover$/);
+        if (deliveryPaperMatch && (method === 'PATCH' || method === 'POST')) {
+            if (isDriverRole(authUser.role)) return sendJson(res, { error: 'Forbidden' }, 403);
+            if (!requireApiPermission(res, authUser, ['view_pod_audit', 'manage_shipments', 'manage_routes'])) return;
+            const delId = Number(deliveryPaperMatch[1]);
+            const existing = await db.get(
+                `SELECT d.*, s.project_id as school_project_id
+                 FROM deliveries d
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 WHERE d.id = ?`,
+                [delId]
+            );
+            if (!existing) return sendJson(res, { error: 'Delivery record not found.' }, 404);
+            const delProjId = Number(existing.school_project_id || existing.project_id || activeProjectId);
+            if (!userCanAccessProject(authUser, delProjId)) {
+                return sendJson(res, { error: 'Access denied for this project.' }, 403);
+            }
+            const b = await readJsonBody(req).catch(() => ({}));
+            const nextStatus = normalizePaperTurnoverStatus(b.paper_turnover_status, 'Received by Coordinator');
+            const nowIso = new Date().toISOString();
+            const nextDate = nextStatus === 'Received by Coordinator'
+                ? (formatTimestampIso(b.paper_turnover_date) || nowIso)
+                : null;
+            await db.run(
+                `UPDATE deliveries SET paper_turnover_status = ?, paper_turnover_date = ?, updated_at = ? WHERE id = ?`,
+                [nextStatus, nextDate, nowIso, delId]
+            );
+            if (existing.shipment_id) {
+                const pendingCnt = Number((await db.get(
+                    `SELECT COUNT(*) as c FROM deliveries
+                     WHERE shipment_id = ? AND delivery_status IN ('Done','Delivered','Completed')
+                       AND COALESCE(paper_turnover_status, 'Pending Hardcopy') != 'Received by Coordinator'`,
+                    [existing.shipment_id]
+                ))?.c || 0);
+                if (nextStatus === 'Received by Coordinator' && pendingCnt === 0) {
+                    await db.run(
+                        `UPDATE shipments SET paper_turnover_status = 'Received by Coordinator', paper_turnover_date = ? WHERE id = ?`,
+                        [nextDate, existing.shipment_id]
+                    );
+                } else if (nextStatus === 'Pending Hardcopy') {
+                    await db.run(
+                        `UPDATE shipments SET paper_turnover_status = 'Pending Hardcopy' WHERE id = ?`,
+                        [existing.shipment_id]
+                    );
+                }
+            }
+            if (nextStatus === 'Received by Coordinator') {
+                try {
+                    await db.run(
+                        `UPDATE iar_documents
+                         SET status = CASE WHEN status = 'Signed at School' THEN 'Received by Coordinator' ELSE status END,
+                             current_holder_name = ?,
+                             remarks = CASE WHEN COALESCE(remarks, '') = '' THEN ? ELSE remarks || ' | ' || ? END
+                         WHERE delivery_id = ?`,
+                        [
+                            `${authUser.name} (${authUser.role})`,
+                            `[${nowIso.slice(0, 16).replace('T', ' ')}] Physical IAR papers turned over to ${authUser.name}`,
+                            `[${nowIso.slice(0, 16).replace('T', ' ')}] Physical IAR papers turned over to ${authUser.name}`,
+                            delId
+                        ]
+                    );
+                } catch (_) {}
+            }
+            return sendJson(res, {
+                ok: true,
+                delivery_id: delId,
+                paper_turnover_status: nextStatus,
+                paper_turnover_date: nextDate
+            });
+        }
+
+        const schoolPaperMatch = pathname.match(/^\/api\/v1\/schools\/(\d+)\/paper-turnover$/);
+        if (schoolPaperMatch && (method === 'PATCH' || method === 'POST')) {
+            if (isDriverRole(authUser.role)) return sendJson(res, { error: 'Forbidden' }, 403);
+            if (!requireApiPermission(res, authUser, ['view_pod_audit', 'manage_shipments', 'manage_routes'])) return;
+            const schoolDbId = Number(schoolPaperMatch[1]);
+            const sc = await db.get('SELECT * FROM schools WHERE id = ? AND project_id = ?', [schoolDbId, activeProjectId]);
+            if (!sc) return sendJson(res, { error: 'School not found in active project.' }, 404);
+            const b = await readJsonBody(req).catch(() => ({}));
+            const nextStatus = normalizePaperTurnoverStatus(b.paper_turnover_status, 'Received by Coordinator');
+            const nowIso = new Date().toISOString();
+            const nextDate = nextStatus === 'Received by Coordinator'
+                ? (formatTimestampIso(b.paper_turnover_date) || nowIso)
+                : null;
+            let del = await db.get(
+                `SELECT * FROM deliveries WHERE school_id = ?
+                 ORDER BY CASE WHEN EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = deliveries.id) THEN 0 ELSE 1 END ASC, id DESC LIMIT 1`,
+                [sc.id]
+            );
+            if (!del) {
+                const delIns = await db.run(
+                    `INSERT INTO deliveries (project_id, school_id, stop_order, cargo_description, delivery_status, delivered_at, paper_turnover_date, paper_turnover_status, updated_at, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details)
+                     VALUES (?, ?, 1, ?, 'Delivered', ?, ?, ?, ?, ?, ?, ?, ?, 'Physical papers logged by coordinator')`,
+                    [
+                        sc.project_id || activeProjectId,
+                        sc.id,
+                        `${sc.assigned_lots_label || sc.lot_no || 'Cargo'} (${Number(sc.total_cartons || 0)} ctns)`,
+                        formatTimestampIso(sc.date_received) || nowIso,
+                        nextDate,
+                        nextStatus,
+                        nowIso,
+                        sc.received_by || sc.contact_person || 'Property Custodian',
+                        sc.received_position || sc.contact_position || 'Property Custodian',
+                        sc.received_contact || sc.contact_number || '',
+                        Number(sc.total_cartons || 0)
+                    ]
+                );
+                del = { id: delIns.lastInsertRowid };
+            } else {
+                await db.run(
+                    `UPDATE deliveries SET paper_turnover_status = ?, paper_turnover_date = ?, updated_at = ? WHERE id = ?`,
+                    [nextStatus, nextDate, nowIso, del.id]
+                );
+            }
+            return sendJson(res, {
+                ok: true,
+                school_id: sc.id,
+                delivery_id: Number(del.id),
+                paper_turnover_status: nextStatus,
+                paper_turnover_date: nextDate
+            });
+        }
+
         // 7. Live Synced Chat Messages (Scoped strictly by activeProjectId)
         if (pathname === '/api/v1/messages' && method === 'GET') {
             if (!requireApiPermission(res, authUser, 'view_messages')) return;
@@ -5006,11 +5238,24 @@ async function handleRequest(req, res) {
         // 8. Driver PWA Stop Completion & Receiver Info + Photo Upload Sync (Serialized per-school for double-submit idempotency + SHA-256 / Geofence / Time-Drift verification)
         if (pathname === '/api/v1/driver/sync' && method === 'POST') {
             const body = await readJsonBody(req);
-            const school = (body.school_db_id ? await db.get('SELECT * FROM schools WHERE id = ?', [Number(body.school_db_id)]) : null)
-                || await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, String(body.school_id || '')]);
+            const rawSchoolCode = String(body.school_id || '').trim();
+            const bodyProjectId = Number(body.project_id || 0) || null;
+            let school = null;
+            if (body.school_db_id && Number(body.school_db_id) > 0) {
+                school = await db.get('SELECT * FROM schools WHERE id = ?', [Number(body.school_db_id)]);
+            }
+            if (!school && rawSchoolCode && bodyProjectId) {
+                school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [bodyProjectId, rawSchoolCode]);
+            }
+            if (!school && rawSchoolCode) {
+                school = await db.get('SELECT * FROM schools WHERE project_id = ? AND school_id = ?', [activeProjectId, rawSchoolCode]);
+            }
+            if (!school && rawSchoolCode) {
+                school = await db.get('SELECT * FROM schools WHERE school_id = ? ORDER BY id DESC LIMIT 1', [rawSchoolCode]);
+            }
             if (!school) return sendJson(res, { error: 'School not found' }, 404);
 
-            const schoolProjectId = Number(school.project_id || activeProjectId || 1);
+            const schoolProjectId = Number(school.project_id || bodyProjectId || activeProjectId || 1);
             if (!userCanAccessProject(authUser, schoolProjectId)) {
                 return sendJson(res, { error: 'Access denied for this contract workspace.' }, 403);
             }
@@ -5024,8 +5269,9 @@ async function handleRequest(req, res) {
 
             try {
             const serverNowMs = Date.now();
-            const now = new Date(serverNowMs).toISOString().slice(0, 16).replace('T', ' ');
-            const dateReceived = String(body.date_received || school.date_received || now.slice(0, 10));
+            const nowIso = new Date(serverNowMs).toISOString();
+            const now = nowIso.slice(0, 16).replace('T', ' ');
+            const dateReceived = String(body.date_received || school.date_received || nowIso.slice(0, 10));
             const recName = String(body.receiver_name || body.recipient_name || school.received_by || school.contact_person || 'Property Custodian').trim();
             const recPos = String(body.receiver_designation || body.recipient_designation || body.receiver_position || school.received_position || school.contact_position || 'Property Custodian').trim();
             const recPhone = String(body.receiver_mobile || body.recipient_contact || body.receiver_contact || school.received_contact || school.contact_number || '').trim();
@@ -5104,8 +5350,14 @@ async function handleRequest(req, res) {
                 return sendJson(res, { error: photoErr.message }, photoErr.statusCode || 413);
             }
 
-            // Look up existing delivery & any already-saved non-rejected POD photos (so single-slot re-takes still work cleanly)
-            let del = await db.get('SELECT * FROM deliveries WHERE school_id = ? AND project_id = ? ORDER BY id DESC LIMIT 1', [school.id, schoolProjectId]);
+            // Look up existing delivery & any already-saved non-rejected POD photos (preferring a delivery that already has photos)
+            let del = await db.get(
+                `SELECT * FROM deliveries
+                 WHERE school_id = ?
+                 ORDER BY CASE WHEN EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = deliveries.id) THEN 0 ELSE 1 END ASC, id DESC
+                 LIMIT 1`,
+                [school.id]
+            );
             const existingValidSlots = new Set();
             if (del) {
                 const storedPhotos = await db.query(
@@ -5145,26 +5397,55 @@ async function handleRequest(req, res) {
             );
             await db.run("UPDATE route_stops SET status = 'Done' WHERE school_id = ?", [school.id]);
 
-            // Create or update delivery record with receiver details (link ONLY to a shipment in the same project, NEVER hardcoded shipment_id=1!)
+            // Create or update delivery record with receiver details & structured TIMESTAMPTZ delivered_at
             let deliveryId;
-            if (!del) {
+            let resolvedShipmentId = del?.shipment_id ? Number(del.shipment_id) : null;
+            if (!resolvedShipmentId) {
                 const matchingShip = await db.get(
                     `SELECT id FROM shipments WHERE project_id = ? AND (driver_id = ? OR LOWER(driver_name) = LOWER(?)) ORDER BY id DESC LIMIT 1`,
                     [schoolProjectId, authUser.id, authUser.name]
                 );
-                const resolvedShipmentId = matchingShip ? Number(matchingShip.id) : null;
+                resolvedShipmentId = matchingShip ? Number(matchingShip.id) : null;
+            }
+            if (!del) {
                 const ins = await db.run(
-                    `INSERT INTO deliveries (project_id, shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, arrived_at, delivered_at, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details, signature_data)
-                     VALUES (?, ?, ?, ?, 1, ?, 'Delivered', ?, ?, ?, ?, ?, ?, 'Synced from Driver PWA', ?)`,
-                    [schoolProjectId, resolvedShipmentId, authUser.id, school.id, `${school.assigned_lots_label || school.lot_no || 'Cargo'} (${Number(body.total_cartons || school.total_cartons || 0)} cartons)`, now, now, recName, recPos, recPhone, Number(body.total_cartons || school.total_cartons || 0), normalizedSignature]
+                    `INSERT INTO deliveries (project_id, shipment_id, driver_id, school_id, stop_order, cargo_description, delivery_status, arrived_at, delivered_at, paper_turnover_status, updated_at, recipient_name, recipient_designation, recipient_contact, total_cartons, status_details, signature_data)
+                     VALUES (?, ?, ?, ?, 1, ?, 'Delivered', ?, ?, 'Pending Hardcopy', ?, ?, ?, ?, ?, 'Synced from Driver PWA', ?)`,
+                    [schoolProjectId, resolvedShipmentId, authUser.id, school.id, `${school.assigned_lots_label || school.lot_no || 'Cargo'} (${Number(body.total_cartons || school.total_cartons || 0)} cartons)`, nowIso, nowIso, nowIso, recName, recPos, recPhone, Number(body.total_cartons || school.total_cartons || 0), normalizedSignature]
                 );
                 deliveryId = ins.lastInsertRowid;
             } else {
                 deliveryId = del.id;
                 await db.run(
-                    `UPDATE deliveries SET project_id = ?, delivery_status = 'Delivered', delivered_at = ?, recipient_name = ?, recipient_designation = ?, recipient_contact = ?, signature_data = COALESCE(?, signature_data) WHERE id = ?`,
-                    [schoolProjectId, now, recName, recPos, recPhone, normalizedSignature, deliveryId]
+                    `UPDATE deliveries
+                     SET project_id = ?,
+                         shipment_id = COALESCE(shipment_id, ?),
+                         driver_id = COALESCE(?, driver_id),
+                         delivery_status = 'Delivered',
+                         delivered_at = ?,
+                         paper_turnover_status = COALESCE(NULLIF(paper_turnover_status, ''), 'Pending Hardcopy'),
+                         updated_at = ?,
+                         status_details = 'Synced from Driver PWA',
+                         recipient_name = ?,
+                         recipient_designation = ?,
+                         recipient_contact = ?,
+                         signature_data = COALESCE(?, signature_data)
+                     WHERE id = ?`,
+                    [schoolProjectId, resolvedShipmentId, authUser.id, nowIso, nowIso, recName, recPos, recPhone, normalizedSignature, deliveryId]
                 );
+            }
+
+            // Stamp structured delivered_at on linked shipment and initialize paper_turnover_status
+            if (resolvedShipmentId) {
+                try {
+                    await db.run(
+                        `UPDATE shipments
+                         SET delivered_at = ?,
+                             paper_turnover_status = COALESCE(NULLIF(paper_turnover_status, ''), 'Pending Hardcopy')
+                         WHERE id = ?`,
+                        [nowIso, resolvedShipmentId]
+                    );
+                } catch (_) {}
             }
 
             // Persist validated POD & Signatory ID photos directly in PostgreSQL / SQLite as Base64 data URIs with SHA-256 + Geofence + Time-Drift metadata
@@ -5247,7 +5528,8 @@ async function handleRequest(req, res) {
                 project_id: schoolProjectId,
                 school_id: school.school_id,
                 school_name: school.school_name,
-                delivered_at: now,
+                delivered_at: nowIso,
+                paper_turnover_status: normalizePaperTurnoverStatus(del?.paper_turnover_status, 'Pending Hardcopy'),
                 signature_saved: Boolean(normalizedSignature),
                 integrity_summary: {
                     hashes_verified: deliverySaved + idSaved,
@@ -5259,6 +5541,9 @@ async function handleRequest(req, res) {
                 photos_saved: { delivery: deliverySaved, signatory_id: idSaved, total: deliverySaved + idSaved, storage: 'database_base64' },
                 receiver: { name: recName, position: recPos, contact: recPhone, date_received: dateReceived }
             });
+            } catch (syncErr) {
+                console.error('[Driver Sync] Error syncing stop:', syncErr?.message || syncErr);
+                return sendJson(res, { error: syncErr?.message || 'Failed to sync delivery & photos.' }, syncErr?.statusCode || 500);
             } finally {
                 releaseLock();
                 if (driverSyncLocks.get(lockKey) === curLock) driverSyncLocks.delete(lockKey);
@@ -5765,19 +6050,29 @@ async function handleRequest(req, res) {
             return sendJson(res, { ok: true, deleted_id: delayId });
         }
 
-        // 9. POD Audit Desk Data (Scoped to Active Project — Admin / Coordinator only)
+        // 9. POD Audit Desk Data (Scoped to Active Project — Admin / Coordinator only, LEFT JOINs & newest synced first)
         if (pathname === '/api/v1/pod-audit' && method === 'GET') {
             if (!requireApiPermission(res, authUser, 'view_pod_audit')) return;
             const delRows = await db.query(
                 `SELECT d.*, s.school_id as school_code, s.school_name, s.region, s.division, s.municipality, s.contract_no, s.lot_no,
                         s.latitude, s.longitude, s.altitude_m, s.lot2_carton, s.lot9_carton, s.lot11_carton, s.total_cartons as school_total_cartons,
                         s.received_by, s.received_position, s.received_contact, s.date_received, s.remarks, s."authorization",
+                        u.name as driver_name, u.truck_plate as driver_truck_plate,
+                        sh.tracking_number,
                         pr.code as project_code, pr.name as project_name
                  FROM deliveries d
-                 JOIN schools s ON s.id = d.school_id
-                 LEFT JOIN projects pr ON pr.id = s.project_id
-                 WHERE s.project_id = ? AND EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = d.id)
-                 ORDER BY d.id DESC LIMIT 50`,
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 LEFT JOIN users u ON u.id = d.driver_id
+                 LEFT JOIN shipments sh ON sh.id = d.shipment_id
+                 LEFT JOIN projects pr ON pr.id = COALESCE(s.project_id, d.project_id, 1)
+                 WHERE COALESCE(s.project_id, d.project_id, 1) = ?
+                   AND EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = d.id)
+                 ORDER BY CASE WHEN d.delivered_at IS NOT NULL AND d.delivered_at != '' THEN 0 ELSE 1 END ASC,
+                          d.delivered_at DESC,
+                          CASE WHEN d.updated_at IS NOT NULL THEN 0 ELSE 1 END ASC,
+                          d.updated_at DESC,
+                          d.id DESC
+                 LIMIT 200`,
                 [activeProjectId]
             );
             // Avoid pulling multi-MB Base64 blobs in list query: replace data URIs with lightweight marker in SQL
@@ -5789,7 +6084,7 @@ async function handleRequest(req, res) {
                  FROM pod_photos p
                  LEFT JOIN deliveries d ON d.id = p.delivery_id
                  LEFT JOIN schools s ON s.id = d.school_id
-                 WHERE COALESCE(s.project_id, p.project_id, 1) = ?
+                 WHERE COALESCE(s.project_id, d.project_id, p.project_id, 1) = ?
                  ORDER BY p.slot_code ASC`,
                 [activeProjectId]
             );
@@ -5797,11 +6092,15 @@ async function handleRequest(req, res) {
                 const schoolCtx = { ...d, school_id: d.school_code, total_cartons: d.total_cartons || d.school_total_cartons };
                 return {
                     ...d,
+                    delivered_at: formatTimestampIso(d.delivered_at || d.date_received),
+                    paper_turnover_date: formatTimestampIso(d.paper_turnover_date),
+                    paper_turnover_status: normalizePaperTurnoverStatus(d.paper_turnover_status, 'Pending Hardcopy'),
+                    updated_at: formatTimestampIso(d.updated_at),
                     delivery_photos: allPhotos
-                        .filter(p => p.delivery_id === d.id && p.section === 'delivery')
+                        .filter(p => Number(p.delivery_id) === Number(d.id) && p.section === 'delivery')
                         .map(p => resolvePodPhoto(p, schoolCtx, d)),
                     id_photos: allPhotos
-                        .filter(p => p.delivery_id === d.id && p.section === 'signatory_id')
+                        .filter(p => Number(p.delivery_id) === Number(d.id) && p.section === 'signatory_id')
                         .map(p => resolvePodPhoto(p, schoolCtx, d))
                 };
             });
@@ -5812,7 +6111,7 @@ async function handleRequest(req, res) {
                 rejected: allPhotos.filter(p => p.audit_status === 'Rejected').length,
                 schools_with_photos: deliveries.length
             };
-            return sendJson(res, { deliveries, stats, project: activeProject });
+            return sendJson(res, { deliveries, stats, project: activeProject }, 200, { 'Cache-Control': 'no-store' });
         }
 
         const podSchoolMatch = pathname.match(/^\/api\/v1\/pod-audit\/school\/([^/]+)$/);
@@ -5824,7 +6123,16 @@ async function handleRequest(req, res) {
             if (!school) return sendJson(res, { error: 'School not found in active project.' }, 404);
 
             const schoolProject = await db.get('SELECT * FROM projects WHERE id = ?', [school.project_id || activeProjectId]);
-            let del = await db.get('SELECT * FROM deliveries WHERE school_id = ? ORDER BY id DESC LIMIT 1', [school.id]);
+            // Prefer the delivery that actually has uploaded POD photos, then newest delivered_at / id
+            let del = await db.get(
+                `SELECT * FROM deliveries
+                 WHERE school_id = ?
+                 ORDER BY CASE WHEN EXISTS (SELECT 1 FROM pod_photos p WHERE p.delivery_id = deliveries.id) THEN 0 ELSE 1 END ASC,
+                          CASE WHEN delivered_at IS NOT NULL AND delivered_at != '' THEN 0 ELSE 1 END ASC,
+                          delivered_at DESC, id DESC
+                 LIMIT 1`,
+                [school.id]
+            );
             let photos = del
                 ? await db.query(
                     `SELECT id, project_id, delivery_id, section, slot_code, slot_label,
@@ -5845,6 +6153,10 @@ async function handleRequest(req, res) {
             const deliveryPayload = del
                 ? {
                     ...del,
+                    delivered_at: formatTimestampIso(del.delivered_at || school.date_received),
+                    paper_turnover_date: formatTimestampIso(del.paper_turnover_date),
+                    paper_turnover_status: normalizePaperTurnoverStatus(del.paper_turnover_status, 'Pending Hardcopy'),
+                    updated_at: formatTimestampIso(del.updated_at),
                     recipient_name: resolvedRecName,
                     recipient_designation: resolvedRecPos,
                     recipient_contact: resolvedRecPhone,
@@ -5866,6 +6178,9 @@ async function handleRequest(req, res) {
                     contract_no: school.contract_no || schoolProject?.contract_no || '',
                     lot_no: school.lot_no,
                     delivery_status: school.delivery_status,
+                    delivered_at: formatTimestampIso(isCompletedDeliveryStatus(school.delivery_status) ? school.date_received : null),
+                    paper_turnover_date: null,
+                    paper_turnover_status: 'Pending Hardcopy',
                     recipient_name: resolvedRecName,
                     recipient_designation: resolvedRecPos,
                     recipient_contact: resolvedRecPhone,
@@ -5885,7 +6200,7 @@ async function handleRequest(req, res) {
                 delivery: deliveryPayload,
                 delivery_photos: resolvedPhotos.filter(p => p.section === 'delivery'),
                 id_photos: resolvedPhotos.filter(p => p.section === 'signatory_id')
-            });
+            }, 200, { 'Cache-Control': 'no-store' });
         }
 
         // 9B. Photo Archive Folder Listing & ZIP Export (/api/v1/photo-archive & /api/v1/photo-archive/export.zip)
@@ -5895,32 +6210,35 @@ async function handleRequest(req, res) {
             const q = (url.searchParams.get('q') || '').trim().toLowerCase();
             const rows = await db.query(
                 `SELECT s.id as school_db_id, s.school_id as school_code, s.school_name, s.region, s.division, s.municipality,
-                        d.id as delivery_id, d.delivered_at, d.recipient_name,
+                        d.id as delivery_id, d.delivered_at, d.paper_turnover_date, d.paper_turnover_status, d.recipient_name,
                         p.id as photo_id, p.section, p.slot_code, p.slot_label, p.audit_status, p.captured_at,
                         p.original_sha256, p.watermarked_sha256, p.geofence_distance_m, p.geofence_flagged, p.time_drift_seconds, p.time_drift_flagged,
                         CASE WHEN p.watermarked_path LIKE 'data:image/%' THEN '__DB_BASE64__' ELSE p.watermarked_path END as watermarked_path
                  FROM pod_photos p
-                 JOIN deliveries d ON d.id = p.delivery_id
-                 JOIN schools s ON s.id = d.school_id
-                 WHERE s.project_id = ?
-                 ORDER BY s.region ASC, s.school_name ASC, p.slot_code ASC`,
+                 LEFT JOIN deliveries d ON d.id = p.delivery_id
+                 LEFT JOIN schools s ON s.id = d.school_id
+                 WHERE COALESCE(s.project_id, d.project_id, p.project_id, 1) = ?
+                 ORDER BY CASE WHEN d.delivered_at IS NOT NULL AND d.delivered_at != '' THEN 0 ELSE 1 END ASC,
+                          d.delivered_at DESC, d.id DESC, p.slot_code ASC`,
                 [activeProjectId]
             );
             const foldersMap = new Map();
             for (const r of rows) {
                 if (regionFilter && regionFilter !== 'All Regions' && r.region !== regionFilter) continue;
                 if (q && !(String(r.school_name || '').toLowerCase().includes(q) || String(r.school_code || '').toLowerCase().includes(q) || String(r.region || '').toLowerCase().includes(q))) continue;
-                const key = String(r.school_code || r.school_db_id);
+                const key = String(r.school_code || r.school_db_id || r.delivery_id);
                 if (!foldersMap.has(key)) {
                     foldersMap.set(key, {
-                        school_db_id: Number(r.school_db_id),
-                        school_id: r.school_code,
-                        school_name: r.school_name,
+                        school_db_id: Number(r.school_db_id || 0),
+                        school_id: r.school_code || String(r.school_db_id || r.delivery_id),
+                        school_name: r.school_name || `Delivery #${r.delivery_id}`,
                         region: r.region || 'Unassigned Region',
                         division: r.division || '',
                         municipality: r.municipality || '',
-                        delivery_id: Number(r.delivery_id),
-                        delivered_at: r.delivered_at || '',
+                        delivery_id: Number(r.delivery_id || 0),
+                        delivered_at: formatTimestampIso(r.delivered_at) || '',
+                        paper_turnover_date: formatTimestampIso(r.paper_turnover_date),
+                        paper_turnover_status: normalizePaperTurnoverStatus(r.paper_turnover_status, 'Pending Hardcopy'),
                         recipient_name: r.recipient_name || '',
                         photos: []
                     });
@@ -5950,7 +6268,7 @@ async function handleRequest(req, res) {
                 regions,
                 total_folders: folders.length,
                 total_photos: folders.reduce((sum, f) => sum + f.photos.length, 0)
-            });
+            }, 200, { 'Cache-Control': 'no-store' });
         }
 
         if (pathname === '/api/v1/photo-archive/export.zip' && method === 'GET') {
